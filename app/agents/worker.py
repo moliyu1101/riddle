@@ -563,9 +563,54 @@ class Worker:
         consecutive_llm_failures = 0
         # 按 src_type 取预算：企业模式给更大深挖空间（110/60），edu 走量沿用 90/45。
         max_rounds, soft_rounds = self._route_rounds(*worker_config.rounds_for(self.src_type))
-        while rounds < max_rounds:
+        active_intent_id = str((getattr(self, "intent_context", None) or {}).get("intent_id") or "")
+        budget_converge_nudged = False
+        from app.llm.budget_gateway import bind_intent_usage_context, evaluate_budget_gate
+
+        with bind_intent_usage_context(active_intent_id):
+          while rounds < max_rounds:
             if self.cancel_event.is_set():
                 return self._cancelled_result(rounds)
+            t_id = getattr(self, "task_id", "") or ""
+            if t_id:
+                try:
+                    gate = evaluate_budget_gate(
+                        t_id,
+                        intent_id=active_intent_id,
+                        program_profile=getattr(self, "program_profile", None),
+                        db_path=getattr(self.executor, "db_path_override", None),
+                    )
+                except Exception:
+                    gate = {"tier": "normal", "allow_continue": True}
+                if not gate.get("allow_continue", True):
+                    stop_msg = str(gate.get("stop_reason") or "已达到成本预算上限，执行诚实终态收敛。")
+                    self._emit(
+                        "budget_exhausted",
+                        round=rounds + 1,
+                        usage_ratio=gate.get("usage_ratio", 1.0),
+                        limiting_dimension=gate.get("limiting_dimension", ""),
+                        reason=stop_msg[:300],
+                    )
+                    self._auto_finish(stop_msg)
+                    break
+                if gate.get("tier") == "economy_converge":
+                    eco_m = str(gate.get("economy_model") or "").strip()
+                    if eco_m:
+                        try:
+                            setattr(self.llm, "economy_model_override", eco_m)
+                        except Exception:
+                            pass
+                    if not budget_converge_nudged:
+                        budget_converge_nudged = True
+                        nudge = str(gate.get("nudge_prompt") or "").strip()
+                        if nudge:
+                            messages.append({"role": "user", "content": nudge})
+                        self._emit(
+                            "budget_economy_switch",
+                            round=rounds + 1,
+                            usage_ratio=gate.get("usage_ratio", 0.8),
+                            economy_model=eco_m,
+                        )
             # 人工实时指令：在开新一轮 LLM 前注入，优先于自主打法。
             # 用 getattr：部分单测用 Worker.__new__ 绕过 __init__。
             directive = ""
@@ -2023,6 +2068,22 @@ class Worker:
             self._emit("tool_mcp_call", round=rnd, server=srv[:60], tool_name=tname[:80])
             t_args = args.get("arguments") if isinstance(args.get("arguments"), dict) else {}
             return self.executor.mcp_call_tool(server=srv, tool_name=tname, arguments=t_args)
+
+        if name == "expand_graph_digest":
+            self._mark_tool_used(name, rnd)
+            did = (args.get("digest_id") or "").strip()
+            if not did:
+                return self._tool_arg_error("expand_graph_digest", "digest_id", "必须传入冷图摘要编号 digest_id。")
+            self._emit("tool_expand_digest", round=rnd, digest_id=did[:40])
+            return self.executor.expand_graph_digest(digest_id=did)
+
+        if name == "query_sibling_traces":
+            self._mark_tool_used(name, rnd)
+            kw = (args.get("keyword") or "").strip()
+            hst = (args.get("host") or "").strip()
+            lim = int(args.get("limit") or 15)
+            self._emit("tool_query_traces", round=rnd, keyword=kw[:60], host=hst[:80])
+            return self.executor.query_sibling_traces(keyword=kw, host=hst, limit=lim)
 
         if name == "update_notes":
             self._mark_tool_used(name, rnd)

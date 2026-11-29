@@ -950,6 +950,35 @@ SESSION_TOOL_SCHEMAS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "expand_graph_digest",
+            "description": "Raw 层按需读取：展开探索图冷归档 Digest 节点，查看被压缩归档的历史意图假设、完整结论、事实与反思。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "digest_id": {"type": "string", "description": "冷图摘要节点编号（如 [digest:xxxx] 中的 ID）"},
+                },
+                "required": ["digest_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "query_sibling_traces",
+            "description": "Raw 层按需读取：跨同任务其它 Worker 检索持久化历史执行轨迹（已测 HTTP 请求、命令与意图结论），避免重复发包。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "keyword": {"type": "string", "description": "可选过滤关键字（如路径 /api/user、参数名或状态码）"},
+                    "host": {"type": "string", "description": "可选域名过滤"},
+                    "limit": {"type": "integer", "description": "返回条数上限，默认 15，最大 40"},
+                },
+            },
+        },
+    },
 ]
 
 

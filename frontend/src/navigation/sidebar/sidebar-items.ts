@@ -3,6 +3,7 @@ import {
   Bot,
   Brain,
   Bug,
+  FlaskConical,
   LayoutDashboard,
   type LucideIcon,
   MessageSquare,
@@ -78,6 +79,7 @@ export const sidebarItems: NavGroup[] = [
       { id: "vulnintel", title: "情报与 CVE", url: "/system/vulnintel", icon: ShieldCheck },
       { id: "skills", title: "技能与知识库", url: "/system/skills", icon: Sparkles },
       { id: "intercept", title: "融合护栏与审批", url: "/system/intercept", icon: ShieldAlert },
+      { id: "eval", title: "回归·评测·经验库", url: "/system/eval", icon: FlaskConical, badge: "new" },
     ],
   },
   {

@@ -1350,8 +1350,9 @@ class LLMClient:
         def _finish(msg: Any) -> Any:
             return _apply_emulated_tool_calls(msg) if prompt_tools else msg
 
+        eff_model = str(getattr(self, "economy_model_override", "") or "").strip() or self.config.model
         kwargs: dict[str, Any] = {
-            "model": self.config.model,
+            "model": eff_model,
             "messages": messages,
             "temperature": self.config.temperature if temperature is None else temperature,
             "max_tokens": int(max_tokens or os.environ.get("LLM_MAX_TOKENS", "4096")),
@@ -1623,8 +1624,9 @@ class LLMClient:
         max_tokens: int,
     ) -> tuple[dict[str, Any], dict[str, str]]:
         system, converted = self._convert_messages(messages)
+        eff_model = str(getattr(self, "economy_model_override", "") or "").strip() or self.config.model
         payload: dict[str, Any] = {
-            "model": self.config.model,
+            "model": eff_model,
             "max_tokens": max_tokens,
             "messages": converted,
             "temperature": min(temperature, 1.0),  # Anthropic temperature 上限 1.0（OpenAI 是 2.0），>1.0 会 400
@@ -1678,9 +1680,10 @@ class LLMClient:
             details = getattr(usage, "prompt_tokens_details", None)
             if details is not None:
                 cache_hit = getattr(details, "cached_tokens", 0) or 0
+        eff_model = str(getattr(self, "economy_model_override", "") or "").strip() or self.config.model
         record_usage(
             self.usage_key,
-            self.config.model,
+            eff_model,
             prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
             completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
             total_tokens=getattr(usage, "total_tokens", 0) or 0,
@@ -1693,9 +1696,10 @@ class LLMClient:
         # anthropic messages 协议：cache_read_input_tokens / cache_creation_input_tokens。
         cache_hit = usage.get("cache_read_input_tokens") or usage.get("prompt_cache_hit_tokens") or 0
         cache_miss = usage.get("cache_creation_input_tokens") or usage.get("prompt_cache_miss_tokens") or 0
+        eff_model = str(getattr(self, "economy_model_override", "") or "").strip() or self.config.model
         record_usage(
             self.usage_key,
-            self.config.model,
+            eff_model,
             prompt_tokens=usage.get("input_tokens") or usage.get("prompt_tokens") or 0,
             completion_tokens=usage.get("output_tokens") or usage.get("completion_tokens") or 0,
             total_tokens=usage.get("total_tokens") or 0,

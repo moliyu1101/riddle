@@ -1935,6 +1935,26 @@ class ToolExecutor:
             db_path=self.db_path_override,
         )
 
+    def expand_graph_digest(self, digest_id: str) -> dict[str, Any]:
+        from app.agents.context_budget import expand_graph_digest_sync
+
+        return expand_graph_digest_sync(
+            digest_id,
+            task_id=self.task_id,
+            db_path=self.db_path_override,
+        )
+
+    def query_sibling_traces(self, keyword: str = "", host: str = "", limit: int = 15) -> dict[str, Any]:
+        from app.agents.context_budget import query_sibling_traces_sync
+
+        return query_sibling_traces_sync(
+            task_id=self.task_id,
+            keyword=keyword,
+            host=host,
+            limit=limit,
+            db_path=self.db_path_override,
+        )
+
     # ---- decode_transform ----
     def decode_transform(self, value: str = "", mode: str = "auto") -> dict[str, Any]:
         """编码/解码/哈希分析（纯内存，无外部副作用）。详见 tools/decoder.py。"""

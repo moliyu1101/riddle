@@ -366,23 +366,30 @@ class PersistenceMixin:
                 if not llm_fields["llm_model"] and not llm_fields["llm_base_url"]:
                     llm_fields = self._live_llm_fields(target_id)
                 try:
+                    finding_obj = Finding(
+                        task_id=task_id, target_id=target_id, worker_id=worker_id,
+                        vuln_type=f.get("vuln_type", ""), title=f.get("title", ""),
+                        severity_claimed=f.get("severity_claimed", ""),
+                        target_url=f.get("target_url", ""), owner=f.get("owner", ""),
+                        description=f.get("description", ""), steps=f.get("steps", []),
+                        poc=f.get("poc", ""), poc_http=f.get("poc_http", ""),
+                        raw_request=f.get("raw_request", ""),
+                        raw_response=f.get("raw_response", ""), evidence=f.get("evidence", {}),
+                        affected_scope=f.get("affected_scope", ""),
+                        kill_chain=f.get("kill_chain", []),
+                        self_check=f.get("self_check", {}),
+                        dedup_key=dedup_key, status="pending_review",
+                        **llm_fields,
+                    )
                     async with session.begin_nested():
-                        session.add(Finding(
-                            task_id=task_id, target_id=target_id, worker_id=worker_id,
-                            vuln_type=f.get("vuln_type", ""), title=f.get("title", ""),
-                            severity_claimed=f.get("severity_claimed", ""),
-                            target_url=f.get("target_url", ""), owner=f.get("owner", ""),
-                            description=f.get("description", ""), steps=f.get("steps", []),
-                            poc=f.get("poc", ""), poc_http=f.get("poc_http", ""),
-                            raw_request=f.get("raw_request", ""),
-                            raw_response=f.get("raw_response", ""), evidence=f.get("evidence", {}),
-                            affected_scope=f.get("affected_scope", ""),
-                            kill_chain=f.get("kill_chain", []),
-                            self_check=f.get("self_check", {}),
-                            dedup_key=dedup_key, status="pending_review",
-                            **llm_fields,
-                        ))
+                        session.add(finding_obj)
                     await session.commit()
+                    try:
+                        from app.fusion.regression_suite import extract_and_upsert_regression
+
+                        extract_and_upsert_regression({**f, "id": finding_obj.id, "task_id": task_id})
+                    except Exception:
+                        pass
                 except IntegrityError:
                     return
                 logger.info("[realtime_persist] target=%s title=%s model=%s 实时落库成功",

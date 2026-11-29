@@ -175,6 +175,7 @@ _WORKER_TRACE_KINDS = frozenset({
     "llm_round_start", "llm_error", "llm_soft_retry", "llm_interrupt",
     "finding_submitted", "finding_duplicate", "finding_invalid",
     "auth_status", "finish_blocked",
+    "budget_exhausted", "budget_economy_switch", "tool_expand_digest", "tool_query_traces",
 })
 
 _TRACE_TEXT_KEYS = ("text", "command", "url", "error", "message", "reason", "query", "summary")
