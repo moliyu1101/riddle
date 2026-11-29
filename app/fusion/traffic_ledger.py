@@ -13,8 +13,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from app.db.session import DB_PATH
+from app.tools.passive_scanner import scan_passive_sensitive
 
 ROLES = ("baseline", "proof", "verification", "supporting")
 JSONL_NAME = "fusion_traffic.jsonl"
@@ -37,16 +43,29 @@ def exchange_hash(row: dict) -> str:
 
 
 def encode_exchange(result: dict, url: str, method: str, target: str = "") -> dict:
-    """把 http_request 的返回值收敛成一条留痕记录（不落盘）。"""
+    """把 http_request 的返回值收敛成一条留痕记录（含被动敏感信息扫描摘要）。"""
+    body_str = _head(result.get("body") or "")
+    resp_hdrs = result.get("response_headers") if isinstance(result.get("response_headers"), dict) else {}
+    alerts = scan_passive_sensitive(body_str, resp_hdrs, url=url)
+    alert_note = ""
+    if alerts:
+        alert_note = "被动敏感命中: " + "；".join(
+            f"{a['label']}({a['count']}项: {','.join(a.get('masked_samples') or [])})"
+            for a in alerts
+        )
+    base_note = _head(result.get("error") or "")
+    combined_notes = " | ".join(x for x in (alert_note, base_note) if x)[:_MAX_HEAD_CHARS]
+
     row = {
         "method": _text(result.get("final_method") or method or "GET").upper()[:10],
         "url": _text(result.get("url") or url)[:1000],
         "status_code": int(result.get("status_code") or 0),
         "request_head": _head(result.get("raw_request") or result.get("request") or ""),
         "response_head": _head(result.get("raw_response") or result.get("response_headers") or ""),
-        "body": _head(result.get("body") or ""),
+        "body": body_str,
         "target": _text(target)[:255],
-        "notes": _head(result.get("error") or ""),
+        "notes": combined_notes,
+        "passive_alerts": alerts,
         "ok": bool(result.get("ok")),
     }
     row["body_sha256"] = exchange_hash(row)
@@ -65,12 +84,72 @@ def append_jsonl(work_dir: str | Path, row: dict) -> bool:
         return False
 
 
-def capture_sync(work_dir: str | Path, result: dict, url: str, method: str, target: str = "") -> bool:
-    """executor 钩子入口：编码 + 落盘，永不抛异常。"""
+def persist_traffic_row_sync(task_id: str, row: dict, *, db_path: str | Path | None = None) -> bool:
+    """将编码后的流量记录实时幂等落入 SQLite fusion_traffic 表。"""
+    if not task_id or not row.get("url"):
+        return False
+    target_db = str(db_path or DB_PATH)
+    sha = str(row.get("body_sha256") or "") or exchange_hash(row)
+    role = classify_role(row)
+    now_str = datetime.now(timezone.utc).isoformat()
     try:
-        return append_jsonl(work_dir, encode_exchange(result, url, method, target))
+        conn = sqlite3.connect(target_db, timeout=5.0)
+        try:
+            exists = conn.execute(
+                "SELECT id FROM fusion_traffic WHERE task_id = ? AND body_sha256 = ? AND url = ?",
+                (task_id, sha, str(row.get("url") or "")[:1000]),
+            ).fetchone()
+            if exists is not None:
+                return False
+            conn.execute(
+                """
+                INSERT INTO fusion_traffic (
+                    id, task_id, finding_id, role, method, url, status_code,
+                    request_head, response_head, body_sha256, notes, created_at
+                ) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    uuid.uuid4().hex,
+                    task_id,
+                    role,
+                    _text(row.get("method") or "GET")[:10],
+                    _text(row.get("url") or "")[:1000],
+                    int(row.get("status_code") or 0),
+                    _head(row.get("request_head") or ""),
+                    _head(row.get("response_head") or ""),
+                    sha[:64],
+                    _head(row.get("notes") or ""),
+                    now_str,
+                ),
+            )
+            conn.commit()
+            return True
+        finally:
+            conn.close()
     except Exception:
         return False
+
+
+def capture_sync(
+    work_dir: str | Path,
+    result: dict,
+    url: str,
+    method: str,
+    target: str = "",
+    *,
+    task_id: str = "",
+    persist_db: bool = True,
+    db_path: str | Path | None = None,
+) -> dict:
+    """executor 钩子入口：编码 + 被动敏感扫描 + JSONL 落盘 + 可选实时写 DB，永不抛异常。"""
+    try:
+        encoded = encode_exchange(result, url, method, target)
+        append_jsonl(work_dir, encoded)
+        if persist_db and task_id:
+            persist_traffic_row_sync(task_id, encoded, db_path=db_path)
+        return encoded
+    except Exception:
+        return {}
 
 
 def read_jsonl(work_dir: str | Path, limit: int = _MAX_IMPORT_ROWS) -> list[dict]:

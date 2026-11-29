@@ -224,6 +224,9 @@ class ToolExecutor:
         self._credential_loader = credential_loader
         self._credential_updater = credential_updater
         self._role_sessions: dict[str, dict[str, dict[str, str]]] = {}
+        self._spawned_job_ids: set[str] = set()
+        self.intent_id: str = ""
+        self.db_path_override: Optional[str] = None
         self.cancel_event = cancel_event or threading.Event()
         # 企业模式：对目标生产环境的破坏性命令做额外硬拦截。
         self.enterprise = enterprise
@@ -303,6 +306,14 @@ class ToolExecutor:
         """
         for proc in list(self._active_procs):
             self._kill_process_group(proc)
+        if getattr(self, "_spawned_job_ids", None):
+            try:
+                from app.tools.job_manager import job_pool
+                for jid in list(self._spawned_job_ids):
+                    job_pool.stop_job(jid)
+                self._spawned_job_ids.clear()
+            except Exception:
+                pass
         self.close_http_client()
         self.close_browser()
         drop_tree_cache(self.work_dir, cap=80)
@@ -540,7 +551,7 @@ class ToolExecutor:
             status=rc,
             notes=f"$ {command}",
         )
-        return {
+        shell_res: dict[str, Any] = {
             "ok": rc == 0 and not timed_out and not cancelled,
             "return_code": rc,
             "timed_out": timed_out,
@@ -549,6 +560,26 @@ class ToolExecutor:
             "output": output,
             "output_file": str(log_file) if log_file else "",
         }
+        try:
+            from app.tools.passive_scanner import scan_passive_sensitive
+            p_alerts = scan_passive_sensitive(full_out[:64_000], url=self.target)
+            if p_alerts:
+                shell_res["passive_alerts"] = p_alerts
+                if self.task_id:
+                    from app.fusion import traffic_ledger
+                    traffic_ledger.capture_sync(
+                        self.work_dir,
+                        {"ok": shell_res["ok"], "status_code": 200 if rc == 0 else 0, "body": output, "raw_request": f"$ {command[:400]}"},
+                        self.target or "shell://command",
+                        "SHELL",
+                        self.target,
+                        task_id=self.task_id,
+                        persist_db=True,
+                        db_path=getattr(self, "db_path_override", None),
+                    )
+        except Exception:
+            pass
+        return shell_res
 
     @staticmethod
     def _kill_process_group(proc: subprocess.Popen) -> None:
@@ -751,13 +782,31 @@ class ToolExecutor:
             response_headers=result.get("response_headers") or {},
             notes=result.get("error") if not result.get("ok") else "",
         )
-        # 融合层流量留痕：与上面同一钩子再写一份结构化 JSONL（默认关闭）。
-        # 局部 import + 全量吞异常：即使融合层未就绪也绝不影响主请求链路。
+        # 统一被动敏感信息扫描 + 融合层流量留痕（配置开启或命中高价值敏感泄露时自动实时落库）
         try:
+            from app.fusion import traffic_ledger
             from app.fusion.config import load_config as _fusion_cfg
-            if _fusion_cfg().traffic_enabled:
-                from app.fusion import traffic_ledger
-                traffic_ledger.capture_sync(self.work_dir, result, url, method, self.target)
+            from app.tools.passive_scanner import scan_passive_sensitive
+
+            p_alerts = scan_passive_sensitive(
+                str(result.get("body") or ""),
+                result.get("response_headers") if isinstance(result.get("response_headers"), dict) else None,
+                url=str(result.get("url") or url),
+            )
+            if p_alerts:
+                result["passive_alerts"] = p_alerts
+            should_persist = bool(_fusion_cfg().traffic_enabled or p_alerts)
+            if should_persist:
+                traffic_ledger.capture_sync(
+                    self.work_dir,
+                    result,
+                    url,
+                    method,
+                    self.target,
+                    task_id=self.task_id,
+                    persist_db=bool(self.task_id),
+                    db_path=getattr(self, "db_path_override", None),
+                )
         except Exception:
             pass
         return result
@@ -1636,6 +1685,145 @@ class ToolExecutor:
             "body_a": _truncate(body_a, 1500),
             "body_b": _truncate(body_b, 1500),
         }
+
+    # ---- P1：双图实时写回、异步后台作业、接口/小程序契约审计与 OOB 验证 ----
+    def _allowed_roots_from_target(self) -> list[str]:
+        from app.fusion import scope_guard
+
+        roots: list[str] = []
+        h = scope_guard.normalize_host(self.target)
+        if h:
+            r = scope_guard.root_domain(h)
+            if r:
+                roots.append(r)
+        for pat in (self.program_profile or {}).get("allowed_hosts") or []:
+            ph = scope_guard.normalize_host(str(pat).lstrip("*."))
+            if ph:
+                pr = scope_guard.root_domain(ph)
+                if pr and pr not in roots:
+                    roots.append(pr)
+        return roots
+
+    def upsert_assets(self, assets: list[dict[str, Any]]) -> dict[str, Any]:
+        from app.tools.graph_writeback import upsert_assets_sync
+
+        return upsert_assets_sync(
+            assets,
+            task_id=self.task_id,
+            source="worker_upsert",
+            allowed_roots=self._allowed_roots_from_target() or None,
+            db_path=self.db_path_override,
+        )
+
+    def record_fact(
+        self,
+        fact: str,
+        category: str = "general",
+        target_url: str = "",
+        dimension: str = "",
+        evidence: str = "",
+    ) -> dict[str, Any]:
+        from app.tools.graph_writeback import record_fact_sync
+
+        res = record_fact_sync(
+            fact,
+            category=category,
+            target_url=target_url or self.target,
+            dimension=dimension,
+            evidence=evidence,
+            task_id=self.task_id,
+            intent_id=self.intent_id,
+            db_path=self.db_path_override,
+        )
+        if res.get("ok"):
+            self.update_cognition(slot="confirmed", text=f"[{category}] {fact}")
+        return res
+
+    def job_start(self, command: str, label: str = "", timeout: int = 300) -> dict[str, Any]:
+        from app.tools.job_manager import job_pool
+
+        res = job_pool.start_job(
+            command,
+            cwd=self._shell_cwd,
+            task_id=self.task_id,
+            label=label,
+            timeout=timeout,
+            enterprise=self.enterprise,
+            forbidden_ops=self._forbidden_ops,
+            env=self._shell_env,
+        )
+        if res.get("ok") and res.get("job_id"):
+            self._spawned_job_ids.add(str(res["job_id"]))
+        return res
+
+    def job_status(self, job_id: str) -> dict[str, Any]:
+        from app.tools.job_manager import job_pool
+
+        return job_pool.get_status(job_id, task_id=self.task_id)
+
+    def job_output(self, job_id: str, offset: int = 0, max_chars: int = 8000) -> dict[str, Any]:
+        from app.tools.job_manager import job_pool
+        from app.tools.passive_scanner import scan_passive_sensitive
+
+        res = job_pool.get_output(job_id, offset=offset, max_chars=max_chars, task_id=self.task_id)
+        if res.get("ok") and res.get("stdout"):
+            alerts = scan_passive_sensitive(str(res["stdout"]), url=self.target)
+            if alerts:
+                res["passive_alerts"] = alerts
+        return res
+
+    def job_stop(self, job_id: str) -> dict[str, Any]:
+        from app.tools.job_manager import job_pool
+
+        self._spawned_job_ids.discard((job_id or "").strip())
+        return job_pool.stop_job(job_id, task_id=self.task_id)
+
+    def audit_api_contracts(self, url: str = "", spec_text: str = "") -> dict[str, Any]:
+        from app.tools.contract_auditor import audit_api_contracts
+
+        eff_url = (url or self.target or "").strip()
+        return audit_api_contracts(
+            url=eff_url,
+            spec_text=spec_text or "",
+            http_fetcher=lambda u: self.http_request(u, method="GET", follow_redirects=True),
+            task_id=self.task_id,
+            allowed_roots=self._allowed_roots_from_target() or None,
+            db_path=self.db_path_override,
+        )
+
+    def audit_miniprogram(self, path: str) -> dict[str, Any]:
+        from app.tools.miniprogram_auditor import audit_miniprogram_path
+
+        raw = (path or "").strip()
+        if not raw:
+            return {"ok": False, "error": "必须传入 .wxapkg 文件路径或已解包目录路径"}
+        cand = Path(raw)
+        if not cand.is_absolute():
+            cand = (self._shell_cwd / cand).resolve()
+        return audit_miniprogram_path(
+            cand,
+            task_id=self.task_id,
+            allowed_roots=self._allowed_roots_from_target() or None,
+            db_path=self.db_path_override,
+        )
+
+    def oob_generate_token(self, label: str = "") -> dict[str, Any]:
+        from app.tools.oob_verifier import generate_oob_token
+
+        return generate_oob_token(
+            task_id=self.task_id,
+            label=label,
+            db_path=self.db_path_override,
+        )
+
+    def oob_check(self, token: str) -> dict[str, Any]:
+        from app.tools.oob_verifier import check_oob_interactions
+
+        return check_oob_interactions(
+            token=token,
+            task_id=self.task_id,
+            db_path=self.db_path_override,
+        )
 
     # ---- decode_transform ----
     def decode_transform(self, value: str = "", mode: str = "auto") -> dict[str, Any]:

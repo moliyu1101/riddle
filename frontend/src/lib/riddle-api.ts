@@ -214,6 +214,13 @@ export interface CoverageDimensionItem {
   findings_count: number;
 }
 
+export interface AssetMatrixRow {
+  host: string;
+  cells: Record<string, "untested" | "open" | "running" | "done" | "finding" | string>;
+  covered_count: number;
+  coverage_ratio: number;
+}
+
 export interface TaskIntentsResponse {
   track_mode: TrackMode | string;
   planner_todo: Array<{ id: string; title: string; status: string }>;
@@ -222,9 +229,80 @@ export interface TaskIntentsResponse {
     covered_count: number;
     total_dimensions: number;
     coverage_ratio: number;
+    asset_matrix?: {
+      hosts: string[];
+      rows: AssetMatrixRow[];
+      covered_cells: number;
+      total_cells: number;
+      cell_coverage_ratio: number;
+      uncovered_cells: Array<{ host: string; dimension: string; label: string }>;
+    };
   };
   stats: Record<string, number>;
   items: ExplorationIntentItem[];
+}
+
+export interface BackgroundJobItem {
+  job_id: string;
+  task_id: string;
+  label: string;
+  command: string;
+  state: "running" | "completed" | "failed" | "stopped" | "timed_out" | string;
+  exit_code: number | null;
+  elapsed_seconds: number;
+  output_chars: number;
+  output_truncated: boolean;
+}
+
+export interface OOBTokenItem {
+  token: string;
+  task_id: string;
+  label: string;
+  callback_url: string;
+  created_at: string;
+}
+
+export interface OOBInteractionItem {
+  id: string;
+  token: string;
+  task_id: string;
+  protocol: string;
+  remote_ip: string;
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body_preview: string;
+  proof_sha256: string;
+  created_at: string;
+}
+
+export interface ContractAuditResult {
+  ok: boolean;
+  contract_type: "openapi" | "sourcemap" | string;
+  spec_version?: string;
+  title?: string;
+  discovered_spec_url?: string;
+  discovered_map_url?: string;
+  sources_count?: number;
+  total_endpoints: number;
+  unauth_count?: number;
+  unauth_endpoints?: Array<{ method: string; path: string; url: string; summary?: string; params?: string[] }>;
+  endpoints: Array<{ method: string; path: string; url: string; summary?: string; params?: string[]; auth_required?: boolean }>;
+  passive_alerts?: Array<{ kind: string; label: string; severity: string; count: number; masked_samples: string[]; source_file?: string }>;
+  asset_writeback?: { total_new?: number; processed?: number };
+}
+
+export interface MiniProgramAuditResult {
+  ok: boolean;
+  filename: string;
+  file_count: number;
+  pages_count: number;
+  pages: string[];
+  api_urls_count: number;
+  api_urls: string[];
+  cloud_functions: string[];
+  passive_alerts: Array<{ kind: string; label: string; severity: string; count: number; masked_samples: string[]; source_file?: string }>;
+  asset_writeback?: { total_new?: number; processed?: number };
 }
 
 export interface RiddleTask {
@@ -960,6 +1038,47 @@ export const riddleApi = {
       `/tasks/${encodeURIComponent(taskId)}/planner/trigger`,
       { method: "POST" },
     ),
+  // P1: Background Jobs, OOB Callback Verifier, OpenAPI/SourceMap & MiniProgram Auditors
+  listBackgroundJobs: (taskId = "") =>
+    riddleFetch<{ items: BackgroundJobItem[]; count: number }>(
+      `/p1/jobs${taskId ? `?task_id=${encodeURIComponent(taskId)}` : ""}`,
+    ),
+  getBackgroundJobOutput: (jobId: string, offset = 0, maxChars = 12000) =>
+    riddleFetch<BackgroundJobItem & { ok: boolean; stdout: string; next_offset: number; eof: boolean }>(
+      `/p1/jobs/${encodeURIComponent(jobId)}/output?offset=${offset}&max_chars=${maxChars}`,
+    ),
+  stopBackgroundJob: (jobId: string) =>
+    riddleFetch<{ ok: boolean; state: string }>(`/p1/jobs/${encodeURIComponent(jobId)}/stop`, {
+      method: "POST",
+    }),
+  createOOBToken: (taskId: string, label = "") =>
+    riddleFetch<{ ok: boolean; token: string; callback_url: string }>(
+      "/p1/oob/tokens",
+      { method: "POST", body: JSON.stringify({ task_id: taskId, label }) },
+    ),
+  listOOBInteractions: (params: { taskId?: string; token?: string; limit?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.taskId) qs.set("task_id", params.taskId);
+    if (params.token) qs.set("token", params.token);
+    if (params.limit) qs.set("limit", String(params.limit));
+    return riddleFetch<{
+      ok: boolean;
+      hit: boolean;
+      interaction_count: number;
+      interactions: OOBInteractionItem[];
+      tokens: OOBTokenItem[];
+    }>(`/p1/oob/interactions?${qs.toString()}`);
+  },
+  auditContracts: (body: { url?: string; spec_text?: string; task_id?: string }) =>
+    riddleFetch<ContractAuditResult>("/p1/contracts/audit", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  auditMiniProgram: (formData: FormData) =>
+    riddleFetch<MiniProgramAuditResult>("/p1/miniprogram/audit", {
+      method: "POST",
+      body: formData,
+    }),
   downloadTaskReportsExport: (taskId: string, format: "md" | "edusrc" = "md") =>
     downloadWithAuth(
       `/tasks/${encodeURIComponent(taskId)}/reports-export?format=${format}`,

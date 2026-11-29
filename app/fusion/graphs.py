@@ -79,8 +79,9 @@ def exploration_nodes(
     goals: list[Any],
     findings: list[Any],
     events: list[Any] | None = None,
+    intents: list[Any] | None = None,
 ) -> tuple[list[dict], list[dict], dict[str, str]]:
-    """从目标 / 漏洞 / 事件构建探索图；返回 (节点, 边, goal_id→node_id 映射)。"""
+    """从目标 / 意图 / 漏洞 / 事件构建探索图；返回 (节点, 边, goal_id→node_id 映射)。"""
     nodes: dict[str, dict] = {}
     edges: list[dict] = []
     goal_map: dict[str, str] = {}
@@ -101,6 +102,18 @@ def exploration_nodes(
         gnode = add("goal", gid, title, gid, {"criteria": criteria})
         if gid:
             goal_map[gid] = gnode
+
+    for it in intents or []:
+        iid = str(it.get("id") or "") if isinstance(it, dict) else str(getattr(it, "id", "") or "")
+        it_title = it.get("title") if isinstance(it, dict) else getattr(it, "title", "")
+        it_dim = it.get("dimension") if isinstance(it, dict) else getattr(it, "dimension", "")
+        it_state = it.get("state") if isinstance(it, dict) else getattr(it, "state", "")
+        it_host = it.get("host") if isinstance(it, dict) else getattr(it, "host", "")
+        it_facts = (it.get("facts") if isinstance(it, dict) else getattr(it, "facts", [])) or []
+        inode = add("intent", iid or it_title, f"[{it_dim}] {it_title}", iid, {"dimension": it_dim, "state": it_state, "host": it_host})
+        for fi, fc_text in enumerate(it_facts[:8]):
+            fnode_fact = add("fact", f"{iid}:fact{fi}", str(fc_text), iid)
+            edges.append({"kind": "yields", "src": inode, "dst": fnode_fact})
 
     for e in (events or [])[:200]:
         kind = str(e.get("kind") or "") if isinstance(e, dict) else str(getattr(e, "kind", "") or "")

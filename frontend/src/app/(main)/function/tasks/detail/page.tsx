@@ -17,6 +17,7 @@ import {
   GitBranch,
   History,
   KeyRound,
+  Layers,
   Pause,
   Pencil,
   Play,
@@ -55,6 +56,7 @@ import {
 
 import { CreateTaskDialog } from "../_components/create-task-dialog";
 import { CredentialVaultPanel, IntentFrontierPanel } from "./_components/dual-track-panels";
+import { P1SpecialSurfacesPanel } from "./_components/p1-surfaces-panel";
 
 interface LiveWorkerItem {
   worker_id?: string;
@@ -506,6 +508,9 @@ function TaskDetailInner() {
             </TabsTrigger>
             <TabsTrigger value="vault">
               <KeyRound className="mr-1.5 size-3.5" /> 多角色凭据保险库 ({credentials.length})
+            </TabsTrigger>
+            <TabsTrigger value="p1surfaces">
+              <Layers className="mr-1.5 size-3.5" /> 契约·小程序·OOB·后台作业
             </TabsTrigger>
             <TabsTrigger value="targets">目标队列与轨迹 ({targets.length})</TabsTrigger>
             <TabsTrigger value="findings">
@@ -974,6 +979,11 @@ function TaskDetailInner() {
           {/* Tab: Encrypted Multi-Role Credential Vault */}
           <TabsContent value="vault">
             <CredentialVaultPanel taskId={taskId} credentials={credentials} onRefresh={() => loadCore(true)} />
+          </TabsContent>
+
+          {/* Tab: P1 Special Attack Surfaces, OOB Verifier & Async Jobs */}
+          <TabsContent value="p1surfaces">
+            <P1SpecialSurfacesPanel taskId={taskId} onAssetsUpdated={() => loadCore(true)} />
           </TabsContent>
 
           {/* Tab 6: Config Snapshot */}

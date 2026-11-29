@@ -739,6 +739,173 @@ SESSION_TOOL_SCHEMAS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "upsert_assets",
+            "description": "双图资产实时写回工具：在侦察或契约分析中发现新子域、IP、后台服务或隐藏 API 端点时，立即批量写入全局六类资产库与任务双图，驱动 Planner 按 Asset×Dimension 缺口自动补单。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "assets": {
+                        "type": "array",
+                        "description": "待入图的资产对象数组",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "url": {"type": "string", "description": "完整服务或接口 URL"},
+                                "host": {"type": "string", "description": "域名或主机名"},
+                                "ip": {"type": "string", "description": "关联 IP"},
+                                "method": {"type": "string", "default": "GET"},
+                                "title": {"type": "string"},
+                                "params": {"type": "array", "items": {"type": "string"}},
+                                "technologies": {"type": "array", "items": {"type": "string"}},
+                                "auth_required": {"type": "boolean"},
+                            },
+                        },
+                    },
+                },
+                "required": ["assets"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "record_fact",
+            "description": "双图探索事实固化工具：将实证确认的鉴权规则、租户隔离参数、网关特征或关键业务流程写入任务双图 fact 节点与当前认知卡，供 Planner 与同任务其它 Worker 实时复用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "fact": {"type": "string", "description": "已实证的结构化事实结论"},
+                    "category": {
+                        "type": "string",
+                        "enum": ["auth_rule", "endpoint_contract", "tech_stack", "tenant_boundary", "sensitive_exposure", "waf_boundary", "business_flow", "general"],
+                        "default": "general",
+                    },
+                    "target_url": {"type": "string", "description": "关联的目标 URL"},
+                    "dimension": {"type": "string", "description": "关联覆盖维度"},
+                    "evidence": {"type": "string", "description": "简短实证依据摘要"},
+                },
+                "required": ["fact"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "job_start",
+            "description": "启动异步后台命令作业（与当前轮次解耦，不阻塞后续工具调用）。适用于耗时较长的受控探测或脚本核验，返回 job_id 后可通过 job_status / job_output 增量取结果。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "待后台执行的完整命令"},
+                    "label": {"type": "string", "description": "简短作业名称"},
+                    "timeout": {"type": "integer", "default": 300, "description": "后台作业最长运行秒数"},
+                },
+                "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "job_status",
+            "description": "查询异步后台作业的运行状态（running / completed / failed / stopped / timed_out）与输出体积。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "job_id": {"type": "string", "description": "job_start 返回的 job_id"},
+                },
+                "required": ["job_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "job_output",
+            "description": "按字符游标增量读取异步后台作业的 stdout/stderr 输出。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "job_id": {"type": "string", "description": "job_start 返回的 job_id"},
+                    "offset": {"type": "integer", "default": 0, "description": "上次返回的 next_offset，首次填 0"},
+                    "max_chars": {"type": "integer", "default": 8000, "description": "单次最大读取字符数"},
+                },
+                "required": ["job_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "job_stop",
+            "description": "主动终止指定的异步后台作业并回收子进程树。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "job_id": {"type": "string", "description": "job_start 返回的 job_id"},
+                },
+                "required": ["job_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "audit_api_contracts",
+            "description": "OpenAPI/Swagger 鉴权契约与前端 SourceMap (.js.map) 自动化解析器：自动探测并提取全量接口路径、参数及免鉴权端点（auth_required=false），并自动批量灌入双图 endpoint 节点。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "站点根地址、OpenAPI JSON URL、JS 文件 URL 或 .js.map URL"},
+                    "spec_text": {"type": "string", "description": "可选：已获取到的 OpenAPI 或 SourceMap JSON 原始文本"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "audit_miniprogram",
+            "description": "小程序包（.wxapkg 或解包目录）静态接口、云函数与敏感配置审计器：自动提取页面路由、后端 API 地址、云函数名与硬编码密钥，并将后端接口自动写入双图资产库。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "工作区内的 .wxapkg 文件路径或已解包目录路径"},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "oob_generate_token",
+            "description": "生成唯一的带外回连验证 Token 与回调 URL（用于无回显 SSRF、Webhook 外发或盲 XXE 的机械取证）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "label": {"type": "string", "description": "探测点备注标签（如 avatar_fetch_ssrf）"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "oob_check",
+            "description": "查询指定 OOB Token 是否收到真实外部回连命中记录（返回带 SHA-256 摘要的确定性回连凭据）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "token": {"type": "string", "description": "oob_generate_token 返回的 token"},
+                },
+                "required": ["token"],
+            },
+        },
+    },
 ]
 
 

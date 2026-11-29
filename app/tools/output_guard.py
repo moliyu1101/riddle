@@ -22,8 +22,11 @@ _PROMPT_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
 _EXTERNAL_TOOLS = frozenset({
     "http_request",
     "run_shell",
+    "job_output",
     "crawl_links",
     "analyze_javascript",
+    "audit_api_contracts",
+    "audit_miniprogram",
     "browser_action",
     "diff_http_responses",
     "http_batch",
@@ -39,6 +42,7 @@ _OBSERVATION_TOOLS = _EXTERNAL_TOOLS | frozenset({
     "fingerprint",
     "verify_known_vuln",
     "capture_evidence",
+    "oob_check",
 })
 
 
@@ -66,7 +70,7 @@ class ToolOutputLedger:
             if sc is not None:
                 self._observed_statuses.add(str(sc))
             parts: list[str] = []
-            for key in ("body", "stdout", "stderr", "request", "raw_request", "diff_summary", "body_a", "body_b"):
+            for key in ("body", "output", "stdout", "stderr", "request", "raw_request", "diff_summary", "body_a", "body_b"):
                 val = result.get(key)
                 if val:
                     parts.append(str(val))
@@ -216,7 +220,7 @@ def inspect_untrusted_tool_result(tool_name: str, result: Any) -> tuple[Any, str
     if tool_name not in _EXTERNAL_TOOLS or not isinstance(result, dict):
         return result, ""
 
-    blob_parts = [str(result.get(k) or "") for k in ("body", "stdout", "stderr", "title")]
+    blob_parts = [str(result.get(k) or "") for k in ("body", "output", "stdout", "stderr", "title")]
     blob = "\n".join(blob_parts)[:20000]
     hit_pattern = ""
     for pat in _PROMPT_INJECTION_PATTERNS:

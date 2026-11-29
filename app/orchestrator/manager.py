@@ -184,7 +184,9 @@ class OrchestratorManager:
 
     async def stop(self, task_id: str) -> None:
         from app.llm.usage import clear_usage
+        from app.tools.job_manager import job_pool
         clear_usage(task_id)  # 停止即清理用量行（否则长驻进程内只增不清）
+        job_pool.stop_all_for_task(task_id)
         runner = self._runners.pop(task_id, None)
         if runner:
             await runner.stop()
