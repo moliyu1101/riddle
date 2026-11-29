@@ -27,6 +27,8 @@ _EXTERNAL_TOOLS = frozenset({
     "analyze_javascript",
     "audit_api_contracts",
     "audit_miniprogram",
+    "service_auth_check",
+    "mcp_call_tool",
     "browser_action",
     "diff_http_responses",
     "http_batch",

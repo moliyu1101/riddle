@@ -4,6 +4,8 @@ import * as React from "react";
 import {
   Copy,
   FileCode2,
+  FolderGit2,
+  Globe,
   Loader2,
   PackageSearch,
   Radio,
@@ -25,9 +27,11 @@ import {
   riddleApi,
   type BackgroundJobItem,
   type ContractAuditResult,
+  type EgressReceiptItem,
   type MiniProgramAuditResult,
   type OOBInteractionItem,
   type OOBTokenItem,
+  type WhiteboxAuditResult,
 } from "@/lib/riddle-api";
 
 export function P1SpecialSurfacesPanel({
@@ -61,16 +65,26 @@ export function P1SpecialSurfacesPanel({
   const [auditingWx, setAuditingWx] = React.useState(false);
   const [wxRes, setWxRes] = React.useState<MiniProgramAuditResult | null>(null);
 
+  // 5. Whitebox Source Hybrid Auditor & Task Egress Receipts (P2)
+  const [wbFile, setWbFile] = React.useState<File | null>(null);
+  const [wbDir, setWbDir] = React.useState("");
+  const [wbBaseUrl, setWbBaseUrl] = React.useState("");
+  const [auditingWb, setAuditingWb] = React.useState(false);
+  const [wbRes, setWbRes] = React.useState<WhiteboxAuditResult | null>(null);
+  const [egressReceipts, setEgressReceipts] = React.useState<EgressReceiptItem[]>([]);
+
   const loadRuntimeData = React.useCallback(async () => {
-    const [jRes, oRes] = await Promise.allSettled([
+    const [jRes, oRes, egRes] = await Promise.allSettled([
       riddleApi.listBackgroundJobs(taskId),
       riddleApi.listOOBInteractions({ taskId, limit: 40 }),
+      riddleApi.getTaskEgressReceipts(taskId),
     ]);
     if (jRes.status === "fulfilled") setJobs(jRes.value.items ?? []);
     if (oRes.status === "fulfilled") {
       setOobTokens(oRes.value.tokens ?? []);
       setOobHits(oRes.value.interactions ?? []);
     }
+    if (egRes.status === "fulfilled") setEgressReceipts(egRes.value.items ?? []);
   }, [taskId]);
 
   React.useEffect(() => {
@@ -439,6 +453,136 @@ export function P1SpecialSurfacesPanel({
                 ) : null}
               </div>
             ) : null}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* P2 Row: Whitebox Source Hybrid Audit + Task Outbound Egress Receipt */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <FolderGit2 className="size-4 text-primary" /> 白盒源码挂载混合审计（SAST → 线上探索意图联动）
+            </CardTitle>
+            <CardDescription className="text-xs">
+              扫描本地授权源码目录或上传源码 ZIP，提取框架路由入双图，并将静态高危汇点自动转化为线上可达性验证意图。
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-xs">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!wbFile && !wbDir.trim()) {
+                  toast.error("请上传源码 ZIP 或填写本地授权源码目录路径");
+                  return;
+                }
+                setAuditingWb(true);
+                try {
+                  const fd = new FormData();
+                  fd.set("task_id", taskId);
+                  fd.set("seed_intents", "true");
+                  if (wbBaseUrl.trim()) fd.set("base_url", wbBaseUrl.trim());
+                  if (wbFile) fd.set("file", wbFile);
+                  if (wbDir.trim()) fd.set("source_dir", wbDir.trim());
+                  const res = await riddleApi.auditWhitebox(fd);
+                  setWbRes(res);
+                  toast.success(
+                    `白盒审计完成：扫描 ${res.scanned_files} 个文件，发现 ${res.sinks_count} 处汇点，派生 ${res.seeded_intents_count ?? 0} 条线上验证意图`,
+                  );
+                  await onAssetsUpdated?.();
+                } catch (err) {
+                  toast.error(`白盒审计失败：${err instanceof Error ? err.message : String(err)}`);
+                } finally {
+                  setAuditingWb(false);
+                }
+              }}
+              className="space-y-2"
+            >
+              <Input
+                placeholder="关联线上目标根地址（如 https://staging.corp.example.com，用于路由入图与派生意图）"
+                value={wbBaseUrl}
+                onChange={(e) => setWbBaseUrl(e.target.value)}
+                className="h-8 font-mono text-xs"
+              />
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <Input
+                  type="file"
+                  accept=".zip"
+                  onChange={(e) => setWbFile(e.target.files?.[0] ?? null)}
+                  className="h-8 text-xs"
+                />
+                <Input
+                  placeholder="或服务器本地授权源码目录路径…"
+                  value={wbDir}
+                  onChange={(e) => setWbDir(e.target.value)}
+                  className="h-8 font-mono text-xs"
+                />
+              </div>
+              <Button type="submit" size="sm" className="h-8 text-xs" disabled={auditingWb}>
+                {auditingWb ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : null}
+                执行白盒扫描并派生线上核验意图
+              </Button>
+            </form>
+
+            {wbRes ? (
+              <div className="space-y-2 rounded-lg border bg-muted/15 p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>扫描文件 {wbRes.scanned_files}</span>
+                  <span>提取路由 {wbRes.routes_count}</span>
+                  <Badge variant="destructive" className="text-[10px]">
+                    静态汇点 {wbRes.sinks_count} 处
+                  </Badge>
+                  <Badge variant="default" className="text-[10px]">
+                    派生意图 {wbRes.seeded_intents_count ?? 0} 条
+                  </Badge>
+                </div>
+                <div className="max-h-36 space-y-1 overflow-y-auto font-mono text-[11px]">
+                  {wbRes.sinks.slice(0, 12).map((s, idx) => (
+                    <div key={idx} className="rounded bg-background px-2 py-1">
+                      <span className="font-semibold text-amber-600 dark:text-amber-400">[{s.sink_kind}]</span>{" "}
+                      {s.file}:{s.line} {s.linked_route ? `→ ${s.linked_method} ${s.linked_route}` : ""}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Globe className="size-4 text-primary" /> 任务级只读出网出口回执 (Egress Receipt)
+            </CardTitle>
+            <CardDescription className="text-xs">
+              按任务聚合记录所有原生 HTTP 探测请求的真实出口通道、脱敏代理端点与请求计数，满足授权合规溯源。
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2 text-xs">
+            {egressReceipts.length === 0 ? (
+              <div className="rounded-lg border border-dashed py-10 text-center text-muted-foreground">
+                当前任务尚未产生出网请求回执记录
+              </div>
+            ) : (
+              egressReceipts.map((eg) => (
+                <div key={eg.id} className="flex items-center justify-between gap-2 rounded-lg border p-2.5">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Badge variant={eg.egress_mode === "proxy" ? "default" : "outline"} className="uppercase text-[10px]">
+                        {eg.egress_mode}
+                      </Badge>
+                      <span className="truncate font-mono font-medium">{eg.masked_endpoint}</span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-muted-foreground">
+                      出口 IP：{eg.exit_ip || "未标定"} · 最近活跃：{eg.last_used_at.slice(0, 19).replace("T", " ")}
+                    </div>
+                  </div>
+                  <Badge variant="secondary" className="font-mono tabular-nums">
+                    {eg.request_count} reqs
+                  </Badge>
+                </div>
+              ))
+            )}
           </CardContent>
         </Card>
       </div>

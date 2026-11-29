@@ -273,6 +273,7 @@ class ToolExecutor:
         }
         # HTTP 会话复用：持久 httpx.Client（惰性创建），避免同 host 大量请求每次重做 TCP+TLS 握手。
         self._client: Optional[httpx.Client] = None
+        self._proxy_clients: dict[str, httpx.Client] = {}
         # 浏览器自动化会话（browser_action 工具）：惰性初始化 + idle 超时自动关闭。
         self._browser_session = None
         # 工作目录体积：增量估算 + 周期性全目录校准（见 _write_log），避免每次写日志都全目录扫描。
@@ -629,12 +630,34 @@ class ToolExecutor:
         self._writes_since_scan += 1
         return log_file
 
-    def _get_http_client(self) -> httpx.Client:
-        """惰性复用的持久 HTTP client（连接池），避免同 host 大量请求重复 TCP+TLS 握手。
+    def _get_http_client(self, proxy_url: str = "") -> httpx.Client:
+        """惰性复用的持久 HTTP client（支持直连池与多代理节点池）。"""
+        if proxy_url:
+            p_map = getattr(self, "_proxy_clients", None)
+            if p_map is None:
+                p_map = {}
+                self._proxy_clients = p_map
+            existing = p_map.get(proxy_url)
+            if existing is None or existing.is_closed:
+                if len(p_map) >= 6:
+                    oldest_k = next(iter(p_map))
+                    old_c = p_map.pop(oldest_k, None)
+                    if old_c is not None:
+                        try:
+                            old_c.close()
+                        except Exception:
+                            pass
+                existing = httpx.Client(
+                    proxy=proxy_url,
+                    trust_env=False,
+                    verify=False,
+                    timeout=20,
+                    follow_redirects=False,
+                    limits=httpx.Limits(max_keepalive_connections=4, max_connections=16, keepalive_expiry=20.0),
+                )
+                p_map[proxy_url] = existing
+            return existing
 
-        per-request 的 timeout/follow_redirects 在 build_request/send 时逐次覆盖；cookie 每次
-        请求前清空再从 self._session_cookies 重灌，保证会话态唯一真值来源、jar 不跨 host 累积。
-        """
         if self._client is None or self._client.is_closed:
             self._client = httpx.Client(
                 verify=False,
@@ -647,15 +670,19 @@ class ToolExecutor:
         return self._client
 
     def close_http_client(self) -> None:
-        # 经 kill_processes 调用。正常完成时无 in-flight 请求；取消路径（cancel_running →
-        # kill_processes）下 worker 线程可能正在 send/iter，此时 close 会让该请求抛异常并被
-        # http_request 的 except 兜成 {ok:false}——这正是取消语义（放弃在途请求），有意为之。
         if self._client is not None:
             try:
                 self._client.close()
             except Exception:
                 pass
             self._client = None
+        for pc in list((getattr(self, "_proxy_clients", None) or {}).values()):
+            try:
+                pc.close()
+            except Exception:
+                pass
+        if hasattr(self, "_proxy_clients"):
+            self._proxy_clients.clear()
 
     # ---- http_request ----
     def http_request(
@@ -826,35 +853,72 @@ class ToolExecutor:
         merged_headers, session_applied = self._apply_session(headers)
 
         req: httpx.Request | None = None
+        chosen_proxy: dict[str, Any] | None = None
+        db_ov = getattr(self, "db_path_override", None)
         try:
-            # 用持久 cookie jar 的 Client：跟随重定向时 httpx 会自动把每一跳 Set-Cookie
-            # 存进 jar 并在后续跳转/同域请求里带上——这是走通 CAS/SSO 这类
-            # 「302 连环跳 + 每跳发新 Cookie（lt→CASTGC→ST ticket→JSESSIONID）」登录链的关键。
-            # 之前每次新建无 jar 的 Client + 只读最终 resp.cookies，会丢掉中间跳的 CASTGC/跨域
-            # JSESSIONID，导致「明明账号对却始终登不进、没法进系统深挖」。
-            # 持久复用的 client（连接池）；timeout/follow_redirects 逐请求覆盖。
-            client = self._get_http_client()
-            # 每次请求前清空 jar 并仅灌入当前维持的 session cookie，保持与“每次新建 Client”
-            # 完全一致的会话语义，避免持久 jar 跨请求/跨 host 累积串号。
+            from app.tools.proxy_pool import (
+                record_task_egress_receipt,
+                report_proxy_outcome,
+                select_proxy_for_request,
+            )
+
+            use_pool_pref = (getattr(self, "program_profile", None) or {}).get("use_proxy_pool")
+            chosen_proxy = select_proxy_for_request(force_use_pool=use_pool_pref, db_path=db_ov)
+        except Exception:
+            chosen_proxy = None
+
+        def _send_via(p_url: str) -> tuple[httpx.Request, httpx.Response, str, bool, list[str]]:
+            c = self._get_http_client(proxy_url=p_url)
             try:
-                client.cookies.clear()
+                c.cookies.clear()
             except Exception:
                 pass
             for _ck, _cv in self._session_cookies.items():
                 try:
-                    client.cookies.set(_ck, _cv)
+                    c.cookies.set(_ck, _cv)
                 except Exception:
                     pass
-            req = client.build_request(
+            r_built = c.build_request(
                 method.upper(), url, headers=merged_headers, content=data, json=json_body,
                 timeout=timeout,
             )
             with capped_resolution():
-                resp = client.send(req, stream=True, follow_redirects=follow_redirects)
-            body, truncated = self._read_limited_response(resp)
-            # 吸收整条重定向链（resp.history 里每个中间 302 + 最终响应）的 Set-Cookie，
-            # 而不是只读最终 resp.cookies；再兜底吸收 client.cookies jar 里的全部。
-            session_updated = self._absorb_redirect_chain(resp, client)
+                r_resp = c.send(r_built, stream=True, follow_redirects=follow_redirects)
+            r_body, r_trunc = self._read_limited_response(r_resp)
+            r_sess_upd = self._absorb_redirect_chain(r_resp, c)
+            return r_built, r_resp, r_body, r_trunc, r_sess_upd
+
+        t_req_start = time.perf_counter()
+        egress_label = "direct"
+        try:
+            if chosen_proxy:
+                try:
+                    req, resp, body, truncated, session_updated = _send_via(chosen_proxy["proxy_url"])
+                    lat_ms = int((time.perf_counter() - t_req_start) * 1000)
+                    egress_label = chosen_proxy["masked_url"]
+                    report_proxy_outcome(chosen_proxy["id"], ok=True, latency_ms=lat_ms, db_path=db_ov)
+                    if getattr(self, "task_id", ""):
+                        record_task_egress_receipt(
+                            self.task_id,
+                            egress_mode="proxy",
+                            proxy_id=chosen_proxy["id"],
+                            masked_endpoint=egress_label,
+                            exit_ip=chosen_proxy.get("exit_ip", ""),
+                            db_path=db_ov,
+                        )
+                except Exception as proxy_exc:
+                    lat_ms = int((time.perf_counter() - t_req_start) * 1000)
+                    report_proxy_outcome(chosen_proxy["id"], ok=False, latency_ms=lat_ms, error=str(proxy_exc), db_path=db_ov)
+                    if not chosen_proxy.get("fallback_direct", True):
+                        raise
+                    req, resp, body, truncated, session_updated = _send_via("")
+                    egress_label = "direct(fallback)"
+                    if getattr(self, "task_id", ""):
+                        record_task_egress_receipt(self.task_id, egress_mode="direct", masked_endpoint="direct", db_path=db_ov)
+            else:
+                req, resp, body, truncated, session_updated = _send_via("")
+                if getattr(self, "task_id", ""):
+                    record_task_egress_receipt(self.task_id, egress_mode="direct", masked_endpoint="direct", db_path=db_ov)
         except Exception as e:
             return {"ok": False, "error": f"HTTP 请求异常: {e}", "url": url}
 
@@ -1822,6 +1886,52 @@ class ToolExecutor:
         return check_oob_interactions(
             token=token,
             task_id=self.task_id,
+            db_path=self.db_path_override,
+        )
+
+    def service_auth_check(self, service: str, host: str = "", port: int = 0) -> dict[str, Any]:
+        from app.fusion.scope_guard import normalize_host
+        from app.tools.protocol_probes import check_service_auth
+
+        eff_host = (host or "").strip() or normalize_host(self.target)
+        return check_service_auth(
+            eff_host,
+            service,
+            port=port,
+            program_profile=self.program_profile,
+            task_id=self.task_id,
+        )
+
+    def mcp_list_tools(self) -> dict[str, Any]:
+        from app.tools.mcp_client import list_mcp_servers
+
+        servers = list_mcp_servers(enabled_only=True, db_path=self.db_path_override)
+        return {
+            "ok": True,
+            "servers_count": len(servers),
+            "servers": [
+                {
+                    "id": s["id"],
+                    "name": s["name"],
+                    "transport": s["transport"],
+                    "tools": s["tools"],
+                }
+                for s in servers
+            ],
+        }
+
+    def mcp_call_tool(
+        self,
+        server: str,
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        from app.tools.mcp_client import call_mcp_tool_sync
+
+        return call_mcp_tool_sync(
+            server,
+            tool_name,
+            arguments=arguments,
             db_path=self.db_path_override,
         )
 
