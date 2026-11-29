@@ -9,6 +9,7 @@ import {
   Network,
   Radar,
   ScrollText,
+  ServerCog,
   Settings2,
   ShieldAlert,
   ShieldCheck,
@@ -85,6 +86,7 @@ export const sidebarItems: NavGroup[] = [
     items: [
       { id: "llm", title: "模型与多角色路由", url: "/system/llm", icon: Brain },
       { id: "agents", title: "Agent 协同", url: "/system/agents", icon: Bot },
+      { id: "infra", title: "代理池·MCP·体检", url: "/system/infra", icon: ServerCog, badge: "new" },
       { id: "logs", title: "运行日志", url: "/system/logs", icon: ScrollText },
       { id: "settings", title: "系统与引擎配置", url: "/system/settings", icon: Settings2 },
     ],

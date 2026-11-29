@@ -906,6 +906,50 @@ SESSION_TOOL_SCHEMAS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "service_auth_check",
+            "description": "中间件与基础设施端口只读握手与未授权访问核验工具：对 Redis/Memcached/Elasticsearch/Docker/Etcd/Nacos/Prometheus/MySQL/PostgreSQL/MongoDB/SSH/FTP/SMTP 执行零破坏只读探活（自动遵守 Program Profile 范围硬护栏）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "host": {"type": "string", "description": "目标主机名或 IP"},
+                    "service": {
+                        "type": "string",
+                        "enum": ["redis", "memcached", "mysql", "postgresql", "mongodb", "ssh", "ftp", "smtp", "elasticsearch", "docker_api", "etcd", "kubelet_ro", "prometheus", "nacos"],
+                        "description": "待核验的中间件或协议类型",
+                    },
+                    "port": {"type": "integer", "description": "可选自定义端口，留空使用该服务标准默认端口"},
+                },
+                "required": ["service"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "mcp_list_tools",
+            "description": "查询当前平台已挂载且启用的外部 MCP Server 列表及其暴露的工具清单。",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "mcp_call_tool",
+            "description": "通过 JSON-RPC 2.0 协议调用已挂载 MCP Server 上的外部扩展工具（http 或 stdio 传输）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "server": {"type": "string", "description": "MCP 服务 ID 或名称"},
+                    "tool_name": {"type": "string", "description": "要调用的 MCP 工具名"},
+                    "arguments": {"type": "object", "description": "传递给该 MCP 工具的参数对象"},
+                },
+                "required": ["server", "tool_name"],
+            },
+        },
+    },
 ]
 
 

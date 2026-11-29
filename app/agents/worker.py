@@ -2000,6 +2000,30 @@ class Worker:
             self._emit("tool_oob_check", round=rnd, token=tok[:48])
             return self.executor.oob_check(token=tok)
 
+        if name == "service_auth_check":
+            self._mark_tool_used(name, rnd)
+            svc = (args.get("service") or "").strip()
+            if not svc:
+                return self._tool_arg_error("service_auth_check", "service", "必须传入待核验的 service 类型。")
+            h = (args.get("host") or "").strip()
+            p = int(args.get("port") or 0)
+            self._emit("tool_service_auth_check", round=rnd, service=svc, host=h[:120], port=p)
+            return self.executor.service_auth_check(service=svc, host=h, port=p)
+
+        if name == "mcp_list_tools":
+            self._mark_tool_used(name, rnd)
+            return self.executor.mcp_list_tools()
+
+        if name == "mcp_call_tool":
+            self._mark_tool_used(name, rnd)
+            srv = (args.get("server") or "").strip()
+            tname = (args.get("tool_name") or "").strip()
+            if not srv or not tname:
+                return self._tool_arg_error("mcp_call_tool", "server/tool_name", "必须传入 server 与 tool_name。")
+            self._emit("tool_mcp_call", round=rnd, server=srv[:60], tool_name=tname[:80])
+            t_args = args.get("arguments") if isinstance(args.get("arguments"), dict) else {}
+            return self.executor.mcp_call_tool(server=srv, tool_name=tname, arguments=t_args)
+
         if name == "update_notes":
             self._mark_tool_used(name, rnd)
             return self.executor.update_notes(notes=args.get("notes", ""))

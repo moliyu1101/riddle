@@ -140,6 +140,7 @@ export interface ProgramProfile {
   custom_headers?: Record<string, string>;
   dry_run?: boolean;
   allow_race?: boolean;
+  use_proxy_pool?: boolean | null;
   evidence_verify_mode?: "block_high" | "warn" | "off" | string;
 }
 
@@ -303,6 +304,99 @@ export interface MiniProgramAuditResult {
   cloud_functions: string[];
   passive_alerts: Array<{ kind: string; label: string; severity: string; count: number; masked_samples: string[]; source_file?: string }>;
   asset_writeback?: { total_new?: number; processed?: number };
+}
+
+export interface ProxyPoolSettings {
+  global_enabled: boolean;
+  strategy: "round_robin" | "least_fail" | string;
+  fallback_direct: boolean;
+}
+
+export interface ProxyNodeItem {
+  id: string;
+  label: string;
+  masked_url: string;
+  enabled: boolean;
+  circuit_open: boolean;
+  fail_streak: number;
+  cooldown_until: string;
+  total_requests: number;
+  total_failures: number;
+  last_latency_ms: number;
+  last_exit_ip: string;
+  last_error: string;
+  last_checked_at: string;
+  created_at: string;
+}
+
+export interface EgressReceiptItem {
+  id: string;
+  task_id: string;
+  egress_mode: "direct" | "proxy" | string;
+  proxy_id: string;
+  masked_endpoint: string;
+  exit_ip: string;
+  request_count: number;
+  first_used_at: string;
+  last_used_at: string;
+}
+
+export interface WhiteboxAuditResult {
+  ok: boolean;
+  scanned_files: number;
+  routes_count: number;
+  routes: Array<{ method: string; path: string; file: string }>;
+  sinks_count: number;
+  sinks: Array<{
+    sink_kind: string;
+    dimension: string;
+    severity: string;
+    description: string;
+    file: string;
+    line: number;
+    snippet: string;
+    linked_route: string;
+    linked_method: string;
+  }>;
+  passive_alerts: Array<{ kind: string; label: string; severity: string; count: number; masked_samples: string[]; file?: string }>;
+  asset_writeback?: { total_new?: number };
+  seeded_intents_count?: number;
+  seeded_intents?: Array<{ id: string; title: string; target_url: string; dimension: string; sink_kind: string }>;
+}
+
+export interface MCPServerItem {
+  id: string;
+  name: string;
+  transport: "http" | "stdio" | string;
+  endpoint: string;
+  args: string[];
+  header_keys: string[];
+  enabled: boolean;
+  tools_count: number;
+  tools: Array<{ name: string; description?: string; inputSchema?: Record<string, unknown> }>;
+  last_status: string;
+  last_error: string;
+  last_checked_at: string;
+  created_at: string;
+}
+
+export interface ToolchainDoctorReport {
+  ok: boolean;
+  total: number;
+  installed_count: number;
+  missing_count: number;
+  readiness_ratio: number;
+  categories: Array<{ category: string; installed: number; total: number }>;
+  items: Array<{
+    id: string;
+    name: string;
+    kind: "cli" | "python_pkg" | string;
+    category: string;
+    installed: boolean;
+    path: string;
+    version: string;
+    purpose: string;
+  }>;
 }
 
 export interface RiddleTask {
@@ -1078,6 +1172,67 @@ export const riddleApi = {
     riddleFetch<MiniProgramAuditResult>("/p1/miniprogram/audit", {
       method: "POST",
       body: formData,
+    }),
+  // P2: Proxy Pool, Egress Receipts, Whitebox Hybrid Audit, MCP Client & Toolchain Doctor
+  getProxies: () =>
+    riddleFetch<{ settings: ProxyPoolSettings; items: ProxyNodeItem[] }>("/p2/proxies"),
+  saveProxySettings: (body: Partial<ProxyPoolSettings>) =>
+    riddleFetch<{ ok: boolean; settings: ProxyPoolSettings }>("/p2/proxies/settings", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  importProxies: (body: { raw_text: string; default_scheme?: string; label_prefix?: string }) =>
+    riddleFetch<{ ok: boolean; added: number; skipped: number }>("/p2/proxies/import", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  probeProxy: (proxyId: string) =>
+    riddleFetch<{ ok: boolean; latency_ms: number; exit_ip?: string; error?: string }>(
+      `/p2/proxies/${encodeURIComponent(proxyId)}/probe`,
+      { method: "POST" },
+    ),
+  manageProxy: (proxyId: string, action: "enable" | "disable" | "reset_breaker" | "delete") =>
+    riddleFetch<{ ok: boolean }>(`/p2/proxies/${encodeURIComponent(proxyId)}/action`, {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    }),
+  getTaskEgressReceipts: (taskId: string) =>
+    riddleFetch<{ task_id: string; items: EgressReceiptItem[] }>(
+      `/p2/egress/${encodeURIComponent(taskId)}`,
+    ),
+  auditWhitebox: (formData: FormData) =>
+    riddleFetch<WhiteboxAuditResult>("/p2/whitebox/audit", {
+      method: "POST",
+      body: formData,
+    }),
+  listMCPServers: () =>
+    riddleFetch<{ items: MCPServerItem[] }>("/p2/mcp/servers"),
+  createMCPServer: (body: {
+    name: string;
+    transport: string;
+    endpoint: string;
+    args?: string[];
+    headers?: Record<string, string>;
+  }) =>
+    riddleFetch<{ ok: boolean; server: MCPServerItem }>("/p2/mcp/servers", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  probeMCPServer: (serverId: string) =>
+    riddleFetch<{ ok: boolean; server?: MCPServerItem; error?: string }>(
+      `/p2/mcp/servers/${encodeURIComponent(serverId)}/probe`,
+      { method: "POST" },
+    ),
+  deleteMCPServer: (serverId: string) =>
+    riddleFetch<void>(`/p2/mcp/servers/${encodeURIComponent(serverId)}`, {
+      method: "DELETE",
+    }),
+  getToolchainDoctor: (refresh = false) =>
+    riddleFetch<ToolchainDoctorReport>(`/p2/toolchain/doctor${refresh ? "?refresh=true" : ""}`),
+  checkServiceAuth: (body: { host: string; service: string; port?: number }) =>
+    riddleFetch<Record<string, unknown>>("/p2/protocols/check", {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
   downloadTaskReportsExport: (taskId: string, format: "md" | "edusrc" = "md") =>
     downloadWithAuth(
