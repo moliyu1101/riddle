@@ -16,8 +16,8 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
-    Finding, FusionGoal, FusionGraphEdge, FusionGraphNode, FusionTraffic,
-    Intel, Review, Target, Task, TaskEvent, to_cst_iso,
+    ExplorationIntent, Finding, FusionGoal, FusionGraphEdge, FusionGraphNode, FusionTraffic,
+    GlobalAsset, Intel, Review, Target, Task, TaskEvent, to_cst_iso,
 )
 from app.db.session import get_session
 from app.settings_service import effective_settings, update_settings
@@ -346,9 +346,11 @@ def _edge_dict(row: FusionGraphEdge) -> dict:
 
 
 def _traffic_dict(row: FusionTraffic) -> dict:
+    notes = row.notes or ""
     return {"id": row.id, "role": row.role, "method": row.method, "url": row.url,
             "status_code": row.status_code, "request_head": row.request_head,
             "response_head": row.response_head, "body_sha256": row.body_sha256,
+            "notes": notes, "has_passive_alert": "被动敏感命中" in notes,
             "finding_id": row.finding_id, "created_at": to_cst_iso(row.created_at)}
 
 
@@ -401,16 +403,27 @@ async def rebuild_graph(task_id: str, session: AsyncSession = Depends(get_sessio
     targets = (await session.execute(select(Target).where(Target.task_id == task_id))).scalars().all()
     goal_rows = (await session.execute(select(FusionGoal).where(FusionGoal.task_id == task_id))).scalars().all()
     findings = (await session.execute(select(Finding).where(Finding.task_id == task_id))).scalars().all()
+    intent_rows = (await session.execute(select(ExplorationIntent).where(ExplorationIntent.task_id == task_id))).scalars().all()
+    global_asset_rows = (await session.execute(select(GlobalAsset).order_by(GlobalAsset.last_seen.desc()).limit(300))).scalars().all()
     events = (await session.execute(
         select(TaskEvent).where(TaskEvent.task_id == task_id).order_by(TaskEvent.id.desc()).limit(200)
     )).scalars().all()
 
     tdicts = [{"id": t.id, "url": t.url, "host": t.host, "ip": t.ip, "title": t.title} for t in targets]
+    for ga in global_asset_rows:
+        if task_id in (ga.task_ids or []):
+            tdicts.append({
+                "id": ga.id,
+                "url": ga.value if str(ga.value or "").startswith(("http://", "https://")) else "",
+                "host": ga.host,
+                "ip": ga.ip,
+                "title": ga.title,
+            })
     gdicts = [{"id": g.goal_key, "title": g.title, "criteria": g.criteria} for g in goal_rows]
     fdicts = [_finding_to_dict(f) for f in findings]
     edicts = [{"kind": e.kind, "message": e.message} for e in events]
     asset_nodes, asset_edges = graphs.asset_nodes(tdicts)
-    explore_nodes, explore_edges, _ = graphs.exploration_nodes(gdicts, fdicts, edicts)
+    explore_nodes, explore_edges, _ = graphs.exploration_nodes(gdicts, fdicts, edicts, intents=list(intent_rows))
     # 覆盖边：已完成目标对应的 endpoint 节点记一条 covers
     for t in targets:
         if t.status not in ("done", "skipped"):
@@ -425,9 +438,17 @@ async def rebuild_graph(task_id: str, session: AsyncSession = Depends(get_sessio
     await session.execute(delete(FusionGraphEdge).where(FusionGraphEdge.task_id == task_id))
     await session.execute(delete(FusionGraphNode).where(FusionGraphNode.task_id == task_id))
     for n in nodes:
-        session.add(FusionGraphNode(task_id=task_id, **n))
+        scoped_nid = graphs.node_id(task_id, n["id"])
+        session.add(FusionGraphNode(task_id=task_id, **{**n, "id": scoped_nid}))
     for e in edges:
-        session.add(FusionGraphEdge(task_id=task_id, **{k: e[k] for k in ("kind", "src", "dst")}))
+        session.add(
+            FusionGraphEdge(
+                task_id=task_id,
+                kind=e["kind"],
+                src=graphs.node_id(task_id, e["src"]),
+                dst=graphs.node_id(task_id, e["dst"]),
+            )
+        )
     await session.commit()
     return {"ok": True, "task_id": task_id, "nodes": len(nodes), "edges": len(edges),
             "coverage": graphs.coverage(nodes, edges)}

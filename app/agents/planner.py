@@ -19,7 +19,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent_runtime import AGENT_EXECUTOR
-from app.db.models import ExplorationIntent, Finding, Target, Task, TaskCredential, to_cst_iso
+from app.db.models import (
+    ExplorationIntent,
+    Finding,
+    FusionGraphNode,
+    GlobalAsset,
+    Target,
+    Task,
+    TaskCredential,
+    to_cst_iso,
+)
 from app.fusion.scope_guard import normalize_host
 from app.llm.client import LLMClient
 from app.tools.program_profile import render_program_profile_block
@@ -64,8 +73,13 @@ def infer_dimension_from_vuln_type(vuln_type: str) -> str:
     return "audit_verify"
 
 
-def compute_coverage_matrix(intents: list[ExplorationIntent], findings: list[Finding]) -> dict[str, Any]:
-    """统计 9 大评估维度的意图执行状态与漏洞产出覆盖度。"""
+def compute_coverage_matrix(
+    intents: list[ExplorationIntent],
+    findings: list[Finding],
+    *,
+    hosts: list[str] | None = None,
+) -> dict[str, Any]:
+    """统计 9 大评估维度汇总状态，并计算 Asset × Dimension 二维覆盖率矩阵与缺口清单。"""
     by_dim: dict[str, dict[str, Any]] = {
         dim: {
             "dimension": dim,
@@ -80,23 +94,67 @@ def compute_coverage_matrix(intents: list[ExplorationIntent], findings: list[Fin
         for dim, label in ASSESSMENT_DIMENSIONS
     }
 
+    host_set: list[str] = []
+    seen_hosts: set[str] = set()
+    for h in hosts or []:
+        nh = normalize_host(h)
+        if nh and nh not in seen_hosts:
+            seen_hosts.add(nh)
+            host_set.append(nh)
+    for it in intents:
+        nh = normalize_host(it.host or it.target_url)
+        if nh and nh not in seen_hosts:
+            seen_hosts.add(nh)
+            host_set.append(nh)
+    for f in findings:
+        if (f.status or "") == "superseded":
+            continue
+        nh = normalize_host(f.target_url)
+        if nh and nh not in seen_hosts:
+            seen_hosts.add(nh)
+            host_set.append(nh)
+    host_set = host_set[:30]
+
+    # 二维状态表：(host, dim) -> rank/state
+    state_rank = {"untested": 0, "open": 1, "done": 2, "running": 3, "finding": 4}
+    cell_map: dict[tuple[str, str], str] = {
+        (h, d): "untested" for h in host_set for d, _ in ASSESSMENT_DIMENSIONS
+    }
+
+    def _bump_cell(h: str, d: str, new_st: str) -> None:
+        if (h, d) not in cell_map:
+            return
+        cur = cell_map[(h, d)]
+        if state_rank.get(new_st, 0) > state_rank.get(cur, 0):
+            cell_map[(h, d)] = new_st
+
     for it in intents:
         dim = normalize_dimension(it.dimension)
         slot = by_dim[dim]
         slot["total_intents"] += 1
         st = (it.state or "open").lower()
+        nh = normalize_host(it.host or it.target_url)
         if st == "running":
             slot["running_count"] += 1
+            if nh:
+                _bump_cell(nh, dim, "running")
         elif st in ("open", "paused"):
             slot["open_count"] += 1
+            if nh:
+                _bump_cell(nh, dim, "open")
         elif st in ("done", "exhausted", "blocked"):
             slot["done_count"] += 1
+            if nh:
+                _bump_cell(nh, dim, "done")
 
     for f in findings:
         if (f.status or "") == "superseded":
             continue
         dim = infer_dimension_from_vuln_type(f.vuln_type or "")
         by_dim[dim]["findings_count"] += 1
+        nh = normalize_host(f.target_url)
+        if nh:
+            _bump_cell(nh, dim, "finding")
 
     covered = 0
     dimensions_out: list[dict[str, Any]] = []
@@ -117,12 +175,43 @@ def compute_coverage_matrix(intents: list[ExplorationIntent], findings: list[Fin
             slot["state"] = "untested"
         dimensions_out.append(slot)
 
+    asset_rows: list[dict[str, Any]] = []
+    uncovered_cells: list[dict[str, str]] = []
+    covered_cells = 0
+    core_dims = ("recon", "js_contract", "unauth_exposure", "auth_idor", "injection_rce", "file_transfer", "business_logic")
+    for h in host_set:
+        cells: dict[str, str] = {}
+        host_cov = 0
+        for dim, label in ASSESSMENT_DIMENSIONS:
+            cst = cell_map.get((h, dim), "untested")
+            cells[dim] = cst
+            if cst in ("done", "running", "finding"):
+                covered_cells += 1
+                host_cov += 1
+            elif cst == "untested" and dim in core_dims:
+                uncovered_cells.append({"host": h, "dimension": dim, "label": label})
+        asset_rows.append({
+            "host": h,
+            "cells": cells,
+            "covered_count": host_cov,
+            "coverage_ratio": round(host_cov / max(1, len(ASSESSMENT_DIMENSIONS)), 4),
+        })
+
     total = len(ASSESSMENT_DIMENSIONS)
+    total_cells = len(host_set) * total
     return {
         "dimensions": dimensions_out,
         "covered_count": covered,
         "total_dimensions": total,
         "coverage_ratio": round(covered / max(1, total), 4),
+        "asset_matrix": {
+            "hosts": host_set,
+            "rows": asset_rows,
+            "covered_cells": covered_cells,
+            "total_cells": total_cells,
+            "cell_coverage_ratio": round(covered_cells / max(1, total_cells), 4) if total_cells else 0.0,
+            "uncovered_cells": uncovered_cells[:36],
+        },
     }
 
 
@@ -470,15 +559,46 @@ async def plan_next_intents(
             select(TaskCredential).where(TaskCredential.task_id == task.id)
         )
     ).scalars().all()
+    graph_fact_nodes = (
+        await session.execute(
+            select(FusionGraphNode)
+            .where(FusionGraphNode.task_id == task.id, FusionGraphNode.kind == "fact")
+            .order_by(FusionGraphNode.created_at.desc())
+            .limit(20)
+        )
+    ).scalars().all()
+    task_global_assets = (
+        await session.execute(
+            select(GlobalAsset)
+            .where(GlobalAsset.asset_type.in_(("subdomain", "service")))
+            .order_by(GlobalAsset.last_seen.desc())
+            .limit(200)
+        )
+    ).scalars().all()
 
     candidate_urls = _extract_candidate_urls_from_task(task, list(root_targets))
-    matrix = compute_coverage_matrix(list(all_intents), list(all_findings))
+    seen_cand = set(candidate_urls)
+    for ga in task_global_assets:
+        tids = ga.task_ids or []
+        if task.id in tids:
+            u_cand = ga.value if str(ga.value or "").startswith(("http://", "https://")) else (f"https://{ga.host}" if ga.host else "")
+            if u_cand and u_cand not in seen_cand and len(candidate_urls) < 25:
+                seen_cand.add(u_cand)
+                candidate_urls.append(u_cand)
+
+    host_candidates = [normalize_host(u) for u in candidate_urls if normalize_host(u)]
+    matrix = compute_coverage_matrix(list(all_intents), list(all_findings), hosts=host_candidates)
     if not candidate_urls:
         return {"added": 0, "todos": list(task.planner_todo or []), "coverage_matrix": matrix, "used_fallback": True}
 
     untested_dims = [d["dimension"] for d in matrix["dimensions"] if d["state"] == "untested"]
+    uncovered_cells = (matrix.get("asset_matrix") or {}).get("uncovered_cells") or []
     recent_facts: list[str] = []
     recent_reflections: list[str] = []
+    for fn in graph_fact_nodes:
+        lbl = str(fn.label or "").strip()
+        if lbl and lbl not in recent_facts:
+            recent_facts.append(lbl[:200])
     for it in all_intents[-12:]:
         for fc in (it.facts or []):
             if fc and fc not in recent_facts:
@@ -508,8 +628,14 @@ async def plan_next_intents(
 
     snapshot_lines = [
         f"任务名称：{task.name}",
-        f"候选目标入口：{', '.join(candidate_urls[:8])}",
+        f"候选目标入口：{', '.join(candidate_urls[:10])}",
         f"未覆盖评估维度：{', '.join(untested_dims) if untested_dims else '核心维度均已触达'}",
+        "Asset × Dimension 覆盖缺口（优先从以下未覆盖资产维度派单）："
+        + (
+            ", ".join(f"{c['host']}[{c['dimension']}]" for c in uncovered_cells[:12])
+            if uncovered_cells
+            else "无明显空白单元格"
+        ),
         f"已有活跃/待派发意图数：{sum(1 for x in all_intents if x.state in ('open', 'running'))}",
         f"历史已沉淀漏洞数：{len(all_findings)}",
         f"当前 Planner Todo：{json.dumps(task.planner_todo or [], ensure_ascii=False)[:1000]}",
@@ -599,30 +725,55 @@ async def plan_next_intents(
             session.add(it)
             added_intents.append(it)
 
-    # 确定性种子保底：当首次启动或 LLM 未返回有效新意图且尚无意图时，按根目标生成标准化纵深评估意图
-    if not added_intents and not all_intents:
-        used_fallback = True
-        for u in candidate_urls[:3]:
-            h = normalize_host(u)
-            if not h:
-                continue
-            dummy_tgt = Target(task_id=task.id, url=u, host=h, priority_score=100.0)
-            seeded = await seed_deep_intents_for_target(
-                session,
-                task,
-                dummy_tgt,
-                has_credentials=bool(creds),
-            )
-            added_intents.extend(seeded)
-        if not task.planner_todo:
-            task.planner_todo = [
-                {"id": "t1", "title": "完成入口资产与前端 API 契约盘点", "status": "in_progress"},
-                {"id": "t2", "title": "执行多角色鉴权边界与水平/垂直越权差分核验", "status": "pending"},
-                {"id": "t3", "title": "开展核心业务流程状态机一致性验证", "status": "pending"},
-            ]
+    # 确定性种子/补盲保底：当首次启动，或新子域写入双图产生未覆盖单元格且 LLM 未返回新意图时，按缺口自动派单
+    if not added_intents:
+        if not all_intents:
+            used_fallback = True
+            for u in candidate_urls[:3]:
+                h = normalize_host(u)
+                if not h:
+                    continue
+                dummy_tgt = Target(task_id=task.id, url=u, host=h, priority_score=100.0)
+                seeded = await seed_deep_intents_for_target(
+                    session,
+                    task,
+                    dummy_tgt,
+                    has_credentials=bool(creds),
+                )
+                added_intents.extend(seeded)
+            if not task.planner_todo:
+                task.planner_todo = [
+                    {"id": "t1", "title": "完成入口资产与前端 API 契约盘点", "status": "in_progress"},
+                    {"id": "t2", "title": "执行多角色鉴权边界与水平/垂直越权差分核验", "status": "pending"},
+                    {"id": "t3", "title": "开展核心业务流程状态机一致性验证", "status": "pending"},
+                ]
+        elif uncovered_cells and not any(it.state in ("open", "running") for it in all_intents):
+            used_fallback = True
+            for cell in uncovered_cells[:2]:
+                chost = cell["host"]
+                cdim = cell["dimension"]
+                clabel = cell["label"]
+                sig = (chost, cdim, f"[{chost}] {clabel}"[:36])
+                if sig in open_or_running_sigs:
+                    continue
+                open_or_running_sigs.add(sig)
+                curl = next((u for u in candidate_urls if normalize_host(u) == chost), f"https://{chost}")
+                it = ExplorationIntent(
+                    task_id=task.id,
+                    target_url=curl[:500],
+                    host=chost[:255],
+                    dimension=cdim,
+                    title=f"[{chost}] {clabel}覆盖补盲核查"[:300],
+                    hypothesis=f"资产 `{chost}` 在维度 `{clabel}` 尚未开展结构化安全核查。",
+                    directive=f"围绕 `{curl}` 的 `{clabel}` 维度开展只读/无害边界取证，并将发现的新端点与已证实事实通过 upsert_assets / record_fact 实时写回双图。",
+                    priority=145.0,
+                    state="open",
+                )
+                session.add(it)
+                added_intents.append(it)
 
     await session.flush()
-    refreshed_matrix = compute_coverage_matrix([*all_intents, *added_intents], list(all_findings))
+    refreshed_matrix = compute_coverage_matrix([*all_intents, *added_intents], list(all_findings), hosts=host_candidates)
     return {
         "added": len(added_intents),
         "intents": [intent_to_dto(x) for x in added_intents],

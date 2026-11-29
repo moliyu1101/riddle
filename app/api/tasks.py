@@ -1739,9 +1739,14 @@ async def list_task_intents(
     task = await session.get(Task, task_id)
     if not task:
         raise HTTPException(404, "任务不存在")
-    from app.agents.planner import compute_coverage_matrix, intent_to_dto
+    from app.agents.planner import _extract_candidate_urls_from_task, compute_coverage_matrix, intent_to_dto
+    from app.db.models import GlobalAsset
+    from app.fusion.scope_guard import normalize_host
 
     observer = _is_observer(request)
+    root_targets = (
+        await session.execute(select(Target).where(Target.task_id == task_id).limit(30))
+    ).scalars().all()
     intents = (
         await session.execute(
             select(ExplorationIntent)
@@ -1754,8 +1759,19 @@ async def list_task_intents(
             select(Finding).where(Finding.task_id == task_id, Finding.status != "superseded")
         )
     ).scalars().all()
+    ga_rows = (
+        await session.execute(
+            select(GlobalAsset).where(GlobalAsset.asset_type.in_(("subdomain", "service"))).limit(200)
+        )
+    ).scalars().all()
 
-    matrix = compute_coverage_matrix(list(intents), list(findings))
+    cand_urls = _extract_candidate_urls_from_task(task, list(root_targets))
+    host_list = [normalize_host(u) for u in cand_urls if normalize_host(u)]
+    for ga in ga_rows:
+        if task_id in (ga.task_ids or []) and ga.host and ga.host not in host_list:
+            host_list.append(ga.host)
+
+    matrix = compute_coverage_matrix(list(intents), list(findings), hosts=host_list)
     state_counts = {"open": 0, "running": 0, "paused": 0, "done": 0, "blocked": 0, "exhausted": 0, "stopped": 0}
     items = []
     for it in intents:

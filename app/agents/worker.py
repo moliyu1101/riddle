@@ -156,6 +156,8 @@ class Worker:
             credential_loader=credential_loader,
             credential_updater=credential_updater,
         )
+        if isinstance(self.intent_context, dict) and self.intent_context.get("intent_id"):
+            self.executor.intent_id = str(self.intent_context["intent_id"])
         self.findings: list[Finding] = []
         self.on_event = on_event or (lambda kind, data: None)
         self._finished: Optional[dict] = None
@@ -1906,6 +1908,97 @@ class Worker:
                 data=args.get("data"),
                 json_body=args.get("json_body"),
             )
+
+        if name == "upsert_assets":
+            self._mark_tool_used(name, rnd)
+            assets_in = args.get("assets")
+            if not isinstance(assets_in, list) or not assets_in:
+                return self._tool_arg_error("upsert_assets", "assets", "必须传入非空的 assets 数组。")
+            self._emit("tool_upsert_assets", round=rnd, count=len(assets_in))
+            return self.executor.upsert_assets(assets=assets_in)
+
+        if name == "record_fact":
+            self._mark_tool_used(name, rnd)
+            fact_str = (args.get("fact") or "").strip()
+            if not fact_str:
+                return self._tool_arg_error("record_fact", "fact", "必须传入已证实的事实文本。")
+            cat = (args.get("category") or "general").strip()
+            self._emit("tool_record_fact", round=rnd, category=cat, fact=fact_str[:160])
+            return self.executor.record_fact(
+                fact=fact_str,
+                category=cat,
+                target_url=(args.get("target_url") or "").strip(),
+                dimension=(args.get("dimension") or "").strip(),
+                evidence=(args.get("evidence") or "").strip(),
+            )
+
+        if name == "job_start":
+            self._mark_tool_used(name, rnd)
+            cmd = (args.get("command") or "").strip()
+            if not cmd:
+                return self._tool_arg_error("job_start", "command", "必须传入后台作业命令。")
+            self._emit("tool_job_start", round=rnd, command=cmd[:180])
+            return self.executor.job_start(
+                command=cmd,
+                label=(args.get("label") or "").strip(),
+                timeout=int(args.get("timeout") or 300),
+            )
+
+        if name == "job_status":
+            self._mark_tool_used(name, rnd)
+            jid = (args.get("job_id") or "").strip()
+            if not jid:
+                return self._tool_arg_error("job_status", "job_id", "必须传入 job_id。")
+            return self.executor.job_status(job_id=jid)
+
+        if name == "job_output":
+            self._mark_tool_used(name, rnd)
+            jid = (args.get("job_id") or "").strip()
+            if not jid:
+                return self._tool_arg_error("job_output", "job_id", "必须传入 job_id。")
+            return self.executor.job_output(
+                job_id=jid,
+                offset=int(args.get("offset") or 0),
+                max_chars=int(args.get("max_chars") or 8000),
+            )
+
+        if name == "job_stop":
+            self._mark_tool_used(name, rnd)
+            jid = (args.get("job_id") or "").strip()
+            if not jid:
+                return self._tool_arg_error("job_stop", "job_id", "必须传入 job_id。")
+            return self.executor.job_stop(job_id=jid)
+
+        if name == "audit_api_contracts":
+            self._mark_tool_used(name, rnd)
+            url = (args.get("url") or "").strip()
+            spec_text = args.get("spec_text") or ""
+            if not url and not spec_text:
+                url = self.target
+            self._emit("tool_audit_contracts", round=rnd, url=url[:200])
+            return self.executor.audit_api_contracts(url=url, spec_text=spec_text)
+
+        if name == "audit_miniprogram":
+            self._mark_tool_used(name, rnd)
+            pkg_path = (args.get("path") or "").strip()
+            if not pkg_path:
+                return self._tool_arg_error("audit_miniprogram", "path", "必须传入 .wxapkg 文件路径或已解包目录路径。")
+            self._emit("tool_audit_miniprogram", round=rnd, path=pkg_path[:200])
+            return self.executor.audit_miniprogram(path=pkg_path)
+
+        if name == "oob_generate_token":
+            self._mark_tool_used(name, rnd)
+            lbl = (args.get("label") or "").strip()
+            self._emit("tool_oob_generate", round=rnd, label=lbl[:80])
+            return self.executor.oob_generate_token(label=lbl)
+
+        if name == "oob_check":
+            self._mark_tool_used(name, rnd)
+            tok = (args.get("token") or "").strip()
+            if not tok:
+                return self._tool_arg_error("oob_check", "token", "必须传入待核验的 OOB token。")
+            self._emit("tool_oob_check", round=rnd, token=tok[:48])
+            return self.executor.oob_check(token=tok)
 
         if name == "update_notes":
             self._mark_tool_used(name, rnd)

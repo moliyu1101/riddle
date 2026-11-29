@@ -176,6 +176,59 @@ export function IntentFrontierPanel({
                 );
               })}
             </div>
+
+            {/* 2D Asset × Dimension Coverage Heatmap Matrix */}
+            {(matrix?.asset_matrix?.rows?.length ?? 0) > 0 ? (
+              <div className="space-y-2 pt-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium">
+                    资产 × 维度二维覆盖矩阵（已触达单元格 {matrix?.asset_matrix?.covered_cells ?? 0} / {matrix?.asset_matrix?.total_cells ?? 0}）
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">点击任意单元格可快捷填入右侧派单表单</span>
+                </div>
+                <div className="overflow-x-auto rounded-lg border">
+                  <table className="w-full border-collapse text-[11px]">
+                    <thead>
+                      <tr className="border-b bg-muted/30">
+                        <th className="px-2.5 py-1.5 text-left font-medium">资产域名</th>
+                        {DIMENSION_OPTIONS.map((dimOpt) => (
+                          <th key={dimOpt.id} className="px-1.5 py-1.5 text-center font-normal text-muted-foreground" title={dimOpt.label}>
+                            {dimOpt.label.slice(0, 4)}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(matrix?.asset_matrix?.rows ?? []).map((row) => (
+                        <tr key={row.host} className="border-b last:border-b-0">
+                          <td className="max-w-[180px] truncate px-2.5 py-1.5 font-mono font-medium">{row.host}</td>
+                          {DIMENSION_OPTIONS.map((dimOpt) => {
+                            const cellState = row.cells?.[dimOpt.id] ?? "untested";
+                            const st = dimStateStyle(cellState);
+                            return (
+                              <td key={dimOpt.id} className="p-1 text-center">
+                                <button
+                                  type="button"
+                                  title={`${row.host} · ${dimOpt.label}: ${st.label}`}
+                                  onClick={() => {
+                                    setTargetUrl(`https://${row.host}`);
+                                    setDimension(dimOpt.id);
+                                    setTitle(`[${row.host}] ${dimOpt.label}定向核查`);
+                                  }}
+                                  className={cn("w-full rounded border px-1 py-0.5 text-[10px] transition hover:opacity-80", st.cls)}
+                                >
+                                  {st.label}
+                                </button>
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : null}
           </CardContent>
         </Card>
 

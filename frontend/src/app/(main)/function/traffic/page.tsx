@@ -8,6 +8,7 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  ShieldAlert,
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -40,6 +41,8 @@ interface TrafficRow {
   request_head: string;
   response_head: string;
   body_sha256: string;
+  notes?: string;
+  has_passive_alert?: boolean;
   finding_id: string;
   created_at: string;
 }
@@ -67,6 +70,7 @@ export default function TrafficLedgerPage() {
   const [loading, setLoading] = React.useState(false);
   const [roleFilter, setRoleFilter] = React.useState("all");
   const [methodFilter, setMethodFilter] = React.useState("all");
+  const [onlySensitive, setOnlySensitive] = React.useState(false);
   const [search, setSearch] = React.useState("");
 
   // Import Dialog
@@ -121,16 +125,18 @@ export default function TrafficLedgerPage() {
   const filtered = React.useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((it) => {
+      if (onlySensitive && !it.has_passive_alert) return false;
       if (roleFilter !== "all" && it.role !== roleFilter) return false;
       if (methodFilter !== "all" && it.method.toUpperCase() !== methodFilter) return false;
       if (!q) return true;
       return (
         it.url.toLowerCase().includes(q) ||
         it.request_head.toLowerCase().includes(q) ||
+        (it.notes || "").toLowerCase().includes(q) ||
         it.body_sha256.toLowerCase().includes(q)
       );
     });
-  }, [items, roleFilter, methodFilter, search]);
+  }, [items, onlySensitive, roleFilter, methodFilter, search]);
 
   const openImportModal = async () => {
     setImportOpen(true);
@@ -240,12 +246,21 @@ export default function TrafficLedgerPage() {
         <div className="relative min-w-[200px] flex-1 max-w-md">
           <Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
           <Input
-            placeholder="搜索 URL、请求头或 SHA256…"
+            placeholder="搜索 URL、请求头、敏感命中或 SHA256…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="pl-8"
           />
         </div>
+        <Button
+          type="button"
+          size="sm"
+          variant={onlySensitive ? "destructive" : "outline"}
+          onClick={() => setOnlySensitive((prev) => !prev)}
+        >
+          <ShieldAlert className="mr-1.5 size-3.5" />
+          仅看被动敏感告警 ({items.filter((x) => x.has_passive_alert).length})
+        </Button>
       </div>
 
       {/* Traffic Table */}
@@ -296,7 +311,16 @@ export default function TrafficLedgerPage() {
                       <TableCell className={`font-mono text-xs tabular-nums ${statusTone(row.status_code)}`}>
                         {row.status_code || "-"}
                       </TableCell>
-                      <TableCell className="max-w-[360px] truncate font-mono text-xs">{row.url}</TableCell>
+                      <TableCell className="max-w-[360px] truncate font-mono text-xs">
+                        <div className="flex items-center gap-1.5">
+                          {row.has_passive_alert ? (
+                            <Badge variant="destructive" className="shrink-0 text-[10px] px-1.5">
+                              敏感泄露
+                            </Badge>
+                          ) : null}
+                          <span className="truncate">{row.url}</span>
+                        </div>
+                      </TableCell>
                       <TableCell>
                         <Badge variant={meta.variant} className="text-[11px]">
                           {meta.label}
@@ -385,6 +409,15 @@ export default function TrafficLedgerPage() {
           </SheetHeader>
           {activeRow ? (
             <div className="mt-5 space-y-4">
+              {activeRow.notes ? (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300">
+                  <div className="font-semibold mb-1 flex items-center gap-1.5">
+                    <ShieldAlert className="size-3.5" /> 被动敏感信息检测与备注
+                  </div>
+                  <div className="break-all font-mono text-[11px]">{activeRow.notes}</div>
+                </div>
+              ) : null}
+
               <div className="space-y-2 rounded-lg border p-3">
                 <Label className="text-xs font-medium">绑定到漏洞证据链</Label>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
