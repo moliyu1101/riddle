@@ -14,6 +14,7 @@ import {
   Download,
   Flag,
   Flame,
+  Gauge,
   GitBranch,
   History,
   KeyRound,
@@ -57,6 +58,7 @@ import {
 import { CreateTaskDialog } from "../_components/create-task-dialog";
 import { CredentialVaultPanel, IntentFrontierPanel } from "./_components/dual-track-panels";
 import { P1SpecialSurfacesPanel } from "./_components/p1-surfaces-panel";
+import { P3GovernancePanel } from "./_components/p3-governance-panel";
 
 interface LiveWorkerItem {
   worker_id?: string;
@@ -511,6 +513,9 @@ function TaskDetailInner() {
             </TabsTrigger>
             <TabsTrigger value="p1surfaces">
               <Layers className="mr-1.5 size-3.5" /> 契约·小程序·OOB·后台作业
+            </TabsTrigger>
+            <TabsTrigger value="p3gov">
+              <Gauge className="mr-1.5 size-3.5" /> 预算·上下文·冷图归档
             </TabsTrigger>
             <TabsTrigger value="targets">目标队列与轨迹 ({targets.length})</TabsTrigger>
             <TabsTrigger value="findings">
@@ -984,6 +989,11 @@ function TaskDetailInner() {
           {/* Tab: P1 Special Attack Surfaces, OOB Verifier & Async Jobs */}
           <TabsContent value="p1surfaces">
             <P1SpecialSurfacesPanel taskId={taskId} onAssetsUpdated={() => loadCore(true)} />
+          </TabsContent>
+
+          {/* Tab: P3 Context Budget, Cold-Graph Digests & Cost Gateway */}
+          <TabsContent value="p3gov">
+            <P3GovernancePanel taskId={taskId} />
           </TabsContent>
 
           {/* Tab 6: Config Snapshot */}

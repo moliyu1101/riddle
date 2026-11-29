@@ -1849,4 +1849,254 @@ export const riddleApi = {
     riddleFetch<{ ok: boolean; status: string }>(`/assets/collect/jobs/${encodeURIComponent(jobId)}/stop`, {
       method: "POST",
     }),
+
+  // Phase P3: Context Budget, Cold-Graph Digests, Cost Gateway, Regression Suite & Benchmark Harness
+  getTaskContextPreview: (taskId: string) =>
+    riddleFetch<TaskContextPreviewResponse>(`/p3/tasks/${encodeURIComponent(taskId)}/context-preview`),
+  compactTaskGraph: (taskId: string, body: { hot_keep?: number; min_batch?: number; force?: boolean } = {}) =>
+    riddleFetch<{ ok: boolean; created_count: number; archived_intents: number; digests: ContextDigestItem[] }>(
+      `/p3/tasks/${encodeURIComponent(taskId)}/compact-graph`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  expandContextDigest: (digestId: string, taskId = "") =>
+    riddleFetch<{ ok: boolean; digest_id: string; title: string; summary: string; raw: Record<string, unknown> }>(
+      `/p3/digests/${encodeURIComponent(digestId)}/expand${taskId ? `?task_id=${encodeURIComponent(taskId)}` : ""}`,
+    ),
+  searchSiblingTraces: (taskId: string, params: { keyword?: string; host?: string; limit?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.keyword) qs.set("keyword", params.keyword);
+    if (params.host) qs.set("host", params.host);
+    if (params.limit) qs.set("limit", String(params.limit));
+    return riddleFetch<{
+      ok: boolean;
+      total_hits: number;
+      events: Array<Record<string, unknown>>;
+      intents: Array<Record<string, unknown>>;
+    }>(`/p3/tasks/${encodeURIComponent(taskId)}/sibling-traces?${qs.toString()}`);
+  },
+  getTaskBudgetGate: (taskId: string) =>
+    riddleFetch<TaskBudgetGateResponse>(`/p3/tasks/${encodeURIComponent(taskId)}/budget`),
+  updateTaskBudgetPolicy: (taskId: string, body: BudgetPolicyConfig) =>
+    riddleFetch<{ ok: boolean; policy: BudgetPolicyConfig; gate: TaskBudgetGateResponse }>(
+      `/p3/tasks/${encodeURIComponent(taskId)}/budget`,
+      { method: "PUT", body: JSON.stringify(body) },
+    ),
+  listReflections: (params: { task_id?: string; host?: string; dimension?: string; terminal_state?: string; limit?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.task_id) qs.set("task_id", params.task_id);
+    if (params.host) qs.set("host", params.host);
+    if (params.dimension) qs.set("dimension", params.dimension);
+    if (params.terminal_state) qs.set("terminal_state", params.terminal_state);
+    if (params.limit) qs.set("limit", String(params.limit));
+    return riddleFetch<{ ok: boolean; items: ReflectionEntryItem[]; count: number }>(`/p3/reflections?${qs.toString()}`);
+  },
+  listFindingRegressions: (params: { task_id?: string; status?: string; limit?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.task_id) qs.set("task_id", params.task_id);
+    if (params.status) qs.set("status", params.status);
+    if (params.limit) qs.set("limit", String(params.limit));
+    return riddleFetch<{ ok: boolean; items: FindingRegressionItem[]; count: number }>(`/p3/regressions?${qs.toString()}`);
+  },
+  syncFindingRegressions: (body: { task_id?: string; finding_id?: string; limit?: number } = {}) =>
+    riddleFetch<{ ok: boolean; synced_count: number; items: FindingRegressionItem[] }>("/p3/regressions/sync", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  replaySingleRegression: (regressionId: string) =>
+    riddleFetch<{ ok: boolean; replay: Record<string, unknown>; regression: FindingRegressionItem }>(
+      `/p3/regressions/${encodeURIComponent(regressionId)}/replay`,
+      { method: "POST" },
+    ),
+  replayBatchRegressions: (body: { task_id?: string; status_filter?: string; limit?: number } = {}) =>
+    riddleFetch<{ ok: boolean; replayed_count: number; counts: Record<string, number> }>("/p3/regressions/replay-batch", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  listBenchmarkScenarios: () =>
+    riddleFetch<{ ok: boolean; items: BenchmarkScenarioItem[]; count: number }>("/p3/benchmark/scenarios"),
+  listBenchmarkRuns: (limit = 30) =>
+    riddleFetch<{ ok: boolean; items: BenchmarkRunItem[]; count: number }>(`/p3/benchmark/runs?limit=${limit}`),
+  runBenchmarkSuite: (body: { name?: string; mode?: "deterministic_pipeline" | "live_agent"; scenario_ids?: string[]; max_tokens_budget?: number }) =>
+    riddleFetch<{ ok: boolean; run: BenchmarkRunItem }>("/p3/benchmark/run", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  compareBenchmarkRuns: (runA: string, runB: string) =>
+    riddleFetch<BenchmarkCompareResponse>(
+      `/p3/benchmark/compare?run_a=${encodeURIComponent(runA)}&run_b=${encodeURIComponent(runB)}`,
+    ),
 };
+
+export interface ContextDigestItem {
+  id: string;
+  task_id: string;
+  host: string;
+  dimension: string;
+  title: string;
+  summary: string;
+  intents_count: number;
+  facts_count: number;
+  findings_count: number;
+  created_at: string;
+}
+
+export interface TaskContextPreviewResponse {
+  ok: boolean;
+  task_id: string;
+  total_bytes: number;
+  layers: {
+    index: { bytes: number; max_bytes: number; utilization: number; truncated: boolean; text: string };
+    summary: { bytes: number; max_bytes: number; utilization: number; truncated: boolean; text: string };
+    discipline: { bytes: number; never_folded: boolean; blocks_count: number; text: string };
+    raw: { mode: string; digests_available: number; tools: string[] };
+  };
+  digests: ContextDigestItem[];
+}
+
+export interface BudgetPolicyConfig {
+  max_task_tokens: number;
+  max_task_usd: number;
+  max_intent_tokens: number;
+  max_intent_usd: number;
+  warn_ratio: number;
+  economy_model: string;
+  input_usd_per_1m?: number;
+  output_usd_per_1m?: number;
+}
+
+export interface BudgetUsageRow {
+  intent_id?: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  cache_hit_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  requests: number;
+  last_model: string;
+  updated_at: string;
+}
+
+export interface TaskBudgetGateResponse {
+  ok?: boolean;
+  tier: "normal" | "economy_converge" | "exhausted";
+  allow_continue: boolean;
+  usage_ratio: number;
+  limiting_dimension: string;
+  economy_model: string;
+  stop_reason: string;
+  status: {
+    task_id: string;
+    policy: BudgetPolicyConfig;
+    task_usage: BudgetUsageRow;
+    intent_usage: BudgetUsageRow;
+    intents_breakdown: BudgetUsageRow[];
+  };
+}
+
+export interface ReflectionEntryItem {
+  id: string;
+  task_id: string;
+  intent_id: string;
+  host: string;
+  root_domain: string;
+  dimension: string;
+  terminal_state: string;
+  failure_kind: string;
+  block_count: number;
+  findings_count: number;
+  dead_ends: string[];
+  confirmed_facts: string[];
+  summary: string;
+  created_at: string;
+}
+
+export interface FindingRegressionItem {
+  id: string;
+  finding_id: string;
+  task_id: string;
+  vuln_type: string;
+  title: string;
+  severity: string;
+  target_url: string;
+  baseline_request: Record<string, unknown>;
+  proof_request: Record<string, unknown>;
+  assertion_strategy: "token" | "diff" | "status";
+  assertion_spec: Record<string, unknown>;
+  last_status: string;
+  last_status_label: string;
+  last_replayed_at: string;
+  replay_count: number;
+  history: Array<Record<string, unknown>>;
+  updated_at: string;
+}
+
+export interface BenchmarkScenarioItem {
+  id: string;
+  title: string;
+  dimension: string;
+  severity: string;
+  vulnerable: boolean;
+  entry_path: string;
+  description: string;
+}
+
+export interface BenchmarkScenarioResult {
+  scenario_id: string;
+  title: string;
+  dimension: string;
+  expected_vulnerable: boolean;
+  detected: boolean;
+  outcome: "TP" | "FP" | "FN" | "TN";
+  ledger_verified: boolean;
+  regression_replayed: boolean;
+  elapsed_ms: number;
+  detail: string;
+}
+
+export interface BenchmarkRunItem {
+  id: string;
+  name: string;
+  mode: string;
+  model_name: string;
+  scenarios_total: number;
+  vulnerable_total: number;
+  benign_total: number;
+  true_positives: number;
+  false_positives: number;
+  false_negatives: number;
+  true_negatives: number;
+  recall: number;
+  precision: number;
+  f1_score: number;
+  regression_replay_pass_rate: number;
+  hallucination_blocked: number;
+  total_tokens: number;
+  cost_usd: number;
+  duration_ms: number;
+  scenario_results: BenchmarkScenarioResult[];
+  created_at: string;
+}
+
+export interface BenchmarkCompareResponse {
+  ok: boolean;
+  run_a: Omit<BenchmarkRunItem, "scenario_results">;
+  run_b: Omit<BenchmarkRunItem, "scenario_results">;
+  deltas: {
+    recall_delta: number;
+    precision_delta: number;
+    f1_delta: number;
+    tokens_delta: number;
+    cost_usd_delta: number;
+    duration_ms_delta: number;
+    improved_scenarios: number;
+    regressed_scenarios: number;
+  };
+  scenario_diffs: Array<{
+    scenario_id: string;
+    title: string;
+    outcome_a: string;
+    outcome_b: string;
+    change: "improved" | "regressed" | "unchanged";
+    elapsed_ms_delta: number;
+  }>;
+}

@@ -143,6 +143,35 @@ class DeepTrackMixin:
         loop = asyncio.get_running_loop()
         now = loop.time()
 
+        # P3：任务级成本预算网关硬校验——达到 100% 时诚实停止新增规划与派单，将待执行意图置为 paused
+        from app.llm.budget_gateway import evaluate_budget_gate
+
+        task_gate = evaluate_budget_gate(self.task_id, program_profile=task.program_profile)
+        if not task_gate.get("allow_continue", True):
+            if open_c > 0:
+                open_rows = (
+                    await session.execute(
+                        select(ExplorationIntent).where(
+                            ExplorationIntent.task_id == self.task_id,
+                            ExplorationIntent.state == "open",
+                        )
+                    )
+                ).scalars().all()
+                for orow in open_rows:
+                    orow.state = "paused"
+                    orow.result_summary = str(task_gate.get("stop_reason") or "任务预算耗尽暂停")[:500]
+                await session.commit()
+                await self._log(
+                    session,
+                    "planner",
+                    "budget_exhausted",
+                    str(task_gate.get("stop_reason") or "任务成本预算已达 100% 上限，暂停后续意图派单"),
+                    level="warn",
+                    usage_ratio=task_gate.get("usage_ratio", 1.0),
+                    paused_intents=len(open_rows),
+                )
+            return
+
         should_plan = False
         if self._planner_force_wakeup:
             should_plan = True
@@ -244,7 +273,16 @@ class DeepTrackMixin:
                     if fc and fc not in prior_facts:
                         prior_facts.append(str(fc))
                 if sib.reflection:
-                    prior_reflections.append(f"[{sib.dimension}] {sib.reflection}")
+                    ref_s = sib.reflection.get("summary", "") if isinstance(sib.reflection, dict) else str(sib.reflection)
+                    if ref_s:
+                        prior_reflections.append(f"[{sib.dimension}] {ref_s}")
+
+            from app.llm.budget_gateway import query_reflection_entries
+
+            for cr in query_reflection_entries(exclude_task_id=task_id, host=intent.host, limit=4):
+                cr_line = f"[历史任务·{cr['dimension']}·{cr['terminal_state']}] {cr['summary']}"
+                if cr_line not in prior_reflections:
+                    prior_reflections.append(cr_line[:240])
 
             duplicate_history = await self._build_duplicate_history(session, task_id, anchor_tgt)
             src_type = task_obj.src_type or "enterprise"
@@ -426,6 +464,26 @@ class DeepTrackMixin:
             it_row.result_summary = str(result_dict.get("summary") or result_dict.get("error") or "")[:1000]
             it_row.facts = facts
             it_row.reflection = reflection
+
+            try:
+                from app.llm.budget_gateway import record_reflection_entry
+
+                dead_ends = [str(x).strip() for x in ((cognition_dict or {}).get("excluded") or []) if str(x).strip()]
+                record_reflection_entry(
+                    task_id=task_id,
+                    intent_id=intent_id,
+                    host=it_row.host or target_url,
+                    dimension=it_row.dimension,
+                    terminal_state=term_state,
+                    failure_kind=str(result_dict.get("failure_kind") or ""),
+                    block_count=1 if term_state == "blocked" else 0,
+                    findings_count=len(findings),
+                    dead_ends=dead_ends,
+                    confirmed_facts=facts,
+                    summary=reflection,
+                )
+            except Exception:
+                logger.debug("record_reflection_entry skipped intent=%s", intent_id[:8], exc_info=True)
 
             chained_count = 0
             if task_row and findings:

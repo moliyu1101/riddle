@@ -593,22 +593,53 @@ async def plan_next_intents(
 
     untested_dims = [d["dimension"] for d in matrix["dimensions"] if d["state"] == "untested"]
     uncovered_cells = (matrix.get("asset_matrix") or {}).get("uncovered_cells") or []
+
+    # P3：超长任务自动触发探索图冷热节点 Digest 压缩（保留最近 6 条热区终态意图）
+    from app.agents.context_budget import (
+        build_tiered_context_bundle,
+        compact_exploration_graph,
+        get_archived_intent_ids,
+        list_task_digests,
+    )
+    from app.llm.budget_gateway import query_reflection_entries
+
+    completed_total = sum(1 for x in all_intents if x.state in ("done", "exhausted", "blocked", "stopped"))
+    if completed_total >= 10:
+        try:
+            compact_exploration_graph(task.id, hot_keep=6, min_batch=2)
+        except Exception:
+            logger.debug("auto compact_exploration_graph skipped for task=%s", task.id[:8], exc_info=True)
+
+    digests = list_task_digests(task.id, limit=12)
+    archived_iids = get_archived_intent_ids(task.id)
+
     recent_facts: list[str] = []
     recent_reflections: list[str] = []
     for fn in graph_fact_nodes:
         lbl = str(fn.label or "").strip()
         if lbl and lbl not in recent_facts:
             recent_facts.append(lbl[:200])
-    for it in all_intents[-12:]:
+    for it in all_intents:
+        if str(it.id) in archived_iids:
+            continue
         for fc in (it.facts or []):
             if fc and fc not in recent_facts:
                 recent_facts.append(str(fc)[:200])
         if it.reflection:
-            recent_reflections.append(f"[{it.host or it.target_url} / {it.dimension}] {it.reflection[:200]}")
+            ref_str = it.reflection.get("summary", "") if isinstance(it.reflection, dict) else str(it.reflection)
+            if ref_str:
+                recent_reflections.append(f"[{it.host or it.target_url} / {it.dimension}] {ref_str[:200]}")
+
+    cross_reflections: list[str] = []
+    for h_cand in host_candidates[:3]:
+        for cr in query_reflection_entries(exclude_task_id=task.id, host=h_cand, limit=4):
+            line = f"[{cr['host']} / {cr['dimension']} · {cr['terminal_state']}] {cr['summary']}"
+            if line not in cross_reflections:
+                cross_reflections.append(line[:240])
 
     planner_system = (
         "你是知蠹（Riddle）纵深安全评估编排规划器（Planner）。\n"
-        "你的职责不是亲自发包，而是阅读当前目标清单、9 大评估维度覆盖矩阵、前序事实摘要与踩坑反思，"
+        "你的职责不是亲自发包，而是阅读三层结构化态势快照（Index 索引层 / Summary 事实与冷图摘要层 / Discipline 合规硬约束层），"
         "维护跨轮待办（planner_todo）并派发最多 3 条高价值、互不重叠的下一阶段探索意图（new_intents）。\n"
         "严格输出单个 JSON 对象，格式如下（不要包含任何额外解释）：\n"
         "{\n"
@@ -626,30 +657,28 @@ async def plan_next_intents(
         "}"
     )
 
-    snapshot_lines = [
-        f"任务名称：{task.name}",
-        f"候选目标入口：{', '.join(candidate_urls[:10])}",
-        f"未覆盖评估维度：{', '.join(untested_dims) if untested_dims else '核心维度均已触达'}",
-        "Asset × Dimension 覆盖缺口（优先从以下未覆盖资产维度派单）："
-        + (
-            ", ".join(f"{c['host']}[{c['dimension']}]" for c in uncovered_cells[:12])
-            if uncovered_cells
-            else "无明显空白单元格"
-        ),
-        f"已有活跃/待派发意图数：{sum(1 for x in all_intents if x.state in ('open', 'running'))}",
-        f"历史已沉淀漏洞数：{len(all_findings)}",
-        f"当前 Planner Todo：{json.dumps(task.planner_todo or [], ensure_ascii=False)[:1000]}",
-    ]
-    if recent_facts:
-        snapshot_lines.append("已证实事实摘要：\n- " + "\n- ".join(recent_facts[:10]))
-    if recent_reflections:
-        snapshot_lines.append("前序意图反思（勿重复死胡同）：\n- " + "\n- ".join(recent_reflections[:8]))
+    discipline_blocks: list[str] = []
     prof_blk = render_program_profile_block(task.program_profile)
     if prof_blk:
-        snapshot_lines.append(prof_blk)
+        discipline_blocks.append(prof_blk)
     cred_blk = render_credentials_prompt_block(list(creds))
     if cred_blk:
-        snapshot_lines.append(cred_blk)
+        discipline_blocks.append(cred_blk)
+
+    ctx_bundle = build_tiered_context_bundle(
+        task_name=task.name,
+        candidate_urls=candidate_urls,
+        coverage_matrix=matrix,
+        active_intent_count=sum(1 for x in all_intents if x.state in ("open", "running")),
+        completed_intent_count=completed_total,
+        findings_count=len(all_findings),
+        planner_todos=list(task.planner_todo or []),
+        hot_facts=recent_facts,
+        hot_reflections=recent_reflections,
+        cross_task_reflections=cross_reflections,
+        digests=digests,
+        discipline_blocks=discipline_blocks,
+    )
 
     parsed_plan: dict[str, Any] | None = None
     if llm is not None:
@@ -658,7 +687,7 @@ async def plan_next_intents(
                 msg = llm.chat(
                     [
                         {"role": "system", "content": planner_system},
-                        {"role": "user", "content": "\n\n".join(snapshot_lines)},
+                        {"role": "user", "content": ctx_bundle["prompt"]},
                     ],
                     tools=None,
                 )
@@ -780,4 +809,11 @@ async def plan_next_intents(
         "todos": list(task.planner_todo or []),
         "coverage_matrix": refreshed_matrix,
         "used_fallback": used_fallback,
+        "context_budget": {
+            "total_bytes": ctx_bundle["total_bytes"],
+            "index": {k: v for k, v in ctx_bundle["layers"]["index"].items() if k != "text"},
+            "summary": {k: v for k, v in ctx_bundle["layers"]["summary"].items() if k != "text"},
+            "discipline": {k: v for k, v in ctx_bundle["layers"]["discipline"].items() if k != "text"},
+            "raw": ctx_bundle["layers"]["raw"],
+        },
     }

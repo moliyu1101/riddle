@@ -47,6 +47,20 @@ def record_usage(task_id: str | None, model: str, prompt_tokens: int = 0,
             oldest = min(_USAGE, key=lambda k: _USAGE[k].get("updated_at") or 0)
             _USAGE.pop(oldest, None)
 
+    try:
+        from app.llm.budget_gateway import record_budget_usage
+
+        record_budget_usage(
+            task_id,
+            model,
+            prompt_tokens=prompt,
+            completion_tokens=completion,
+            total_tokens=total,
+            cache_hit_tokens=cache_hit,
+        )
+    except Exception:
+        pass
+
 
 def clear_usage(task_id: str | None) -> None:
     """任务停止/删除时清理其用量行（否则长驻进程内只增不清）。"""

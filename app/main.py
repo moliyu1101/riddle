@@ -34,7 +34,7 @@ from app.agent_runtime import (
     REVIEW_MAX_CONCURRENCY,
     WORKER_MAX_CONCURRENCY,
 )
-from app.api import assets, backup, chat, console_compat, findings, fusion, intel, notify, p1_surfaces, p2_infra, runtime_logs, settings, stream, tasks, update, vulns
+from app.api import assets, backup, chat, console_compat, findings, fusion, intel, notify, p1_surfaces, p2_infra, p3_governance, runtime_logs, settings, stream, tasks, update, vulns
 from app.backup import run_periodic_backup
 from app.config import worker_config
 from app.db.session import init_db
@@ -245,6 +245,7 @@ app.include_router(assets.router)
 app.include_router(p1_surfaces.router)
 app.include_router(p1_surfaces.oob_public_router)
 app.include_router(p2_infra.router)
+app.include_router(p3_governance.router)
 app.include_router(console_compat.router)
 
 
