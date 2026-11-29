@@ -126,11 +126,114 @@ export interface RiddleTaskStats {
   killsweeps?: number;
 }
 
+export type TrackMode = "src_sweep" | "deep_pentest" | "hybrid";
+
+export interface ProgramProfile {
+  platform?: string;
+  handle?: string;
+  rps?: number;
+  window_start?: string;
+  window_end?: string;
+  timezone?: string;
+  allowed_hosts?: string[];
+  denied_hosts?: string[];
+  custom_headers?: Record<string, string>;
+  dry_run?: boolean;
+  allow_race?: boolean;
+  evidence_verify_mode?: "block_high" | "warn" | "off" | string;
+}
+
+export interface TaskCredentialItem {
+  id: string;
+  task_id: string;
+  role_name: string;
+  auth_kind: "cookie" | "bearer" | "basic" | "form" | "json" | string;
+  login_url: string;
+  target_scope: string;
+  username: string;
+  secret_set: boolean;
+  totp_configured: boolean;
+  breaker_open: boolean;
+  breaker_failures: number;
+  breaker_until?: string | null;
+  last_status: string;
+  last_error: string;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateTaskCredentialInput {
+  role_name: string;
+  auth_kind: string;
+  login_url?: string;
+  target_scope?: string;
+  username?: string;
+  password?: string;
+  token?: string;
+  cookies?: string;
+  totp_secret?: string;
+  username_field?: string;
+  password_field?: string;
+  totp_field?: string;
+  headers?: Record<string, string>;
+  note?: string;
+}
+
+export interface ExplorationIntentItem {
+  id: string;
+  task_id: string;
+  parent_intent_id: string;
+  anchor_finding_id: string;
+  target_url: string;
+  host: string;
+  dimension: string;
+  dimension_label: string;
+  title: string;
+  hypothesis: string;
+  directive: string;
+  priority: number;
+  state: "open" | "running" | "paused" | "done" | "blocked" | "exhausted" | "stopped" | string;
+  assigned_worker: string;
+  attempt_count: number;
+  result_summary: string;
+  facts: string[];
+  reflection: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CoverageDimensionItem {
+  dimension: string;
+  label: string;
+  state: "untested" | "open" | "running" | "done" | "finding" | string;
+  total_intents: number;
+  open_count: number;
+  running_count: number;
+  done_count: number;
+  findings_count: number;
+}
+
+export interface TaskIntentsResponse {
+  track_mode: TrackMode | string;
+  planner_todo: Array<{ id: string; title: string; status: string }>;
+  coverage_matrix: {
+    dimensions: CoverageDimensionItem[];
+    covered_count: number;
+    total_dimensions: number;
+    coverage_ratio: number;
+  };
+  stats: Record<string, number>;
+  items: ExplorationIntentItem[];
+}
+
 export interface RiddleTask {
   id: string;
   name: string;
   status: string;
   src_type: string;
+  track_mode?: TrackMode | string;
+  program_profile?: ProgramProfile;
   vuln_types: string[];
   target_source: string;
   engine: string;
@@ -175,6 +278,8 @@ export interface AuthBindingInput {
 export interface CreateRiddleTaskInput {
   name: string;
   src_type: "edusrc" | "enterprise" | string;
+  track_mode?: TrackMode | string;
+  program_profile?: ProgramProfile;
   vuln_types: string[];
   src_rules?: string;
   guard_ops?: string[];
@@ -809,6 +914,50 @@ export const riddleApi = {
   cancelEscalation: (taskId: string, findingId: string) =>
     riddleFetch<{ ok: boolean }>(
       `/tasks/${encodeURIComponent(taskId)}/escalations/${encodeURIComponent(findingId)}/cancel`,
+      { method: "POST" },
+    ),
+  // P0: Multi-Role Credential Vault & Dual-Track Intent Frontier
+  listTaskCredentials: (taskId: string) =>
+    riddleFetch<TaskCredentialItem[]>(`/tasks/${encodeURIComponent(taskId)}/credentials`),
+  createTaskCredential: (taskId: string, body: CreateTaskCredentialInput) =>
+    riddleFetch<TaskCredentialItem>(`/tasks/${encodeURIComponent(taskId)}/credentials`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  resetTaskCredentialBreaker: (taskId: string, credId: string) =>
+    riddleFetch<TaskCredentialItem>(
+      `/tasks/${encodeURIComponent(taskId)}/credentials/${encodeURIComponent(credId)}/reset-breaker`,
+      { method: "POST" },
+    ),
+  deleteTaskCredential: (taskId: string, credId: string) =>
+    riddleFetch<void>(`/tasks/${encodeURIComponent(taskId)}/credentials/${encodeURIComponent(credId)}`, {
+      method: "DELETE",
+    }),
+  listTaskIntents: (taskId: string) =>
+    riddleFetch<TaskIntentsResponse>(`/tasks/${encodeURIComponent(taskId)}/intents`),
+  createTaskIntent: (
+    taskId: string,
+    body: {
+      target_url: string;
+      dimension: string;
+      title: string;
+      hypothesis?: string;
+      directive?: string;
+      priority?: number;
+    },
+  ) =>
+    riddleFetch<ExplorationIntentItem>(`/tasks/${encodeURIComponent(taskId)}/intents`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  controlTaskIntent: (taskId: string, intentId: string, action: "pause" | "resume" | "cancel" | "reopen") =>
+    riddleFetch<{ ok: boolean; intent_id: string; state: string }>(
+      `/tasks/${encodeURIComponent(taskId)}/intents/${encodeURIComponent(intentId)}/control`,
+      { method: "POST", body: JSON.stringify({ action }) },
+    ),
+  triggerTaskPlanner: (taskId: string) =>
+    riddleFetch<{ ok: boolean; added: number; coverage_matrix: TaskIntentsResponse["coverage_matrix"] }>(
+      `/tasks/${encodeURIComponent(taskId)}/planner/trigger`,
       { method: "POST" },
     ),
   downloadTaskReportsExport: (taskId: string, format: "md" | "edusrc" = "md") =>

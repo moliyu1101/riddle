@@ -52,6 +52,8 @@ class AuthBindingDTO(BaseModel):
 class CreateTaskRequest(BaseModel):
     name: str
     src_type: str = "edusrc"
+    track_mode: str = "src_sweep"                        # src_sweep / deep_pentest / hybrid
+    program_profile: dict[str, Any] = Field(default_factory=dict)
     vuln_types: list[str] = Field(default_factory=list)
     src_rules: str = ""
     guard_ops: list[str] = Field(default_factory=list)   # 任务级八大类拦截勾选（空=全不拦）
@@ -163,6 +165,8 @@ class PartialEngineConfigDTO(BaseModel):
 class UpdateTaskRequest(BaseModel):
     name: Optional[str] = None
     src_type: Optional[str] = None
+    track_mode: Optional[str] = None
+    program_profile: Optional[dict[str, Any]] = None
     vuln_types: Optional[list[str]] = None
     src_rules: Optional[str] = None
     guard_ops: Optional[list[str]] = None                  # 八大类拦截勾选，null=不改
@@ -207,6 +211,8 @@ class TaskResponse(BaseModel):
     name: str
     status: str
     src_type: str
+    track_mode: str = "src_sweep"
+    program_profile: dict[str, Any] = Field(default_factory=dict)
     vuln_types: list[str]
     target_source: str
     engine: str = ""

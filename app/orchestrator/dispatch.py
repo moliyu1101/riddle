@@ -163,10 +163,12 @@ class DispatchMixin:
             else:
                 killed += 1
         await session.commit()
+        recovered_intents = await self._recover_deep_intents(session)
         await self._log(
             session, "orchestrator", "recover",
-            f"重启恢复：{recovered} 个进行中目标回退队列，{killed} 个超过重试上限转入硬骨头库",
-            recovered=recovered, killed=killed,
+            f"重启恢复：{recovered} 个进行中目标回退队列，{killed} 个超过重试上限转入硬骨头库"
+            + (f"，{recovered_intents} 条探索意图回退待派发" if recovered_intents else ""),
+            recovered=recovered, killed=killed, recovered_intents=recovered_intents,
         )
 
     async def run_forever(self) -> None:
@@ -221,125 +223,141 @@ class DispatchMixin:
                     task.fofa_config = fc0
                     await session.commit()
 
+            from app.tools.program_profile import normalize_track_mode
+            track_mode = normalize_track_mode(task.track_mode)
+
             # 1. 先派发已有队列，再跑搜集。
             # 大批量手动入队（如 8000+）可能卡在补凭据/分批 commit 很久；
             # 若先 await refill，worker 会整段空转，看板也像「卡死」。
             self._reap_workers()
+            self._reap_intent_workers()
             await self._reclaim_stale(session)
             effective_cap = await self._effective_cap(session, task)
-            free = effective_cap - len(self._active_workers)
-            for _ in range(max(0, free)):
-                target = await self._pop_queued(session)
-                if not target:
-                    break
-                self._spawn_worker(task, target)
 
-            # 2. 队列水位低 → 补目标（可能很慢，但不再堵住上面的派发）
-            async def collector_progress(phase: str, text: str, payload: dict) -> None:
-                # _persist=False：入队中间态只 commit fofa_config 给看板进度条，
-                # 不写 TaskEvent（避免「正在入队 x/y」刷屏）。
-                data = dict(payload or {})
-                persist = data.pop("_persist", True)
-                if persist:
-                    await self._log(
-                        session,
+            # 纵深轨 / 混合轨：优先推进 Planner 与 ExplorationIntent 前沿队列
+            if track_mode in ("deep_pentest", "hybrid"):
+                await self._tick_deep_track(session, task, effective_cap)
+
+            if track_mode in ("src_sweep", "hybrid"):
+                free = effective_cap - len(self._active_workers) - len(self._active_intent_workers)
+                for _ in range(max(0, free)):
+                    target = await self._pop_queued(session)
+                    if not target:
+                        break
+                    self._spawn_worker(task, target)
+
+                # 2. 队列水位低 → 补目标（可能很慢，但不再堵住上面的派发）
+                async def collector_progress(phase: str, text: str, payload: dict) -> None:
+                    # _persist=False：入队中间态只 commit fofa_config 给看板进度条，
+                    # 不写 TaskEvent（避免「正在入队 x/y」刷屏）。
+                    data = dict(payload or {})
+                    persist = data.pop("_persist", True)
+                    if persist:
+                        await self._log(
+                            session,
+                            "collector",
+                            "collector_phase",
+                            text,
+                            phase=phase,
+                            **data,
+                        )
+                        return
+                    await session.commit()
+
+                added = await collector.refill(
+                    session,
+                    task,
+                    LOW_WATERMARK,
+                    progress_cb=collector_progress,
+                    on_provider_failure=self._provider_failure_callback(
+                        asyncio.get_running_loop(),
                         "collector",
-                        "collector_phase",
-                        text,
-                        phase=phase,
-                        **data,
-                    )
+                        model_role="搜集模型",
+                    ),
+                )
+
+                # 测绘引擎账号连续无效达阈值 → 自动暂停任务，不再空转刷无效请求。
+                fofa_fail = int((task.fofa_config or {}).get("fofa_auth_fail_count", 0))
+                if FOFA_AUTH_FAIL_PAUSE_THRESHOLD and fofa_fail >= FOFA_AUTH_FAIL_PAUSE_THRESHOLD:
+                    last_err = (task.fofa_config or {}).get("last_fofa_error", "")
+                    from app.engines.sync import engine_display_name
+                    disp = engine_display_name(resolve_engine_name(task))
+                    reason = f"{disp} 账号连续 {fofa_fail} 次无效，已自动暂停任务，请检查/更换 {disp} key 后重新启动"
+                    task.status = "paused"
+                    await session.commit()
+                    await self._log(session, "orchestrator", "auto_paused", f"{reason}（最后错误：{last_err}）",
+                                    fofa_auth_fail=fofa_fail, fofa_error=last_err)
+                    await self.pause(reason)
                     return
-                await session.commit()
 
-            added = await collector.refill(
-                session,
-                task,
-                LOW_WATERMARK,
-                progress_cb=collector_progress,
-                on_provider_failure=self._provider_failure_callback(
-                    asyncio.get_running_loop(),
-                    "collector",
-                    model_role="搜集模型",
-                ),
-            )
+                # 测绘引擎每日额度耗尽，连续 12 次（约 12 小时）未恢复 → 自动暂停任务。
+                # 适合挂机过夜：额度恢复则自动继续搜集；12 小时都没恢复才停。
+                if (task.fofa_config or {}).get("daily_limit_exhausted"):
+                    dl_count = int((task.fofa_config or {}).get("daily_limit_count", 0))
+                    last_err = (task.fofa_config or {}).get("last_fofa_error", "")
+                    from app.engines.sync import engine_display_name
+                    disp = engine_display_name(resolve_engine_name(task))
+                    reason = f"{disp} 每日额度耗尽，连续 {dl_count} 次（约 {dl_count} 小时）未恢复，已自动暂停任务"
+                    task.status = "paused"
+                    await session.commit()
+                    await self._log(session, "orchestrator", "auto_paused", f"{reason}（最后错误：{last_err}）",
+                                    daily_limit_count=dl_count, fofa_error=last_err)
+                    await self.pause(reason)
+                    return
 
-            # 测绘引擎账号连续无效达阈值 → 自动暂停任务，不再空转刷无效请求。
-            fofa_fail = int((task.fofa_config or {}).get("fofa_auth_fail_count", 0))
-            if FOFA_AUTH_FAIL_PAUSE_THRESHOLD and fofa_fail >= FOFA_AUTH_FAIL_PAUSE_THRESHOLD:
-                last_err = (task.fofa_config or {}).get("last_fofa_error", "")
-                from app.engines.sync import engine_display_name
-                disp = engine_display_name(resolve_engine_name(task))
-                reason = f"{disp} 账号连续 {fofa_fail} 次无效，已自动暂停任务，请检查/更换 {disp} key 后重新启动"
-                task.status = "paused"
-                await session.commit()
-                await self._log(session, "orchestrator", "auto_paused", f"{reason}（最后错误：{last_err}）",
-                                fofa_auth_fail=fofa_fail, fofa_error=last_err)
-                await self.pause(reason)
-                return
+                if added:
+                    fc = task.fofa_config or {}
+                    cur_q = fc.get("current_query", "")
+                    skipped_low = fc.get("last_skipped_low", 0)
+                    skipped_cluster = fc.get("last_skipped_cluster", 0)
+                    skipped_filter = fc.get("last_skipped_filter", 0)
+                    msg = f"新增 {added} 个目标入队" + (f"（语法: {cur_q}）" if cur_q else "")
+                    if skipped_low:
+                        msg += f"；{skipped_low} 个低分垃圾资产已跳过"
+                    if skipped_cluster:
+                        msg += f"；{skipped_cluster} 个同款冷却/限流资产已跳过"
+                    if skipped_filter:
+                        msg += f"；{skipped_filter} 个低出货概率资产已过滤"
+                    await self._log(session, "collector", "refill", msg, added=added,
+                                    query=cur_q, skipped_low=skipped_low,
+                                    skipped_cluster=skipped_cluster, skipped_filter=skipped_filter)
 
-            # 测绘引擎每日额度耗尽，连续 12 次（约 12 小时）未恢复 → 自动暂停任务。
-            # 适合挂机过夜：额度恢复则自动继续搜集；12 小时都没恢复才停。
-            if (task.fofa_config or {}).get("daily_limit_exhausted"):
-                dl_count = int((task.fofa_config or {}).get("daily_limit_count", 0))
-                last_err = (task.fofa_config or {}).get("last_fofa_error", "")
-                from app.engines.sync import engine_display_name
-                disp = engine_display_name(resolve_engine_name(task))
-                reason = f"{disp} 每日额度耗尽，连续 {dl_count} 次（约 {dl_count} 小时）未恢复，已自动暂停任务"
-                task.status = "paused"
-                await session.commit()
-                await self._log(session, "orchestrator", "auto_paused", f"{reason}（最后错误：{last_err}）",
-                                daily_limit_count=dl_count, fofa_error=last_err)
-                await self.pause(reason)
-                return
+                # 3. 入队结束后再补一轮派发（吃掉本轮新进队列）
+                self._reap_workers()
+                await self._reclaim_stale(session)
+                effective_cap = await self._effective_cap(session, task)
+                free = effective_cap - len(self._active_workers) - len(self._active_intent_workers)
+                for _ in range(max(0, free)):
+                    target = await self._pop_queued(session)
+                    if not target:
+                        break
+                    self._spawn_worker(task, target)
 
-            if added:
-                fc = task.fofa_config or {}
-                cur_q = fc.get("current_query", "")
-                skipped_low = fc.get("last_skipped_low", 0)
-                skipped_cluster = fc.get("last_skipped_cluster", 0)
-                skipped_filter = fc.get("last_skipped_filter", 0)
-                msg = f"新增 {added} 个目标入队" + (f"（语法: {cur_q}）" if cur_q else "")
-                if skipped_low:
-                    msg += f"；{skipped_low} 个低分垃圾资产已跳过"
-                if skipped_cluster:
-                    msg += f"；{skipped_cluster} 个同款冷却/限流资产已跳过"
-                if skipped_filter:
-                    msg += f"；{skipped_filter} 个低出货概率资产已过滤"
-                await self._log(session, "collector", "refill", msg, added=added,
-                                query=cur_q, skipped_low=skipped_low,
-                                skipped_cluster=skipped_cluster, skipped_filter=skipped_filter)
-
-            # 3. 入队结束后再补一轮派发（吃掉本轮新进队列）
-            self._reap_workers()
-            await self._reclaim_stale(session)
-            # task.concurrency 是用户在 UI 配的期望并发；worker 实际并发还受全局信号量
-            # WORKER_MAX_CONCURRENCY 封顶，并叠加智能节流（队列水位/LLM 健康度/同机构扎堆）。
-            # 这里按节流后的 cap 决定本轮 spawn 多少，避免多起的协程只是白白阻塞在
-            # worker_sem.acquire()（表现为"配了 N 并发但没那么多在跑"）。
-            effective_cap = await self._effective_cap(session, task)
-            free = effective_cap - len(self._active_workers)
-            for _ in range(max(0, free)):
-                target = await self._pop_queued(session)
-                if not target:
-                    break
-                self._spawn_worker(task, target)
+                # 若广度模式下用户也手动注入了 open 意图，顺带消费空闲槽位
+                if track_mode == "src_sweep":
+                    open_i, _, _ = await self._count_active_intents(session)
+                    if open_i > 0:
+                        await self._tick_deep_track(session, task, effective_cap)
 
             # 4. 派发审核（pending_review → reviewed）
             await self._dispatch_reviews(session, task)
 
-            # 5. idle 标记
+            # 5. idle 标记（同时考量广度 Target 队列与纵深 ExplorationIntent 队列）
             queued = await self._count(session, "queued")
-            # 除了 queued 和内存里的活跃 worker，还要看 DB 里有没有 assigned/scanning 的
-            # 在途目标：幽灵 scanning(协程已死但状态没回收)期间不能误判 idle，否则前端显示
-            # 空闲、实际还有目标虚挂，直到 reclaim(最多 ~150s)才回收——保持 running 更真实。
             inflight = await self._count_inflight(session)
-            busy = bool(self._active_workers) or inflight > 0
-            if queued == 0 and not busy and task.status == "running":
+            open_intents, running_intents, _ = await self._count_active_intents(session)
+            has_pending_work = (queued > 0) or (open_intents > 0) or self._planner_force_wakeup
+            busy = (
+                bool(self._active_workers)
+                or bool(self._active_intent_workers)
+                or inflight > 0
+                or running_intents > 0
+            )
+            if not has_pending_work and not busy and task.status == "running":
                 if task.status != "idle":
                     task.status = "idle"
                     await session.commit()
-            elif task.status == "idle" and (queued or busy):
+            elif task.status == "idle" and (has_pending_work or busy):
                 task.status = "running"
                 await session.commit()
 
@@ -822,6 +840,7 @@ class DispatchMixin:
     async def pause(self, reason: str = "任务暂停") -> None:
         """暂停调度并收回正在跑的 worker。已进入同步调用的线程会收到取消标记，结果不再落库。"""
         await self._cancel_active_workers(f"{reason}：运行中 worker 已取消并回队")
+        await self._cancel_active_intent_workers(reason, mark_state="open")
 
     async def stop(self, reason: str = "任务停止") -> None:
         """停止 runner，并取消 worker/reviewer/killsweep 的后续落库。"""
@@ -835,6 +854,7 @@ class DispatchMixin:
                 pass
             self._trace_flush_task = None
         await self._cancel_active_workers(f"{reason}：运行中 worker 已取消并回队")
+        await self._cancel_active_intent_workers(reason, mark_state="stopped")
         self._cancel_review_tasks(reason)
         self._cancel_killsweep_tasks(reason)
         self._cancel_escalation_tasks(reason)

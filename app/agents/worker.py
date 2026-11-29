@@ -36,6 +36,8 @@ from app.schemas import Finding, Verdict, WorkerResult
 from app.tools.evidence_trail import latest_trail as _latest_evidence_trail
 from app.tools.evidence_trail import load_trail as _load_evidence_trail
 from app.tools.executor import ToolExecutor
+from app.tools.output_guard import RepeatCallGuard, ToolOutputLedger, inspect_untrusted_tool_result
+from app.tools.program_profile import normalize_program_profile, render_program_profile_block
 from app.tools.schemas import (
     JS_ANALYZER_TOOL_SCHEMAS,
     SESSION_TOOL_SCHEMAS,
@@ -120,6 +122,12 @@ class Worker:
         pop_directive: Optional[Callable[[], Optional[str]]] = None,
         blackboard: Optional[Any] = None,
         worker_id: str = "",
+        task_id: str = "",
+        program_profile: Optional[dict[str, Any]] = None,
+        credentials_prompt_block: str = "",
+        intent_context: Optional[dict[str, Any]] = None,
+        credential_loader: Optional[Callable[[str], Any]] = None,
+        credential_updater: Optional[Callable[[Any, bool, int, str], None]] = None,
     ):
         self.target = target
         self.llm = llm or LLMClient()
@@ -131,11 +139,22 @@ class Worker:
         # 单站协作黑板：只在 site_ 来源任务中由编排层传入，普通任务为 None 完全降级。
         self.blackboard = blackboard
         self.worker_id = worker_id or ""
+        self.task_id = task_id or ""
+        self.program_profile = normalize_program_profile(program_profile)
+        self.credentials_prompt_block = (credentials_prompt_block or "").strip()
+        self.intent_context = intent_context or None
+        self._output_ledger = ToolOutputLedger()
+        self._repeat_guard = RepeatCallGuard()
+        self._in_run_loop = False
         self._blackboard_block_shown = False
         self.executor = ToolExecutor(
             target, cancel_event=self.cancel_event,
             enterprise=self._enterprise, fofa_key=fofa_key, fofa_base_url=fofa_base_url,
             engine=engine, src_rules=self.src_rules, guard_ops=guard_ops,
+            task_id=self.task_id,
+            program_profile=self.program_profile,
+            credential_loader=credential_loader,
+            credential_updater=credential_updater,
         )
         self.findings: list[Finding] = []
         self.on_event = on_event or (lambda kind, data: None)
@@ -205,10 +224,11 @@ class Worker:
         exploit = self._exploit_discipline_block()
         blackboard = self._blackboard_block()
         # 即使没有资产情报，只要有泄露凭证/情报库命中也要带出去（企业目标常无 school/org/title）。
+        p0_extra = self._p0_context_block()
         if not (school or org or title or source):
-            return site + playbook + lessons + business + diff + state_machine + biz_test + exploit + blackboard + self._user_auth_block() + self._creds_block() + self._intel_lib_block() + self._knowledge_block()
+            return p0_extra + site + playbook + lessons + business + diff + state_machine + biz_test + exploit + blackboard + self._user_auth_block() + self._creds_block() + self._intel_lib_block() + self._knowledge_block()
         owner_label = "候选归属单位/系统" if is_enterprise_src(self.src_type) else "候选归属学校"
-        prefix = [b.rstrip() for b in (site, playbook, lessons, business, diff, state_machine, biz_test, exploit, blackboard) if b.strip()]
+        prefix = [b.rstrip() for b in (p0_extra, site, playbook, lessons, business, diff, state_machine, biz_test, exploit, blackboard) if b.strip()]
         lines = prefix + ["# 资产情报（搜集阶段提供，需你核实）"]
         if school:
             lines.append(f"- {owner_label}：{school}")
@@ -223,6 +243,41 @@ class Worker:
             lines.append("注意：你只负责把当前站点的实际漏洞证据打出来，不要围绕该产品继续做通杀扩散判断。")
         lines.append("提交漏洞时，请核实归属（域名/备案/证书CN/页脚版权/FOFA org/登录页品牌）后把最终归属写进 submit_finding 的 owner 字段。")
         return "\n".join(lines) + "\n\n" + self._user_auth_block() + self._creds_block() + self._intel_lib_block() + self._knowledge_block()
+
+    def _p0_context_block(self) -> str:
+        """渲染 Program Profile 硬护栏、多角色凭据索引与纵深轨道探索意图契约。"""
+        chunks: list[str] = []
+        prof = getattr(self, "program_profile", None)
+        if prof:
+            pb = render_program_profile_block(prof)
+            if pb:
+                chunks.append(pb)
+        cred_blk = getattr(self, "credentials_prompt_block", "")
+        if cred_blk:
+            chunks.append(cred_blk)
+        ic = getattr(self, "intent_context", None)
+        if isinstance(ic, dict) and ic:
+            lines = [
+                "# 纵深渗透探索意图（Planner 派发专攻任务）",
+                f"- 意图编号：`{ic.get('intent_id', '')}` | 覆盖维度：`{ic.get('dimension', '')}`",
+                f"- 专攻命题：{ic.get('title', '')}",
+            ]
+            if ic.get("hypothesis"):
+                lines.append(f"- 待证假设：{ic['hypothesis']}")
+            if ic.get("directive"):
+                lines.append(f"- 执行指令：{ic['directive']}")
+            prior_facts = ic.get("prior_facts") or []
+            if prior_facts:
+                lines.append("- 同站前序已确认事实（直接复用，勿重复侦察）：" + "；".join(str(x) for x in prior_facts[:8]))
+            prior_reflections = ic.get("prior_reflections") or []
+            if prior_reflections:
+                lines.append("- 同站前序踩坑反思（避开死胡同）：" + "；".join(str(x) for x in prior_reflections[:6]))
+            lines.append(
+                "专攻纪律：围绕上述维度与待证假设深度取证；已确认事实写入 update_cognition(slot='confirmed', ...)；"
+                "若该假设被证实不成立，写入 update_cognition(slot='excluded', ...) 并立即 finish(verdict='no_vuln') 释放算力。"
+            )
+            chunks.append("\n".join(lines))
+        return ("\n\n".join(chunks) + "\n\n") if chunks else ""
 
     def _user_auth_block(self) -> str:
         """用户在凭据区提供的 Cookie/账密（系统已尝试后的回执）。"""
@@ -494,6 +549,7 @@ class Worker:
             {"role": "user", "content": user_content},
         ]
 
+        self._in_run_loop = True
         rounds = 0
         no_tool_rounds = 0
         # auto 兼容模式下，检测到「哑模型」(全程零工具)时只自愈切一次提示词模拟，避免反复切
@@ -701,15 +757,27 @@ class Worker:
                     )
                     self._emit("tool_arg_error", round=rounds, tool=name, error=str(e))
                 else:
-                    try:
-                        result = self._dispatch(name, args, rounds)
-                    except Exception as e:
-                        result = {
-                            "ok": False,
-                            "error": f"工具执行异常: {type(e).__name__}: {e}",
-                            "guidance": "不要重复触发同一异常。请换成最小可验证请求；若无明确路径就 finish(no_vuln)。",
-                        }
-                        self._emit("tool_exception", round=rounds, tool=name, error=str(e))
+                    rep_guard = getattr(self, "_repeat_guard", None)
+                    rep_block = rep_guard.check(name, args) if rep_guard is not None else None
+                    if rep_block is not None:
+                        result = rep_block
+                        self._emit("tool_repeat_blocked", round=rounds, tool=name)
+                    else:
+                        try:
+                            result = self._dispatch(name, args, rounds)
+                        except Exception as e:
+                            result = {
+                                "ok": False,
+                                "error": f"工具执行异常: {type(e).__name__}: {e}",
+                                "guidance": "不要重复触发同一异常。请换成最小可验证请求；若无明确路径就 finish(no_vuln)。",
+                            }
+                            self._emit("tool_exception", round=rounds, tool=name, error=str(e))
+                        ledger = getattr(self, "_output_ledger", None)
+                        if ledger is not None:
+                            ledger.record(name, result)
+                        result, inj_warning = inspect_untrusted_tool_result(name, result)
+                        if inj_warning:
+                            self._emit("prompt_injection_alert", round=rounds, tool=name, warning=inj_warning[:240])
                 # 工具失败时注入针对性恢复提示，帮模型在同流里快速纠偏而非从头推理。
                 hint = self._recovery_hint(name, result)
                 if hint:
@@ -1359,6 +1427,7 @@ class Worker:
                 follow_redirects=args.get("follow_redirects", False),
                 confirm_destructive=args.get("confirm_destructive", False),
                 confirm_reason=args.get("confirm_reason") or "",
+                session_role=args.get("session_role") or "",
             )
             if not self._js_tool_enabled and isinstance(result, dict):
                 headers = result.get("response_headers") if isinstance(result.get("response_headers"), dict) else {}
@@ -1807,6 +1876,36 @@ class Worker:
         if name == "report_session_state":
             self._mark_tool_used(name, rnd)
             return self._report_session_state(args)
+
+        if name == "session_login":
+            self._mark_tool_used(name, rnd)
+            cid = (args.get("credential_id") or "").strip()
+            s_role = (args.get("session_role") or "").strip()
+            if not cid:
+                return self._tool_arg_error("session_login", "credential_id", "必须传入提示词凭据池中列出的 credential_id。")
+            self._emit("tool_session_login", round=rnd, credential_id=cid[:64], session_role=s_role[:64])
+            res = self.executor.session_login(credential_id=cid, session_role=s_role)
+            if res.get("ok"):
+                self._autotag_injected_if_session()
+            return res
+
+        if name == "diff_http_responses":
+            self._mark_tool_used(name, rnd)
+            url = (args.get("url") or "").strip()
+            if not url:
+                return self._tool_arg_error("diff_http_responses", "url", "必须传入待对比验证的完整 URL。")
+            ra = (args.get("role_a") or "user_a").strip()
+            rb = (args.get("role_b") or "user_b").strip()
+            self._emit("tool_diff_http_responses", round=rnd, url=url[:200], role_a=ra[:40], role_b=rb[:40])
+            return self.executor.diff_http_responses(
+                url=url,
+                method=args.get("method", "GET"),
+                role_a=ra,
+                role_b=rb,
+                headers=args.get("headers"),
+                data=args.get("data"),
+                json_body=args.get("json_body"),
+            )
 
         if name == "update_notes":
             self._mark_tool_used(name, rnd)
@@ -2351,6 +2450,35 @@ class Worker:
                 "matches": matches,
                 "error": "该漏洞命中统一查重库（历史提交/已驳回/通杀明细），已拦截。不要再次提交同一漏洞，继续挖其它点或 finish。",
             }
+
+        # ===== ToolOutputLedger 逐字证据回验（防高危幻觉编造响应包）=====
+        _ledger = getattr(self, "_output_ledger", None)
+        if _ledger is not None:
+            _ev_mode = str((getattr(self, "program_profile", None) or {}).get("evidence_verify_mode") or "block_high")
+            _require_obs = bool(getattr(self, "_in_run_loop", False) or _ledger.entry_count > 0)
+            _lchk = _ledger.verify_finding_evidence(
+                finding,
+                mode=_ev_mode,
+                require_prior_observation=_require_obs,
+            )
+            if not _lchk["verified"]:
+                self._emit(
+                    "finding_unverified_hallucination",
+                    title=finding.title,
+                    severity=finding.severity_claimed.value,
+                    checked_lines=_lchk["checked_lines"],
+                    reason=_lchk["reason"][:240],
+                )
+                return {
+                    "ok": False,
+                    "kind": "unverified_hallucination",
+                    "submitted": False,
+                    "error": _lchk["reason"],
+                    "guidance": (
+                        "严禁编造或凭印象默写响应包！请调用 http_request / diff_http_responses / run_shell "
+                        "获取真实目标响应，并将真实响应体中的关键行原样粘贴到 raw_response 字段后重试。"
+                    ),
+                }
 
         # ===== 融合层：机械凭据门禁 + 写回范围守卫 =====
         # 纯函数判定始终执行；默认只做提示词纪律，不新增事件、不拦截。

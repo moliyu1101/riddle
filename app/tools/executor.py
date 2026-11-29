@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import base64
+import difflib
 import hashlib
 import json
 import os
@@ -17,7 +19,7 @@ import threading
 import time
 import urllib.parse
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import httpx
 
@@ -53,6 +55,7 @@ from app.tools.probe_tools import access_boundary as _access_boundary
 from app.tools.probe_tools import injection_probe as _injection_probe
 from app.tools.probe_tools import sqli_probe as _sqli_probe
 from app.tools.probe_tools import upload_probe as _upload_probe
+from app.tools.program_profile import enforce_http_profile, normalize_program_profile
 from app.tools.recon import asset_discovery as _asset_discovery
 from app.tools.recon import fingerprint as _fingerprint
 from app.tools.recon import _normalize_target as _norm_target
@@ -210,8 +213,17 @@ class ToolExecutor:
         engine: str = "fofa",
         src_rules: str = "",
         guard_ops: Optional[list[str]] = None,
+        task_id: str = "",
+        program_profile: Optional[dict[str, Any]] = None,
+        credential_loader: Optional[Callable[[str], Any]] = None,
+        credential_updater: Optional[Callable[[Any, bool, int, str], None]] = None,
     ):
         self.target = target
+        self.task_id = task_id or ""
+        self.program_profile = normalize_program_profile(program_profile)
+        self._credential_loader = credential_loader
+        self._credential_updater = credential_updater
+        self._role_sessions: dict[str, dict[str, dict[str, str]]] = {}
         self.cancel_event = cancel_event or threading.Event()
         # 企业模式：对目标生产环境的破坏性命令做额外硬拦截。
         self.enterprise = enterprise
@@ -626,11 +638,34 @@ class ToolExecutor:
         timeout: int = 20,
         confirm_destructive: Any = False,
         confirm_reason: str = "",
+        session_role: str = "",
+        _is_session_login: bool = False,
     ) -> dict[str, Any]:
         # LLM 可能把 headers 传成非 dict 形态（list["K: V"] / "K: V\nK2: V2" / None），
         # 直接喂给 dict()/httpx 会抛 "dictionary update sequence element..." 崩掉整个 agent。
         # 这里统一规范化成 dict，容错所有 agent 的 http_request 调用。
         headers = _normalize_headers(headers)
+
+        # 任务级 Program Profile 代码硬护栏（域名黑白名单 / 时间窗 / dry_run 只读 / RPS 令牌桶 / 合规头注入）
+        allowed, block_reason, profile_headers = enforce_http_profile(
+            self.program_profile,
+            task_id=self.task_id,
+            method=method,
+            url=url,
+            is_session_login=_is_session_login,
+            apply_throttle=True,
+        )
+        if not allowed:
+            return {
+                "ok": False,
+                "blocked": True,
+                "program_profile_blocked": True,
+                "error": block_reason,
+                "url": url,
+            }
+        if profile_headers:
+            headers = {**(headers or {}), **profile_headers}
+
         try:
             # 任务级禁止操作优先硬拦（用户明确禁止，不弹确认）；再走原有自毁/破坏性防护。
             check_task_forbidden(
@@ -646,13 +681,61 @@ class ToolExecutor:
             return {**_confirm_pause(e), "url": url}
         except CommandBlocked as e:
             return {"ok": False, "blocked": True, "error": str(e), "url": url}
-        result = self._http_request_once(url, method, headers, data, json_body, follow_redirects, timeout)
-        # WAF 感知层总是执行：检测拦截（记忆）+ LLM 手动变形闭环。
-        if result.get("ok"):
-            result = self._waf_perceive(result, url)
-            # 自动变体层（开关可关）：只做无害变形重试，结论留给 LLM。
-            if _AUTO_WAF_BYPASS:
-                result = self._maybe_auto_waf_bypass(result, url, method, headers, data, json_body, follow_redirects, timeout)
+
+        role = (session_role or "").strip()
+        is_anon = role.lower() in ("anonymous", "anon", "none", "unauth")
+        use_named_role = bool(role and role != "default" and not is_anon)
+
+        primary_snap = self.snapshot_session() if (is_anon or use_named_role) else None
+        try:
+            if is_anon:
+                self._session_cookies = {}
+                self._session_headers = {}
+            elif use_named_role:
+                role_bucket = self._role_sessions.get(role) or {"cookies": {}, "headers": {}}
+                self._session_cookies = dict(role_bucket.get("cookies") or {})
+                self._session_headers = dict(role_bucket.get("headers") or {})
+
+            result = self._http_request_once(url, method, headers, data, json_body, follow_redirects, timeout)
+            # WAF 感知层总是执行：检测拦截（记忆）+ LLM 手动变形闭环。
+            if result.get("ok"):
+                result = self._waf_perceive(result, url)
+                # 自动变体层（开关可关）：只做无害变形重试，结论留给 LLM。
+                if _AUTO_WAF_BYPASS:
+                    result = self._maybe_auto_waf_bypass(result, url, method, headers, data, json_body, follow_redirects, timeout)
+
+            if use_named_role:
+                self._role_sessions[role] = {
+                    "cookies": dict(self._session_cookies),
+                    "headers": dict(self._session_headers),
+                }
+        finally:
+            if primary_snap is not None:
+                self.restore_session(primary_snap)
+
+        if role:
+            result["session_role"] = "anonymous" if is_anon else role
+
+        # 重定向落点二次校验：防止 302 跳转逃逸至 Program Profile 禁测黑名单或域外站点
+        if result.get("ok") and self.program_profile and result.get("final_url"):
+            redir_ok, redir_reason, _ = enforce_http_profile(
+                self.program_profile,
+                task_id=self.task_id,
+                method="GET",
+                url=str(result["final_url"]),
+                is_session_login=_is_session_login,
+                apply_throttle=False,
+            )
+            if not redir_ok:
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "program_profile_blocked": True,
+                    "error": f"重定向越界拦截：{redir_reason}",
+                    "url": url,
+                    "final_url": result.get("final_url"),
+                }
+
         # 真实请求/响应证据落盘：与 LLM 解耦，即使后续 submit_finding 被慢中转超时丢弃，
         # 已发生的攻击与取证仍在盘上，可确定性重建 Finding（见 worker 的证据恢复逻辑）。
         _append_evidence_trail(
@@ -1132,6 +1215,12 @@ class ToolExecutor:
             lines.append(f"- 会话态：持有 cookie {cookies}，鉴权头 {headers}（http_request 自动携带）")
         else:
             lines.append("- 会话态：暂无登录态（拿到凭证后用 session_set 登记）")
+        if self._role_sessions:
+            role_desc = [
+                f"{r}(cookie={len(b.get('cookies') or {})},header={len(b.get('headers') or {})})"
+                for r, b in sorted(self._role_sessions.items())
+            ]
+            lines.append(f"- 多角色命名会话：{', '.join(role_desc)}（通过 session_role 指定或 diff_http_responses 对比）")
         # 结构化认知卡
         cog = self._cognition
         lines.append("- 认知卡（用 update_cognition 维护）：")
@@ -1162,6 +1251,13 @@ class ToolExecutor:
             "cognition": {k: (list(v) if isinstance(v, list) else str(v)) for k, v in self._cognition.items()},
             "session_cookies": dict(self._session_cookies or {}),
             "session_headers": dict(self._session_headers or {}),
+            "role_sessions": {
+                r: {
+                    "cookies": dict((b or {}).get("cookies") or {}),
+                    "headers": dict((b or {}).get("headers") or {}),
+                }
+                for r, b in (self._role_sessions or {}).items()
+            },
             "shell_cwd": str(self._shell_cwd),
             "shell_env": dict(self._shell_env or {}),
             "shell_history": list(self._shell_history[-50:]),
@@ -1174,6 +1270,7 @@ class ToolExecutor:
         cognition: dict | None = None,
         session_cookies: dict | None = None,
         session_headers: dict | None = None,
+        role_sessions: dict | None = None,
         shell_cwd: str = "",
         shell_env: dict | None = None,
         shell_history: list | None = None,
@@ -1191,6 +1288,13 @@ class ToolExecutor:
         headers = session_headers if isinstance(session_headers, dict) else {}
         if cookies or headers:
             self.session_set(cookies=cookies or None, headers=headers or None)
+        if isinstance(role_sessions, dict):
+            for r, b in role_sessions.items():
+                if isinstance(r, str) and isinstance(b, dict):
+                    self._role_sessions[r] = {
+                        "cookies": {str(k): str(v) for k, v in (b.get("cookies") or {}).items()},
+                        "headers": {str(k): str(v) for k, v in (b.get("headers") or {}).items()},
+                    }
         if shell_cwd:
             try:
                 p = Path(shell_cwd)
@@ -1202,6 +1306,336 @@ class ToolExecutor:
             self._shell_env = {str(k): str(v) for k, v in shell_env.items()}
         if isinstance(shell_history, list):
             self._shell_history = [str(x) for x in shell_history if isinstance(x, str)][-50:]
+
+    # ---- 任务级加密凭据会话建立 & 多角色越权差分 ----
+    @staticmethod
+    def _extract_json_auth_token(body: str) -> str:
+        try:
+            parsed = json.loads(body)
+        except Exception:
+            return ""
+        candidates = ("access_token", "token", "jwt", "id_token", "auth_token", "authToken", "accessToken")
+        queue: list[tuple[Any, int]] = [(parsed, 0)]
+        while queue:
+            cur, depth = queue.pop(0)
+            if isinstance(cur, dict):
+                for key in candidates:
+                    val = cur.get(key)
+                    if isinstance(val, str) and len(val.strip()) >= 12:
+                        return val.strip()
+                if depth < 2:
+                    for v in cur.values():
+                        if isinstance(v, dict):
+                            queue.append((v, depth + 1))
+        return ""
+
+    @staticmethod
+    def _looks_like_login_rejection(status_code: int, body: str) -> bool:
+        if status_code in (401, 403):
+            return True
+        low = (body or "")[:2000].lower()
+        try:
+            obj = json.loads(body)
+            if isinstance(obj, dict):
+                if obj.get("code") in (401, 403) or obj.get("status") in (401, 403):
+                    return True
+                if obj.get("success") is False or obj.get("authenticated") is False:
+                    return True
+        except Exception:
+            pass
+        fail_markers = ("密码错误", "账号或密码错误", "用户名或密码", "invalid password", "invalid credentials", "login failed", "unauthorized")
+        return any(m in low for m in fail_markers)
+
+    def session_login(self, credential_id: str, session_role: str = "") -> dict[str, Any]:
+        """使用任务级加密凭据保险库建立命名会话（零明文泄露 + TOTP 自动生成 + 401/403 熔断保护）。"""
+        from app.vault import (
+            decrypt_secret_payload,
+            generate_totp,
+            is_breaker_open,
+            load_credential_sync,
+            record_credential_auth_sync,
+            scope_matches_url,
+        )
+
+        cid = (credential_id or "").strip()
+        if not cid:
+            return {"ok": False, "error": "必须传入非空的 credential_id"}
+
+        cred = self._credential_loader(cid) if callable(self._credential_loader) else load_credential_sync(cid, task_id=self.task_id)
+        if cred is None:
+            return {"ok": False, "error": f"未找到当前任务关联的凭据 `{cid}`"}
+
+        if is_breaker_open(cred):
+            return {
+                "ok": False,
+                "blocked": True,
+                "circuit_open": True,
+                "credential_id": cid,
+                "error": f"凭据 `{cred.role_name}` 因连续认证失败已进入 30 分钟熔断保护期，禁止继续尝试登录以防锁死测试账号。",
+            }
+
+        check_url = (cred.login_url or self.target or "").strip()
+        if check_url and not scope_matches_url(cred.target_scope, check_url):
+            return {
+                "ok": False,
+                "blocked": True,
+                "credential_id": cid,
+                "error": f"凭据范围守卫拦截：凭据 `{cred.role_name}` 仅允许用于 `{cred.target_scope}`，禁止用于 `{check_url}`。",
+            }
+
+        try:
+            secret = decrypt_secret_payload(cred.encrypted_secret)
+        except Exception as e:
+            return {"ok": False, "credential_id": cid, "error": f"凭据保险库解密校验失败：{e}"}
+
+        role = (session_role or cred.role_name or "default").strip()
+        kind = (cred.auth_kind or "cookie").strip().lower()
+        role_cookies: dict[str, str] = {}
+        role_headers: dict[str, str] = {}
+
+        extra_hdrs = secret.get("headers")
+        if isinstance(extra_hdrs, dict):
+            for k, v in extra_hdrs.items():
+                if str(k).strip() and str(v).strip():
+                    role_headers[str(k).strip()] = str(v).strip()
+
+        def _record_status(ok_flag: bool, sc: int = 0, err: str = "") -> None:
+            if callable(self._credential_updater):
+                self._credential_updater(cred, ok_flag, sc, err)
+            else:
+                record_credential_auth_sync(cred, ok=ok_flag, status_code=sc, error=err)
+
+        totp_used = False
+        status_code = 200
+
+        if kind == "cookie":
+            raw_ck = secret.get("cookies") or secret.get("cookie") or ""
+            if isinstance(raw_ck, dict):
+                for k, v in raw_ck.items():
+                    if str(k).strip():
+                        role_cookies[str(k).strip()] = str(v)
+            elif isinstance(raw_ck, str):
+                for part in raw_ck.split(";"):
+                    if "=" in part:
+                        k, v = part.split("=", 1)
+                        if k.strip():
+                            role_cookies[k.strip()] = v.strip()
+            if not role_cookies and not role_headers:
+                return {"ok": False, "credential_id": cid, "error": "该 cookie 凭据未配置有效 Cookie 键值"}
+            self._role_sessions[role] = {"cookies": dict(role_cookies), "headers": dict(role_headers)}
+            if role == "default":
+                self.session_set(cookies=role_cookies, headers=role_headers)
+            if cred.login_url:
+                probe = self.http_request(cred.login_url, method="GET", follow_redirects=True, session_role=role, _is_session_login=True)
+                status_code = int(probe.get("status_code") or 0)
+                if probe.get("ok") and status_code in (401, 403):
+                    _record_status(False, status_code, f"Cookie 验证返回 HTTP {status_code}")
+                    return {"ok": False, "credential_id": cid, "session_role": role, "status_code": status_code, "error": f"预置 Cookie 已失效（HTTP {status_code}）"}
+            _record_status(True, status_code, "")
+
+        elif kind == "bearer":
+            tok = str(secret.get("token") or secret.get("bearer") or secret.get("password") or "").strip()
+            if not tok:
+                return {"ok": False, "credential_id": cid, "error": "该 bearer 凭据未配置有效 Token"}
+            role_headers["Authorization"] = tok if tok.lower().startswith("bearer ") else f"Bearer {tok}"
+            self._role_sessions[role] = {"cookies": dict(role_cookies), "headers": dict(role_headers)}
+            if role == "default":
+                self.session_set(headers=role_headers)
+            if cred.login_url:
+                probe = self.http_request(cred.login_url, method="GET", follow_redirects=True, session_role=role, _is_session_login=True)
+                status_code = int(probe.get("status_code") or 0)
+                if probe.get("ok") and status_code in (401, 403):
+                    _record_status(False, status_code, f"Bearer Token 验证返回 HTTP {status_code}")
+                    return {"ok": False, "credential_id": cid, "session_role": role, "status_code": status_code, "error": f"预置 Bearer Token 被拒绝（HTTP {status_code}）"}
+            _record_status(True, status_code, "")
+
+        elif kind == "basic":
+            pwd = str(secret.get("password") or "").strip()
+            raw_pair = f"{cred.username}:{pwd}".encode("utf-8")
+            role_headers["Authorization"] = "Basic " + base64.b64encode(raw_pair).decode("ascii")
+            self._role_sessions[role] = {"cookies": dict(role_cookies), "headers": dict(role_headers)}
+            if role == "default":
+                self.session_set(headers=role_headers)
+            if cred.login_url:
+                probe = self.http_request(cred.login_url, method="GET", follow_redirects=True, session_role=role, _is_session_login=True)
+                status_code = int(probe.get("status_code") or 0)
+                if probe.get("ok") and status_code in (401, 403):
+                    _record_status(False, status_code, f"Basic 认证返回 HTTP {status_code}")
+                    return {"ok": False, "credential_id": cid, "session_role": role, "status_code": status_code, "error": f"Basic 认证被拒绝（HTTP {status_code}）"}
+            _record_status(True, status_code, "")
+
+        elif kind in ("form", "json"):
+            if not cred.login_url:
+                return {"ok": False, "credential_id": cid, "error": f"{kind} 登录方式必须配置 login_url"}
+            u_field = str(secret.get("username_field") or "username").strip()
+            p_field = str(secret.get("password_field") or "password").strip()
+            payload_fields: dict[str, Any] = {}
+            if isinstance(secret.get("extra_fields"), dict):
+                payload_fields.update(secret["extra_fields"])
+            payload_fields[u_field] = cred.username
+            payload_fields[p_field] = str(secret.get("password") or "")
+
+            totp_seed = str(secret.get("totp_secret") or "").strip()
+            if totp_seed:
+                t_field = str(secret.get("totp_field") or "totp").strip()
+                payload_fields[t_field] = generate_totp(totp_seed)
+                totp_used = True
+
+            self._role_sessions[role] = {"cookies": dict(role_cookies), "headers": dict(role_headers)}
+            if kind == "json":
+                resp = self.http_request(
+                    cred.login_url,
+                    method="POST",
+                    json_body=payload_fields,
+                    follow_redirects=True,
+                    session_role=role,
+                    _is_session_login=True,
+                )
+            else:
+                form_str = urllib.parse.urlencode({k: str(v) for k, v in payload_fields.items()})
+                resp = self.http_request(
+                    cred.login_url,
+                    method="POST",
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    data=form_str,
+                    follow_redirects=True,
+                    session_role=role,
+                    _is_session_login=True,
+                )
+            if not resp.get("ok"):
+                _record_status(False, 0, str(resp.get("error") or "请求失败"))
+                return {"ok": False, "credential_id": cid, "session_role": role, "error": resp.get("error") or "登录请求失败"}
+
+            status_code = int(resp.get("status_code") or 0)
+            body = str(resp.get("body") or "")
+            jwt_tok = self._extract_json_auth_token(body)
+            if jwt_tok:
+                self._role_sessions.setdefault(role, {"cookies": {}, "headers": {}})["headers"]["Authorization"] = f"Bearer {jwt_tok}"
+
+            cur_bucket = self._role_sessions.get(role) or {"cookies": {}, "headers": {}}
+            has_session_material = bool(cur_bucket.get("cookies") or cur_bucket.get("headers"))
+
+            if self._looks_like_login_rejection(status_code, body) and not jwt_tok:
+                eff_sc = status_code if status_code in (401, 403) else 401
+                _record_status(False, eff_sc, f"登录认证被拒绝 (HTTP {status_code})")
+                return {
+                    "ok": False,
+                    "credential_id": cid,
+                    "session_role": role,
+                    "status_code": status_code,
+                    "circuit_open": is_breaker_open(cred),
+                    "error": f"凭据登录被目标拒绝（HTTP {status_code}），已记入熔断计数。",
+                }
+            if status_code >= 400 and not has_session_material:
+                _record_status(False, status_code, f"HTTP {status_code}")
+                return {"ok": False, "credential_id": cid, "session_role": role, "status_code": status_code, "error": f"登录入口返回异常状态码 HTTP {status_code}"}
+
+            if role == "default":
+                self.session_set(cookies=cur_bucket.get("cookies"), headers=cur_bucket.get("headers"))
+            _record_status(True, status_code, "")
+        else:
+            return {"ok": False, "credential_id": cid, "error": f"不支持的认证类型：{kind}"}
+
+        final_bucket = self._role_sessions.get(role) or {"cookies": {}, "headers": {}}
+        return {
+            "ok": True,
+            "credential_id": cid,
+            "session_role": role,
+            "auth_kind": kind,
+            "status_code": status_code,
+            "totp_used": totp_used,
+            "cookie_names": sorted((final_bucket.get("cookies") or {}).keys()),
+            "header_names": sorted((final_bucket.get("headers") or {}).keys()),
+            "guidance": f"角色 `{role}` 登录态已就绪（零明文托管）。后续可通过 http_request(..., session_role='{role}') 或 diff_http_responses 开展鉴权与越权验证。",
+        }
+
+    def diff_http_responses(
+        self,
+        url: str,
+        method: str = "GET",
+        role_a: str = "user_a",
+        role_b: str = "user_b",
+        headers: Optional[dict[str, str]] = None,
+        data: Optional[str] = None,
+        json_body: Optional[Any] = None,
+    ) -> dict[str, Any]:
+        """双角色会话 HTTP 响应对比工具：自动化校验水平越权、垂直越权与未授权访问。"""
+        ra = (role_a or "user_a").strip()
+        rb = (role_b or "user_b").strip()
+        resp_a = self.http_request(url=url, method=method, headers=headers, data=data, json_body=json_body, session_role=ra)
+        resp_b = self.http_request(url=url, method=method, headers=headers, data=data, json_body=json_body, session_role=rb)
+
+        if not resp_a.get("ok") or not resp_b.get("ok"):
+            return {
+                "ok": False,
+                "url": url,
+                "role_a": ra,
+                "role_b": rb,
+                "error_a": resp_a.get("error", ""),
+                "error_b": resp_b.get("error", ""),
+                "error": resp_a.get("error") or resp_b.get("error") or "对比请求未完成",
+            }
+
+        sc_a = int(resp_a.get("status_code") or 0)
+        sc_b = int(resp_b.get("status_code") or 0)
+        body_a = str(resp_a.get("body") or "")
+        body_b = str(resp_b.get("body") or "")
+        len_a = int(resp_a.get("body_len") or len(body_a))
+        len_b = int(resp_b.get("body_len") or len(body_b))
+        sim = round(difflib.SequenceMatcher(None, body_a[:4000], body_b[:4000]).ratio(), 4)
+
+        keys_only_a: list[str] = []
+        keys_only_b: list[str] = []
+        shared_keys: list[str] = []
+        try:
+            ja = json.loads(body_a)
+            jb = json.loads(body_b)
+            if isinstance(ja, dict) and isinstance(jb, dict):
+                ka, kb = set(ja.keys()), set(jb.keys())
+                keys_only_a = sorted(ka - kb)[:20]
+                keys_only_b = sorted(kb - ka)[:20]
+                shared_keys = sorted(ka & kb)[:30]
+        except Exception:
+            pass
+
+        if sc_a in (401, 403) and sc_b in (401, 403):
+            verdict_hint = "both_rejected"
+            summary = f"两侧角色（{ra} / {rb}）均返回鉴权拒绝（{sc_a} / {sc_b}），请先确认会话是否有效。"
+        elif sc_a == 200 and sc_b in (401, 403, 404):
+            verdict_hint = "access_controlled"
+            summary = f"访问控制生效：{ra} 返回 200（{len_a}B），而 {rb} 被拦截为 {sc_b}（{len_b}B）。"
+        elif sc_a == 200 and sc_b == 200 and sim >= 0.80 and len_b > 20:
+            verdict_hint = "potential_idor_or_shared_resource"
+            summary = (
+                f"高关注度信号：{ra} 与 {rb} 均返回 HTTP 200，响应长度 {len_a}B vs {len_b}B，文本相似度 {sim:.2f}。"
+                f"请核查 body_b 中是否确实包含仅属于 {ra} 的私有业务字段（确认非公开公共接口后方可判定越权）。"
+            )
+        else:
+            verdict_hint = "divergent_responses"
+            summary = f"响应存在差异：{ra}=HTTP {sc_a}({len_a}B) vs {rb}=HTTP {sc_b}({len_b}B)，相似度={sim:.2f}。"
+
+        return {
+            "ok": True,
+            "url": url,
+            "method": method.upper(),
+            "role_a": ra,
+            "role_b": rb,
+            "status_a": sc_a,
+            "status_b": sc_b,
+            "len_a": len_a,
+            "len_b": len_b,
+            "len_delta": len_b - len_a,
+            "similarity": sim,
+            "shared_json_keys": shared_keys,
+            "keys_only_in_a": keys_only_a,
+            "keys_only_in_b": keys_only_b,
+            "verdict_hint": verdict_hint,
+            "diff_summary": summary,
+            "raw_request_a": resp_a.get("raw_request", ""),
+            "raw_request_b": resp_b.get("raw_request", ""),
+            "body_a": _truncate(body_a, 1500),
+            "body_b": _truncate(body_b, 1500),
+        }
 
     # ---- decode_transform ----
     def decode_transform(self, value: str = "", mode: str = "auto") -> dict[str, Any]:

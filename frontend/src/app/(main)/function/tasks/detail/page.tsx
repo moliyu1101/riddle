@@ -10,11 +10,13 @@ import {
   Bug,
   Check,
   CheckCircle2,
+  Compass,
   Download,
   Flag,
   Flame,
   GitBranch,
   History,
+  KeyRound,
   Pause,
   Pencil,
   Play,
@@ -47,9 +49,12 @@ import {
   type RiddleFinding,
   type RiddleTarget,
   type RiddleTask,
+  type TaskCredentialItem,
+  type TaskIntentsResponse,
 } from "@/lib/riddle-api";
 
 import { CreateTaskDialog } from "../_components/create-task-dialog";
+import { CredentialVaultPanel, IntentFrontierPanel } from "./_components/dual-track-panels";
 
 interface LiveWorkerItem {
   worker_id?: string;
@@ -109,6 +114,8 @@ function TaskDetailInner() {
     edges: Array<Record<string, unknown>>;
     coverage: Record<string, unknown>;
   } | null>(null);
+  const [intentsData, setIntentsData] = React.useState<TaskIntentsResponse | null>(null);
+  const [credentials, setCredentials] = React.useState<TaskCredentialItem[]>([]);
 
   const [loading, setLoading] = React.useState(true);
   const [editOpen, setEditOpen] = React.useState(false);
@@ -128,7 +135,7 @@ function TaskDetailInner() {
       if (!taskId) return;
       if (!quiet) setLoading(true);
       try {
-        const [tRes, bRes, tgRes, fRes, kRes, gRes, grRes] = await Promise.allSettled([
+        const [tRes, bRes, tgRes, fRes, kRes, gRes, grRes, itRes, crRes] = await Promise.allSettled([
           riddleApi.getTask(taskId),
           riddleApi.getTaskBoard(taskId),
           riddleApi.getTaskTargets(taskId, targetStatus, 200),
@@ -136,6 +143,8 @@ function TaskDetailInner() {
           riddleApi.listKillsweeps(taskId),
           riddleApi.getGoals(taskId),
           riddleApi.getFusionGraph(taskId),
+          riddleApi.listTaskIntents(taskId),
+          riddleApi.listTaskCredentials(taskId),
         ]);
         if (tRes.status === "fulfilled") setTask(tRes.value);
         if (bRes.status === "fulfilled") setBoard(bRes.value as BoardPayload);
@@ -144,6 +153,8 @@ function TaskDetailInner() {
         if (kRes.status === "fulfilled") setKillsweeps(kRes.value);
         if (gRes.status === "fulfilled") setGoals(gRes.value.goals ?? []);
         if (grRes.status === "fulfilled") setGraphData(grRes.value);
+        if (itRes.status === "fulfilled") setIntentsData(itRes.value);
+        if (crRes.status === "fulfilled") setCredentials(crRes.value);
       } catch (err) {
         if (!quiet) toast.error(`加载任务详情失败：${err instanceof Error ? err.message : String(err)}`);
       } finally {
@@ -184,7 +195,14 @@ function TaskDetailInner() {
             if (msg.kind === "ping") return;
             setLiveEvents((prev) => [msg, ...prev].slice(0, 60));
             const k = String(msg.kind ?? "");
-            if (k === "review_done" || k === "finding" || k === "worker_finish" || k.startsWith("killsweep")) {
+            if (
+              k === "review_done" ||
+              k === "finding" ||
+              k === "worker_finish" ||
+              k === "planner_round" ||
+              k === "intent_completed" ||
+              k.startsWith("killsweep")
+            ) {
               void loadCore(true);
             }
           } catch {
@@ -362,6 +380,15 @@ function TaskDetailInner() {
               {task.src_type === "edusrc" ? "EduSRC" : "企业SRC"}
             </Badge>
           ) : null}
+          {task ? (
+            <Badge variant="secondary" className="hidden sm:inline-flex text-xs">
+              {task.track_mode === "deep_pentest"
+                ? "纵深渗透轨"
+                : task.track_mode === "hybrid"
+                  ? "双轨协同"
+                  : "广度狩猎轨"}
+            </Badge>
+          ) : null}
           <Badge variant={wsConnected ? "default" : "secondary"} className="hidden md:inline-flex text-[11px]">
             {wsConnected ? "实时流已连接" : "轮询同步"}
           </Badge>
@@ -473,6 +500,12 @@ function TaskDetailInner() {
           <TabsList className="flex-wrap h-auto">
             <TabsTrigger value="live">
               <Activity className="mr-1.5 size-3.5" /> 实时作战矩阵 ({liveWorkers.length})
+            </TabsTrigger>
+            <TabsTrigger value="intents">
+              <Compass className="mr-1.5 size-3.5" /> 探索意图与覆盖矩阵 ({intentsData?.items?.length ?? 0})
+            </TabsTrigger>
+            <TabsTrigger value="vault">
+              <KeyRound className="mr-1.5 size-3.5" /> 多角色凭据保险库 ({credentials.length})
             </TabsTrigger>
             <TabsTrigger value="targets">目标队列与轨迹 ({targets.length})</TabsTrigger>
             <TabsTrigger value="findings">
@@ -933,13 +966,23 @@ function TaskDetailInner() {
             </div>
           </TabsContent>
 
+          {/* Tab: ExplorationIntent Frontier & Coverage Matrix */}
+          <TabsContent value="intents">
+            <IntentFrontierPanel taskId={taskId} data={intentsData} onRefresh={() => loadCore(true)} />
+          </TabsContent>
+
+          {/* Tab: Encrypted Multi-Role Credential Vault */}
+          <TabsContent value="vault">
+            <CredentialVaultPanel taskId={taskId} credentials={credentials} onRefresh={() => loadCore(true)} />
+          </TabsContent>
+
           {/* Tab 6: Config Snapshot */}
           <TabsContent value="config">
             <Card>
               <CardHeader className="flex flex-row items-center justify-between">
                 <div>
                   <CardTitle className="text-base">任务配置快照</CardTitle>
-                  <CardDescription className="text-xs">随时点击右侧按钮修改测绘语句、并发、凭据或八大护栏</CardDescription>
+                  <CardDescription className="text-xs">随时点击右侧按钮修改编排轨道、Program Profile、并发、凭据或八大护栏</CardDescription>
                 </div>
                 <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}>
                   <Pencil className="mr-1.5 size-3.5" /> 编辑任务配置
@@ -947,14 +990,29 @@ function TaskDetailInner() {
               </CardHeader>
               <CardContent className="grid grid-cols-1 gap-4 text-xs md:grid-cols-2">
                 <div className="space-y-2 rounded-lg border p-3">
+                  <div>
+                    <span className="text-muted-foreground">编排轨道：</span>
+                    {task?.track_mode === "deep_pentest"
+                      ? "纵深渗透轨 (deep_pentest)"
+                      : task?.track_mode === "hybrid"
+                        ? "双轨协同 (hybrid)"
+                        : "广度狩猎轨 (src_sweep)"}
+                  </div>
                   <div><span className="text-muted-foreground">测绘来源：</span>{task?.target_source} ({task?.engine || "默认"})</div>
                   <div><span className="text-muted-foreground">查询语句：</span><span className="font-mono">{task?.fofa_query || "-"}</span></div>
                   <div><span className="text-muted-foreground">手动目标：</span>{task?.manual_targets?.length ?? 0} 条</div>
-                  <div><span className="text-muted-foreground">绑定凭据：</span>{task?.auth_bindings?.length ?? 0} 条</div>
+                  <div><span className="text-muted-foreground">托管角色凭据：</span>{credentials.length} 个（绑定凭据 {task?.auth_bindings?.length ?? 0} 条）</div>
                 </div>
                 <div className="space-y-2 rounded-lg border p-3">
                   <div><span className="text-muted-foreground">并发 / 深挖上限：</span>{task?.concurrency} / {task?.deepen_cap}</div>
-                  <div><span className="text-muted-foreground">漏洞方向：</span>{(task?.vuln_types || []).join("、") || "全面挖掘"}</div>
+                  <div><span className="text-muted-foreground">Program Profile 限速：</span>{task?.program_profile?.rps ? `${task.program_profile.rps} req/s` : "不限"}</div>
+                  <div>
+                    <span className="text-muted-foreground">允许时间窗 / 只读模式：</span>
+                    {task?.program_profile?.window_start && task?.program_profile?.window_end
+                      ? `${task.program_profile.window_start} ~ ${task.program_profile.window_end}`
+                      : "全天候"}
+                    {task?.program_profile?.dry_run ? " · 只读安全模式已开启" : ""}
+                  </div>
                   <div><span className="text-muted-foreground">八大操作护栏：</span>{(task?.guard_ops || []).join(", ") || "无"}</div>
                   <div><span className="text-muted-foreground">附加 SRC 规则：</span>{task?.src_rules || "-"}</div>
                 </div>

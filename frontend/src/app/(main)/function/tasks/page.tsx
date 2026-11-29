@@ -298,6 +298,11 @@ export default function TasksPage() {
                             <Badge variant={t.src_type === "edusrc" ? "default" : "secondary"} className="text-xs">
                               {t.src_type === "edusrc" ? "EduSRC" : "企业SRC"}
                             </Badge>
+                            {t.track_mode === "deep_pentest" || t.track_mode === "hybrid" ? (
+                              <Badge variant="outline" className="text-xs border-primary/40 text-primary">
+                                {t.track_mode === "deep_pentest" ? "纵深轨" : "双轨协同"}
+                              </Badge>
+                            ) : null}
                             <Badge variant="outline" className="text-xs uppercase">
                               {t.engine || SOURCE_LABELS[t.target_source] || t.target_source}
                             </Badge>

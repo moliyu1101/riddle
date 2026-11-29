@@ -30,7 +30,21 @@ from app.agents.query_analyzer import analyze_query
 from app.agents.prompts import normalize_src_type
 from app.fusion import goal_gate
 from app.tools.guard import _FORBIDDEN_OP_DEFS, forbidden_ops_labels, normalize_guard_ops, parse_forbidden_ops
-from app.db.models import Finding, Intel, Killsweep, ReportVersion, Review, Target, Task, TaskEvent, to_cst, to_cst_iso
+from app.tools.program_profile import normalize_program_profile, normalize_track_mode
+from app.db.models import (
+    ExplorationIntent,
+    Finding,
+    Intel,
+    Killsweep,
+    ReportVersion,
+    Review,
+    Target,
+    Task,
+    TaskCredential,
+    TaskEvent,
+    to_cst,
+    to_cst_iso,
+)
 from app.db.session import get_session
 from app.llm.usage import usage_snapshot
 from app.orchestrator import manager
@@ -89,6 +103,7 @@ _STREAM_IMPORTANT_KINDS = frozenset({
     "escalate_start", "escalate_done", "escalate_skip", "escalate_cancelled",
     "escalate_error", "escalate_abandon",
     "worker_directive_queued", "worker_directive",
+    "planner_round", "intent_completed", "finding_unverified_hallucination", "prompt_injection_alert",
 })
 # Verbose / Worker Trace：细粒度事件（默认活动流不回放，verbose 或 trace API 才返回）。
 _STREAM_TRACE_KINDS = frozenset({
@@ -97,6 +112,7 @@ _STREAM_TRACE_KINDS = frozenset({
     "tool_http", "tool_shell", "tool_shell_blocked", "tool_arg_error",
     "tool_exception", "tool_js_analyze", "tool_decode", "tool_waf_advice", "tool_waf_auto",
     "tool_fofa_lookup", "tool_asset_discovery", "tool_fingerprint", "tool_session_set",
+    "tool_session_login", "tool_diff_http_responses", "tool_repeat_blocked",
     "tool_credential_brute", "tool_login_session", "tool_login_form_scan",
     "tool_http_batch", "tool_diff_response", "tool_timing_probe", "tool_crawl_links",
     "tool_sqli_probe", "tool_upload_probe", "tool_access_boundary",
@@ -445,6 +461,8 @@ def _task_to_dto(t: Task, stats: TaskStats | None = None,
         model_config = _observer_model_config()
     return TaskResponse(
         id=t.id, name=_observer_task_name(t.name, t.id) if observer else t.name, status=t.status, src_type=t.src_type,
+        track_mode=normalize_track_mode(getattr(t, "track_mode", "src_sweep")),
+        program_profile={} if observer else dict(getattr(t, "program_profile", None) or {}),
         vuln_types=t.vuln_types or [], target_source=t.target_source,
         engine=t.engine or "", fofa_query="" if observer else t.fofa_query, concurrency=t.concurrency,
         deepen_cap=clamp_deepen_cap(getattr(t, "deepen_cap", None)),
@@ -595,7 +613,10 @@ async def create_task(req: CreateTaskRequest, session: AsyncSession = Depends(ge
         model_config.pop("providers", None)
         model_config["inherit_global"] = False
     task = Task(
-        name=req.name, src_type=normalize_src_type(req.src_type), vuln_types=req.vuln_types,
+        name=req.name, src_type=normalize_src_type(req.src_type),
+        track_mode=normalize_track_mode(req.track_mode),
+        program_profile=normalize_program_profile(req.program_profile),
+        vuln_types=req.vuln_types,
         src_rules=req.src_rules, guard_ops=normalize_guard_ops(req.guard_ops), target_source=req.target_source,
         engine=engine_name, fofa_query=req.fofa_query,
         manual_targets=clean_manual_target_lines(req.manual_targets or []),
@@ -968,6 +989,10 @@ async def update_task(task_id: str, req: UpdateTaskRequest, session: AsyncSessio
         task.name = req.name.strip() or task.name
     if req.src_type is not None:
         task.src_type = normalize_src_type(req.src_type)
+    if req.track_mode is not None:
+        task.track_mode = normalize_track_mode(req.track_mode)
+    if req.program_profile is not None:
+        task.program_profile = normalize_program_profile(req.program_profile)
     if req.vuln_types is not None:
         task.vuln_types = [v.strip() for v in req.vuln_types if str(v).strip()]
     if req.src_rules is not None:
@@ -1164,6 +1189,8 @@ async def delete_task(task_id: str, session: AsyncSession = Depends(get_session)
     await session.execute(delete(Review).where(Review.task_id == task_id))
     await session.execute(delete(Finding).where(Finding.task_id == task_id))
     await session.execute(delete(Killsweep).where(Killsweep.task_id == task_id))
+    await session.execute(delete(ExplorationIntent).where(ExplorationIntent.task_id == task_id))
+    await session.execute(delete(TaskCredential).where(TaskCredential.task_id == task_id))
     await session.execute(delete(TaskEvent).where(TaskEvent.task_id == task_id))
     await session.execute(delete(Target).where(Target.task_id == task_id))
 
@@ -1551,3 +1578,276 @@ async def stop_task(task_id: str, session: AsyncSession = Depends(get_session)):
     await manager.stop(task_id)
     await session.refresh(task)
     return _task_to_dto(task)
+
+
+# =====================================================================
+# P0：多角色加密凭据保险库（Credential Vault）与探索意图前沿（Intent Frontier）
+# =====================================================================
+
+class _CreateCredentialBody(BaseModel):
+    role_name: str
+    auth_kind: str = "cookie"
+    login_url: str = ""
+    target_scope: str = "*"
+    username: str = ""
+    password: str = ""
+    token: str = ""
+    cookies: str = ""
+    totp_secret: str = ""
+    username_field: str = "username"
+    password_field: str = "password"
+    totp_field: str = "totp"
+    headers: dict = {}
+    note: str = ""
+
+
+class _CreateIntentBody(BaseModel):
+    target_url: str
+    dimension: str = "audit_verify"
+    title: str
+    hypothesis: str = ""
+    directive: str = ""
+    priority: float = 175.0
+
+
+class _ControlIntentBody(BaseModel):
+    action: str
+
+
+@router.get("/{task_id}/credentials")
+async def list_task_credentials(
+    task_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    task = await session.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "任务不存在")
+    if _is_observer(request):
+        return []
+    from app.vault import public_credential_dto
+
+    rows = (
+        await session.execute(
+            select(TaskCredential).where(TaskCredential.task_id == task_id).order_by(TaskCredential.created_at)
+        )
+    ).scalars().all()
+    return [public_credential_dto(c) for c in rows]
+
+
+@router.post("/{task_id}/credentials")
+async def create_task_credential(
+    task_id: str,
+    body: _CreateCredentialBody,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    if _is_observer(request):
+        raise HTTPException(403, "观摩模式禁止写入凭据")
+    task = await session.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "任务不存在")
+    from app.vault import VALID_AUTH_KINDS, encrypt_secret_payload, generate_totp, public_credential_dto
+
+    role_name = (body.role_name or "").strip()[:64]
+    if not role_name:
+        raise HTTPException(400, "角色标识 role_name 不能为空")
+    kind = (body.auth_kind or "cookie").strip().lower()
+    if kind not in VALID_AUTH_KINDS:
+        raise HTTPException(400, f"auth_kind 必须是 {VALID_AUTH_KINDS}")
+
+    totp_clean = (body.totp_secret or "").strip()
+    if totp_clean:
+        try:
+            generate_totp(totp_clean)
+        except Exception as exc:
+            raise HTTPException(400, f"TOTP 密钥格式无效（需 Base32 种子）：{exc}")
+
+    secret_payload = {
+        "password": body.password or "",
+        "token": body.token or "",
+        "cookies": body.cookies or "",
+        "totp_secret": totp_clean,
+        "username_field": (body.username_field or "username").strip() or "username",
+        "password_field": (body.password_field or "password").strip() or "password",
+        "totp_field": (body.totp_field or "totp").strip() or "totp",
+        "headers": body.headers if isinstance(body.headers, dict) else {},
+    }
+    cred = TaskCredential(
+        task_id=task_id,
+        role_name=role_name,
+        auth_kind=kind,
+        login_url=(body.login_url or "").strip()[:500],
+        target_scope=(body.target_scope or "*").strip()[:255] or "*",
+        username=(body.username or "").strip()[:160],
+        encrypted_secret=encrypt_secret_payload(secret_payload),
+        note=(body.note or "").strip()[:300],
+        last_status="ready",
+    )
+    session.add(cred)
+    await session.commit()
+    await session.refresh(cred)
+    return public_credential_dto(cred)
+
+
+@router.post("/{task_id}/credentials/{cred_id}/reset-breaker")
+async def reset_task_credential_breaker(
+    task_id: str,
+    cred_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    if _is_observer(request):
+        raise HTTPException(403, "观摩模式禁止操作凭据")
+    from app.vault import public_credential_dto
+
+    cred = await session.get(TaskCredential, cred_id)
+    if not cred or cred.task_id != task_id:
+        raise HTTPException(404, "凭据不存在")
+    cred.breaker_failures = 0
+    cred.breaker_until = None
+    cred.last_status = "ready"
+    cred.last_error = ""
+    await session.commit()
+    await session.refresh(cred)
+    return public_credential_dto(cred)
+
+
+@router.delete("/{task_id}/credentials/{cred_id}", status_code=204)
+async def delete_task_credential(
+    task_id: str,
+    cred_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    if _is_observer(request):
+        raise HTTPException(403, "观摩模式禁止删除凭据")
+    cred = await session.get(TaskCredential, cred_id)
+    if not cred or cred.task_id != task_id:
+        raise HTTPException(404, "凭据不存在")
+    await session.delete(cred)
+    await session.commit()
+    return None
+
+
+@router.get("/{task_id}/intents")
+async def list_task_intents(
+    task_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    task = await session.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "任务不存在")
+    from app.agents.planner import compute_coverage_matrix, intent_to_dto
+
+    observer = _is_observer(request)
+    intents = (
+        await session.execute(
+            select(ExplorationIntent)
+            .where(ExplorationIntent.task_id == task_id)
+            .order_by(ExplorationIntent.priority.desc(), ExplorationIntent.created_at.desc())
+        )
+    ).scalars().all()
+    findings = (
+        await session.execute(
+            select(Finding).where(Finding.task_id == task_id, Finding.status != "superseded")
+        )
+    ).scalars().all()
+
+    matrix = compute_coverage_matrix(list(intents), list(findings))
+    state_counts = {"open": 0, "running": 0, "paused": 0, "done": 0, "blocked": 0, "exhausted": 0, "stopped": 0}
+    items = []
+    for it in intents:
+        st = (it.state or "open").lower()
+        state_counts[st] = state_counts.get(st, 0) + 1
+        dto = intent_to_dto(it)
+        if observer:
+            dto["target_url"] = _observer_url(dto["target_url"], dto["host"])
+            dto["host"] = _observer_host(dto["host"])
+            dto["directive"] = ""
+        items.append(dto)
+
+    return {
+        "track_mode": normalize_track_mode(task.track_mode),
+        "planner_todo": [] if observer else list(task.planner_todo or []),
+        "coverage_matrix": matrix,
+        "stats": {**state_counts, "total": len(items)},
+        "items": items,
+    }
+
+
+@router.post("/{task_id}/intents")
+async def create_task_intent(
+    task_id: str,
+    body: _CreateIntentBody,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    if _is_observer(request):
+        raise HTTPException(403, "观摩模式禁止注入探索意图")
+    task = await session.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "任务不存在")
+    from app.agents.planner import intent_to_dto, normalize_dimension
+    from app.fusion.scope_guard import normalize_host
+
+    t_url = (body.target_url or "").strip()
+    title = (body.title or "").strip()
+    if not t_url or not title:
+        raise HTTPException(400, "target_url 与 title 不能为空")
+    host = normalize_host(t_url) or t_url
+    intent = ExplorationIntent(
+        task_id=task_id,
+        target_url=t_url[:500],
+        host=host[:255],
+        dimension=normalize_dimension(body.dimension),
+        title=title[:300],
+        hypothesis=(body.hypothesis or "").strip()[:1000],
+        directive=(body.directive or title).strip()[:1500],
+        priority=max(10.0, min(float(body.priority or 175.0), 200.0)),
+        state="open",
+    )
+    session.add(intent)
+    await session.commit()
+    await session.refresh(intent)
+    return intent_to_dto(intent)
+
+
+@router.post("/{task_id}/intents/{intent_id}/control")
+async def control_task_intent(
+    task_id: str,
+    intent_id: str,
+    body: _ControlIntentBody,
+    request: Request,
+):
+    if _is_observer(request):
+        raise HTTPException(403, "观摩模式禁止操作探索意图")
+    res = await manager.control_intent(task_id, intent_id, body.action)
+    if not res.get("ok"):
+        raise HTTPException(400, res.get("error") or "意图操作失败")
+    return res
+
+
+@router.post("/{task_id}/planner/trigger")
+async def trigger_task_planner(
+    task_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    if _is_observer(request):
+        raise HTTPException(403, "观摩模式禁止触发规划器")
+    task = await session.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "任务不存在")
+    from app.agents.planner import plan_next_intents
+    from app.orchestrator._common import _llm_for_task
+
+    try:
+        planner_llm = _llm_for_task(task, role="planner")
+    except Exception:
+        planner_llm = None
+    res = await plan_next_intents(session, task, llm=planner_llm)
+    await session.commit()
+    manager.trigger_planner_wakeup(task_id)
+    return {"ok": True, **res}

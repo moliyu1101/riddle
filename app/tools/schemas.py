@@ -20,6 +20,7 @@ TOOL_SCHEMAS = [
                     "data": {"type": "string", "description": "请求体原始字符串（如表单 a=1&b=2）"},
                     "json_body": {"type": "object", "description": "JSON 请求体（与 data 二选一）"},
                     "follow_redirects": {"type": "boolean", "default": False, "description": "是否自动跟随 302/301 跳转。登录/CAS/SSO 走通登录链必须设 true（自动带齐每跳 Cookie）。仅想看单跳 302 目标时才用 false。"},
+                    "session_role": {"type": "string", "description": "可选会话身份：留空使用默认主会话；填角色名（如 admin/user_a/user_b）使用 session_login 建立的对应命名会话；填 anonymous 强制发送无 Cookie/无鉴权头的纯匿名请求。"},
                     "confirm_destructive": {"type": "boolean", "default": False, "description": "疑似删库/清缓存/覆盖文件时会先暂停让你反思。确认无害后再设 true。"},
                     "confirm_reason": {"type": "string", "description": "确认时必填：为何无害（SRC_TEST_/ROLLBACK/只证明接口存在）。"},
                 },
@@ -700,6 +701,41 @@ SESSION_TOOL_SCHEMAS = [
                     "text": {"type": "string", "description": "要写入的内容：confirmed/excluded/leads 追加（去重，保留最新若干条），plan 覆盖当前计划。"},
                 },
                 "required": ["slot", "text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "session_login",
+            "description": "使用任务级凭据保险库中的预置凭据（credential_id）在后台建立命名角色会话（自动解密注入 Cookie/Bearer/Basic，或自动生成 TOTP 动态码执行表单/JSON 登录，绝不向上下文暴露明文密码）。连续 401/403 会触发熔断保护测试账号。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "credential_id": {"type": "string", "description": "提示词【任务级多角色凭据保险库】中列出的 credential_id"},
+                    "session_role": {"type": "string", "description": "会话槽位名称（如 admin / user_a / user_b）；留空默认使用凭据自身的 role_name"},
+                },
+                "required": ["credential_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "diff_http_responses",
+            "description": "多身份 HTTP 响应差分验证工具：对同一接口分别以 role_a 和 role_b（如 user_a vs user_b，或 admin vs anonymous）发起请求，自动对比状态码、响应体长度、结构相似度与关键字段差异，用于水平/垂直越权与租户隔离审计取证。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "待对比验证的完整接口 URL"},
+                    "method": {"type": "string", "default": "GET", "description": "HTTP 方法，默认 GET"},
+                    "role_a": {"type": "string", "default": "user_a", "description": "基准角色会话名（如资源归属方 user_a 或高权限 admin）"},
+                    "role_b": {"type": "string", "default": "user_b", "description": "对照角色会话名（如越权观察方 user_b 或未登录态 anonymous）"},
+                    "headers": {"type": "object", "description": "附加请求头（对两侧统一生效）", "additionalProperties": {"type": "string"}},
+                    "data": {"type": "string", "description": "可选请求体字符串"},
+                    "json_body": {"type": "object", "description": "可选 JSON 请求体"},
+                },
+                "required": ["url"],
             },
         },
     },

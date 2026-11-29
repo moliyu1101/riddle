@@ -39,8 +39,10 @@ import {
   type ParseForbiddenOpsResult,
   type ParseQueryResult,
   type ParseTargetsResult,
+  type ProgramProfile,
   type RiddleSettingsResponse,
   type RiddleTask,
+  type TrackMode,
 } from "@/lib/riddle-api";
 import { cn } from "@/lib/utils";
 
@@ -134,6 +136,7 @@ export function CreateTaskDialog({ open, onOpenChange, onCreated, editTask }: Cr
   // Section 1: Basic & Asset Source
   const [name, setName] = React.useState("");
   const [srcType, setSrcType] = React.useState<SrcMode>("edusrc");
+  const [trackMode, setTrackMode] = React.useState<TrackMode>("src_sweep");
   const [targetSource, setTargetSource] = React.useState<TargetSourceMode>("fofa");
   const [engine, setEngine] = React.useState("fofa");
   const [fofaQuery, setFofaQuery] = React.useState("");
@@ -156,10 +159,17 @@ export function CreateTaskDialog({ open, onOpenChange, onCreated, editTask }: Cr
   const [concurrency, setConcurrency] = React.useState(3);
   const [deepenCap, setDeepenCap] = React.useState(2);
 
-  // Section 3: Guards & Fusion Goals
+  // Section 3: Guards, Program Profile & Fusion Goals
   const [guardOps, setGuardOps] = React.useState<string[]>(DEFAULT_GUARD_OPS);
   const [srcRules, setSrcRules] = React.useState("");
   const [rulesForbidden, setRulesForbidden] = React.useState<ParseForbiddenOpsResult | null>(null);
+  const [profPlatform, setProfPlatform] = React.useState("");
+  const [profHandle, setProfHandle] = React.useState("");
+  const [profRps, setProfRps] = React.useState(0);
+  const [profWinStart, setProfWinStart] = React.useState("");
+  const [profWinEnd, setProfWinEnd] = React.useState("");
+  const [profDeniedHosts, setProfDeniedHosts] = React.useState("");
+  const [profDryRun, setProfDryRun] = React.useState(false);
   const [autoGoals, setAutoGoals] = React.useState(true);
   const [previewGoals, setPreviewGoals] = React.useState<EditableGoal[]>([]);
   const [suggestingGoals, setSuggestingGoals] = React.useState(false);
@@ -192,6 +202,16 @@ export function CreateTaskDialog({ open, onOpenChange, onCreated, editTask }: Cr
       setActiveTab("basic");
       setName(editTask.name || "");
       setSrcType(editTask.src_type === "enterprise" ? "enterprise" : "edusrc");
+      const tm = editTask.track_mode;
+      setTrackMode(tm === "deep_pentest" || tm === "hybrid" ? tm : "src_sweep");
+      const pp = (editTask.program_profile || {}) as ProgramProfile;
+      setProfPlatform(pp.platform || "");
+      setProfHandle(pp.handle || "");
+      setProfRps(typeof pp.rps === "number" ? pp.rps : 0);
+      setProfWinStart(pp.window_start || "");
+      setProfWinEnd(pp.window_end || "");
+      setProfDeniedHosts((pp.denied_hosts || []).join("\n"));
+      setProfDryRun(Boolean(pp.dry_run));
       const ts = editTask.target_source;
       setTargetSource(ts === "manual" || ts === "both" || ts === "site" ? ts : "fofa");
       setEngine(editTask.engine || "fofa");
@@ -387,6 +407,14 @@ export function CreateTaskDialog({ open, onOpenChange, onCreated, editTask }: Cr
     setGuardOps(DEFAULT_GUARD_OPS);
     setSrcRules("");
     setRulesForbidden(null);
+    setTrackMode("src_sweep");
+    setProfPlatform("");
+    setProfHandle("");
+    setProfRps(0);
+    setProfWinStart("");
+    setProfWinEnd("");
+    setProfDeniedHosts("");
+    setProfDryRun(false);
     setPreviewGoals([]);
     setQueryParsed(null);
     setTargetsParsed(null);
@@ -428,9 +456,25 @@ export function CreateTaskDialog({ open, onOpenChange, onCreated, editTask }: Cr
         }
       }
 
+      const deniedHostsList = profDeniedHosts
+        .split(/[\r\n,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const programProfile: ProgramProfile = {
+        platform: profPlatform.trim(),
+        handle: profHandle.trim(),
+        rps: profRps > 0 ? profRps : 0,
+        window_start: profWinStart.trim(),
+        window_end: profWinEnd.trim(),
+        denied_hosts: deniedHostsList,
+        dry_run: profDryRun,
+      };
+
       const payload = {
         name: name.trim(),
         src_type: srcType,
+        track_mode: trackMode,
+        program_profile: programProfile,
         vuln_types: selectedVulns,
         src_rules: srcRules.trim(),
         guard_ops: guardOps,
@@ -670,6 +714,56 @@ export function CreateTaskDialog({ open, onOpenChange, onCreated, editTask }: Cr
                               <Check className="size-3" />
                             </span>
                           ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Dual-Track Orchestration Mode Selector */}
+                <div className="space-y-2">
+                  <Label className="text-xs font-medium">多智能体编排轨道模式</Label>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    {[
+                      {
+                        id: "src_sweep" as const,
+                        title: "广度狩猎轨 (src_sweep)",
+                        desc: "面向大资产池高并发快速排查、同款簇节流与通杀扩散",
+                      },
+                      {
+                        id: "deep_pentest" as const,
+                        title: "纵深渗透轨 (deep_pentest)",
+                        desc: "启用事件驱动 Planner、9 维探索意图队列与多角色越权实证",
+                      },
+                      {
+                        id: "hybrid" as const,
+                        title: "双轨协同 (hybrid)",
+                        desc: "广度快速摸排，高分目标与未打穿线索自动升轨进入纵深编排",
+                      },
+                    ].map((tm) => {
+                      const active = trackMode === tm.id;
+                      return (
+                        <button
+                          key={tm.id}
+                          type="button"
+                          onClick={() => {
+                            setTrackMode(tm.id);
+                            if (tm.id === "deep_pentest" && targetSource === "fofa" && !fofaQuery.trim()) {
+                              setTargetSource("manual");
+                            }
+                          }}
+                          className={cn(
+                            "flex flex-col gap-1 rounded-xl border p-3 text-left transition-all",
+                            active
+                              ? "border-primary bg-primary/5 ring-1 ring-primary/30"
+                              : "border-border hover:border-foreground/30 hover:bg-muted/30",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-medium text-xs sm:text-sm">{tm.title}</span>
+                            {active ? <Check className="size-3.5 text-primary" /> : null}
+                          </div>
+                          <span className="text-[11px] leading-relaxed text-muted-foreground">{tm.desc}</span>
                         </button>
                       );
                     })}
@@ -1120,9 +1214,89 @@ export function CreateTaskDialog({ open, onOpenChange, onCreated, editTask }: Cr
               </div>
             ) : null}
 
-            {/* TAB 3: GUARDS & FUSION GOALS */}
+            {/* TAB 3: GUARDS, PROGRAM PROFILE & FUSION GOALS */}
             {activeTab === "governance" ? (
               <div className="space-y-5">
+                {/* Program Profile Code-Enforced Hard Guards */}
+                <div className="space-y-3 rounded-xl border bg-muted/15 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-medium text-xs">Program Profile 代码级合规硬护栏</div>
+                      <p className="text-[11px] text-muted-foreground">
+                        在 HTTP 执行器底层强制执行令牌桶限速、测试时间窗、禁测黑名单、合规标识头注入与只读安全约束。
+                      </p>
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-2 text-xs font-medium">
+                      <Switch checked={profDryRun} onCheckedChange={setProfDryRun} />
+                      <span>只读安全模式（禁止写请求）</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-muted-foreground">平台/项目标识</Label>
+                      <Input
+                        placeholder="如 HackerOne / 企业SRC"
+                        value={profPlatform}
+                        onChange={(e) => setProfPlatform(e.target.value)}
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-muted-foreground">白帽账号标识 (自动注入 X-Bug-Bounty)</Label>
+                      <Input
+                        placeholder="如 researcher_handle"
+                        value={profHandle}
+                        onChange={(e) => setProfHandle(e.target.value)}
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-muted-foreground">单目标速率上限 (RPS, 0=不限)</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={200}
+                        step={0.5}
+                        value={profRps}
+                        onChange={(e) => setProfRps(Math.max(0, Number(e.target.value) || 0))}
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-muted-foreground">允许测试时间窗 (HH:MM ~ HH:MM)</Label>
+                      <div className="flex items-center gap-1">
+                        <Input
+                          placeholder="22:00"
+                          value={profWinStart}
+                          onChange={(e) => setProfWinStart(e.target.value)}
+                          className="h-8 text-xs font-mono"
+                        />
+                        <span className="text-xs text-muted-foreground">~</span>
+                        <Input
+                          placeholder="06:00"
+                          value={profWinEnd}
+                          onChange={(e) => setProfWinEnd(e.target.value)}
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-[11px] text-muted-foreground">
+                      永不可测域名黑名单（每行或逗号分隔，支持 *.pay.example.com，含重定向二次拦截）
+                    </Label>
+                    <Textarea
+                      rows={2}
+                      placeholder="例如：pay.example.com, *.prod-core.example.com"
+                      value={profDeniedHosts}
+                      onChange={(e) => setProfDeniedHosts(e.target.value)}
+                      className="text-xs font-mono"
+                    />
+                  </div>
+                </div>
+
                 {/* 8 Guard Ops Grid */}
                 <div className="space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">

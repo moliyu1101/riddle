@@ -845,6 +845,11 @@ class PersistenceMixin:
             produced_new_finding = (verdict == Verdict.found.value) or bool(findings)
             if tgt.status == "dead" and not produced_new_finding:
                 revived_origin_fid = await self._revive_deepen_origin(session, tgt)
+            try:
+                task_for_hybrid = await session.get(Task, task_id)
+                await self._maybe_hybrid_upgrade_or_chain(session, task_for_hybrid, tgt, result)
+            except Exception:
+                logger.warning("hybrid upgrade hook failed task=%s target=%s", task_id[:8], target_id[:8], exc_info=True)
             await session.commit()
             if auto_deepen_info:
                 host, dc, lead = auto_deepen_info

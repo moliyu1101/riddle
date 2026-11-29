@@ -57,6 +57,7 @@ from app.schemas import Verdict
 
 
 from app.orchestrator._common import *  # noqa: F401,F403
+from app.orchestrator.deep_track import DeepTrackMixin
 from app.orchestrator.dispatch import DispatchMixin
 from app.orchestrator.killsweep import KillsweepMixin
 from app.orchestrator.persistence import PersistenceMixin
@@ -64,7 +65,7 @@ from app.orchestrator.review import ReviewMixin
 from app.orchestrator.workers import WorkersMixin
 
 
-class TaskRunner(DispatchMixin, WorkersMixin, ReviewMixin, KillsweepMixin, PersistenceMixin):
+class TaskRunner(DispatchMixin, DeepTrackMixin, WorkersMixin, ReviewMixin, KillsweepMixin, PersistenceMixin):
     def __init__(self, task_id: str):
         self.task_id = task_id
         self._stop = asyncio.Event()
@@ -114,4 +115,11 @@ class TaskRunner(DispatchMixin, WorkersMixin, ReviewMixin, KillsweepMixin, Persi
         self._throttle_org_cache: tuple[float, float] = (0.0, 0.0)
         # 单站协作黑板：只在 site_ 来源任务中按需创建并传给 Worker（懒创建，普通任务不实例化）。
         self._blackboard: Blackboard | None = None
+        # 纵深轨（deep_pentest / hybrid）状态容器
+        self._active_intent_workers: dict[str, asyncio.Task] = {}
+        self._intent_cancel_events: dict[str, threading.Event] = {}
+        self._cancelled_intents: set[str] = set()
+        self._planner_rounds: int = 0
+        self._planner_force_wakeup: bool = False
+        self._planner_last_run_at: float = 0.0
 
