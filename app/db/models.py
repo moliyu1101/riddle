@@ -68,6 +68,12 @@ class Task(Base):
     engine: Mapped[str] = mapped_column(String(20), default="")         # 搜索引擎：fofa/quake/hunter/zoomeye/shodan/censys
     concurrency: Mapped[int] = mapped_column(Integer, default=3)
     deepen_cap: Mapped[int] = mapped_column(Integer, default=2)         # 单目标深挖回炉上限（人工+AI+lead）
+    # 双轨编排模式：src_sweep（SRC广度流水线） / deep_pentest（事件驱动Planner+意图队列纵深渗透） / hybrid（广度筛出高价值自动升格纵深）
+    track_mode: Mapped[str] = mapped_column(String(24), default="src_sweep", index=True)
+    # SRC/渗透项目硬约束配置：rps/window_start/window_end/timezone/allowed_hosts/denied_hosts/custom_headers/dry_run/allow_race
+    program_profile: Mapped[dict] = mapped_column(JSON, default=dict)
+    # Planner 跨唤醒持久化待办链（管理串行攻击链依赖）
+    planner_todo: Mapped[list] = mapped_column(JSON, default=list)
     # created / running / paused / stopped / idle
     status: Mapped[str] = mapped_column(String(20), default="created")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
@@ -519,3 +525,57 @@ class AssetCollectJob(Base):
     error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class ExplorationIntent(Base):
+    """纵深轨/混动轨持久化探索意图队列（Frontier）与终态反思（Reflection）节点。"""
+    __tablename__ = "exploration_intents"
+    __table_args__ = (
+        Index("ix_exp_intents_frontier", "task_id", "state", "priority"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    task_id: Mapped[str] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
+    parent_intent_id: Mapped[str] = mapped_column(String(32), default="")
+    anchor_finding_id: Mapped[str] = mapped_column(String(32), default="")
+    target_url: Mapped[str] = mapped_column(String(500), default="")
+    host: Mapped[str] = mapped_column(String(255), default="", index=True)
+    dimension: Mapped[str] = mapped_column(String(40), default="recon", index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    hypothesis: Mapped[str] = mapped_column(Text, default="")
+    directive: Mapped[str] = mapped_column(Text, default="")
+    priority: Mapped[float] = mapped_column(Float, default=100.0, index=True)
+    # open / running / paused / done / blocked / exhausted / stopped
+    state: Mapped[str] = mapped_column(String(20), default="open", index=True)
+    assigned_worker: Mapped[str] = mapped_column(String(64), default="")
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+    result_summary: Mapped[str] = mapped_column(Text, default="")
+    facts: Mapped[list] = mapped_column(JSON, default=list)
+    reflection: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now, index=True)
+
+
+class TaskCredential(Base):
+    """任务级多角色加密凭据保险库（密码/Token/Cookie/TOTP 密文存储，对模型零明文暴露，带连续失败熔断）。"""
+    __tablename__ = "task_credentials"
+    __table_args__ = (
+        Index("ix_task_credentials_task_role", "task_id", "role_name"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    task_id: Mapped[str] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
+    role_name: Mapped[str] = mapped_column(String(64), default="user_a")
+    # cookie / bearer / basic / form / json
+    auth_kind: Mapped[str] = mapped_column(String(24), default="cookie")
+    login_url: Mapped[str] = mapped_column(String(500), default="")
+    target_scope: Mapped[str] = mapped_column(String(255), default="*")
+    username: Mapped[str] = mapped_column(String(200), default="")
+    encrypted_secret: Mapped[str] = mapped_column(Text, default="")
+    breaker_failures: Mapped[int] = mapped_column(Integer, default=0)
+    breaker_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_status: Mapped[str] = mapped_column(String(32), default="ready")
+    last_error: Mapped[str] = mapped_column(String(300), default="")
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=_now, onupdate=_now)

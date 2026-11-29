@@ -105,6 +105,36 @@ class OrchestratorManager:
             return {"ok": False, "error": "任务未在运行"}
         return runner.cancel_escalation(finding_id, reason)
 
+    async def control_intent(self, task_id: str, intent_id: str, action: str) -> dict:
+        runner = self.get_runner(task_id)
+        if runner is not None:
+            return await runner.control_intent(intent_id, action)
+        from app.db.models import ExplorationIntent
+
+        act = (action or "").strip().lower()
+        async with SessionLocal() as session:
+            it = await session.get(ExplorationIntent, intent_id)
+            if not it or it.task_id != task_id:
+                return {"ok": False, "error": "探索意图不存在"}
+            if act == "pause":
+                it.state = "paused"
+            elif act == "cancel":
+                it.state = "stopped"
+            elif act in ("resume", "reopen"):
+                it.state = "open"
+            else:
+                return {"ok": False, "error": f"不支持的动作：{act}"}
+            it.assigned_worker = ""
+            await session.commit()
+            return {"ok": True, "intent_id": intent_id, "state": it.state}
+
+    def trigger_planner_wakeup(self, task_id: str) -> bool:
+        runner = self.get_runner(task_id)
+        if runner is None:
+            return False
+        runner.trigger_planner_wakeup()
+        return True
+
     def diagnostic_snapshot(self) -> dict:
         return {
             "runner_count": len(self._runners),

@@ -609,6 +609,8 @@ class WorkersMixin:
         src_type = "edusrc"
         src_rules = ""
         guard_ops: list[str] = []
+        program_profile: dict = {}
+        cred_prompt = ""
         fofa_key = ""
         fofa_base_url = ""
         engine_name = "fofa"
@@ -620,6 +622,8 @@ class WorkersMixin:
                 src_type = task_obj.src_type or "edusrc"
                 src_rules = task_obj.src_rules or ""
                 guard_ops = task_obj.guard_ops or []
+                program_profile = dict(task_obj.program_profile or {})
+                cred_prompt = await self._load_task_credentials_prompt(session, task_id)
                 engine_cfg = resolve_engine_config(task_obj)
                 engine_name = engine_cfg["engine"]
                 fofa_key = engine_cfg["key"]
@@ -816,7 +820,10 @@ class WorkersMixin:
                             src_rules=src_rules,
                             guard_ops=guard_ops,
                             pop_directive=lambda: self._pop_directive(target_id),
-                            blackboard=blackboard, worker_id=target_id)
+                            blackboard=blackboard, worker_id=target_id,
+                            task_id=task_id,
+                            program_profile=program_profile,
+                            credentials_prompt_block=cred_prompt)
             worker_holder["worker"] = worker
             try:
                 return worker.run().model_dump(mode="json")

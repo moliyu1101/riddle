@@ -99,6 +99,9 @@ _MIGRATIONS = [
     ("asset_collect_jobs", "ai_plan", "JSON DEFAULT '{}'"),
     ("asset_collect_jobs", "ai_trace", "JSON DEFAULT '[]'"),
     ("asset_collect_jobs", "ai_summary", "TEXT DEFAULT ''"),
+    ("tasks", "track_mode", "VARCHAR(24) DEFAULT 'src_sweep'"),
+    ("tasks", "program_profile", "JSON DEFAULT '{}'"),
+    ("tasks", "planner_todo", "JSON DEFAULT '[]'"),
 ]
 
 # 唯一索引：目标库(host)/漏洞库(dedup_key)的 DB 级查重兜底。

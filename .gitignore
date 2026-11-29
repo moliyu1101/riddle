@@ -44,9 +44,11 @@ node_modules/
 /preview-layout.html
 /null
 
-# 本机 cookies / 会话数据（含真实站点会话，禁止上传）
+# 本机 cookies / 会话数据 / 凭据保险库主密钥（禁止上传）
 *.cookies.txt
 .src_hunter_cookies.txt
+.vault_key
+/data/.vault_key
 
 # 本机工作区（含真实站点响应/HTML/凭据等运行时数据，禁止上传）
 /src_hunter_work/
