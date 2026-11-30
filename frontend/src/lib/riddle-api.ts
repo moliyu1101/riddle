@@ -1627,6 +1627,8 @@ export const riddleApi = {
         channel: string;
         webhook_url: string;
         webhook_url_set: boolean;
+        signing_secret?: string;
+        signing_secret_set?: boolean;
         telegram_bot_token: string;
         telegram_bot_token_set: boolean;
         telegram_chat_id: string;
@@ -1925,7 +1927,133 @@ export const riddleApi = {
     riddleFetch<BenchmarkCompareResponse>(
       `/p3/benchmark/compare?run_a=${encodeURIComponent(runA)}&run_b=${encodeURIComponent(runB)}`,
     ),
+
+  // Phase P4: Deterministic Validators, Android APK Auditor, Custom Tools, Vision & Task Archives
+  getFindingVerificationBundle: (findingId: string) =>
+    riddleFetch<FindingVerificationBundleResponse>(`/p4/findings/${encodeURIComponent(findingId)}/verification-bundle`),
+  uploadAndAuditApk: (file: File, taskId = "", writebackAssets = true) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("task_id", taskId);
+    form.append("writeback_assets", writebackAssets ? "true" : "false");
+    return riddleFetch<ApkAuditResponse>("/p4/apk/upload", { method: "POST", body: form });
+  },
+  auditApkByPath: (body: { apk_path: string; task_id?: string; writeback_assets?: boolean }) =>
+    riddleFetch<ApkAuditResponse>("/p4/apk/audit-path", { method: "POST", body: JSON.stringify(body) }),
+  listCustomTools: (enabledOnly = false) =>
+    riddleFetch<{ ok: boolean; items: CustomToolItem[]; count: number }>(
+      `/p4/custom-tools?enabled_only=${enabledOnly ? "true" : "false"}`,
+    ),
+  upsertCustomTool: (body: {
+    id?: string;
+    name: string;
+    description: string;
+    exec_kind: "http_template" | "command_template";
+    parameters_schema?: Record<string, unknown>;
+    template_spec: Record<string, unknown>;
+    enabled?: boolean;
+  }) =>
+    riddleFetch<{ ok: boolean; tool: CustomToolItem }>("/p4/custom-tools", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  toggleCustomTool: (toolId: string) =>
+    riddleFetch<{ ok: boolean; tool: CustomToolItem }>(`/p4/custom-tools/${encodeURIComponent(toolId)}/toggle`, {
+      method: "POST",
+    }),
+  deleteCustomTool: (toolId: string) =>
+    riddleFetch<{ ok: boolean; deleted: string }>(`/p4/custom-tools/${encodeURIComponent(toolId)}`, {
+      method: "DELETE",
+    }),
+  executeCustomTool: (toolId: string, argumentsObj: Record<string, unknown>, taskId = "") =>
+    riddleFetch<Record<string, unknown>>(`/p4/custom-tools/${encodeURIComponent(toolId)}/execute`, {
+      method: "POST",
+      body: JSON.stringify({ arguments: argumentsObj, task_id: taskId }),
+    }),
+  inspectUploadedVisionImage: (file: File, question: string) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("question", question);
+    return riddleFetch<{
+      ok: boolean;
+      filename?: string;
+      metadata?: { mime: string; width: number; height: number; size_bytes: number };
+      analysis?: string;
+      error?: string;
+    }>("/p4/vision/inspect-upload", { method: "POST", body: form });
+  },
+  getTaskAutopilotStatus: (taskId: string) =>
+    riddleFetch<{
+      ok: boolean;
+      task_id: string;
+      action: string;
+      stagnant_streak: number;
+      snapshot: Record<string, unknown>;
+    }>(`/p4/tasks/${encodeURIComponent(taskId)}/autopilot`),
+  exportTaskArchiveZip: (taskId: string) =>
+    downloadWithAuth(`/p4/tasks/${encodeURIComponent(taskId)}/archive/export`, `riddle_task_${taskId.slice(0, 10)}_archive.zip`),
+  importTaskArchiveZip: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return riddleFetch<{
+      ok: boolean;
+      restored_task_id: string;
+      task_name: string;
+      restored_counts: Record<string, number>;
+    }>("/p4/tasks/archive/import", { method: "POST", body: form });
+  },
 };
+
+export interface FindingVerificationBundleResponse {
+  ok: boolean;
+  finding_id: string;
+  deterministic_audit: {
+    strategy: string;
+    verified: boolean;
+    blocking_false_positive: boolean;
+    reason: string;
+  };
+  bundle: {
+    ok: boolean;
+    finding_id: string;
+    filename: string;
+    assertion_strategy: string;
+    curl_command: string;
+    python_script: string;
+  };
+}
+
+export interface ApkAuditResponse {
+  ok: boolean;
+  filename: string;
+  size_bytes: number;
+  package_name: string;
+  dex_files_count: number;
+  permissions: string[];
+  components: string[];
+  deeplink_schemes: string[];
+  manifest_risks: Array<{ kind: string; severity: string; detail: string }>;
+  ssl_pinning_indicators: string[];
+  request_signing_indicators: string[];
+  backend_origins: string[];
+  discovered_urls: string[];
+  discovered_api_routes: string[];
+  passive_secrets: Array<Record<string, unknown>>;
+  asset_writeback: { total_new: number };
+}
+
+export interface CustomToolItem {
+  id: string;
+  name: string;
+  llm_tool_name: string;
+  description: string;
+  exec_kind: "http_template" | "command_template";
+  parameters_schema: Record<string, unknown>;
+  template_spec: Record<string, unknown>;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
 
 export interface ContextDigestItem {
   id: string;

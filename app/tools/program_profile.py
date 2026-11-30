@@ -106,6 +106,7 @@ def normalize_program_profile(raw: dict[str, Any] | None) -> dict[str, Any]:
         "dry_run": bool(raw.get("dry_run", False)),
         "allow_race": bool(raw.get("allow_race", False)),
         "use_proxy_pool": raw.get("use_proxy_pool") if isinstance(raw.get("use_proxy_pool"), bool) else None,
+        "subprocess_proxy": bool(raw.get("subprocess_proxy", False)),
         "evidence_verify_mode": ev_mode,
         **({"budget": budget_cfg} if budget_cfg else {}),
     }

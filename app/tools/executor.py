@@ -461,6 +461,19 @@ class ToolExecutor:
         try:
             shell_env = dict(os.environ)
             shell_env.update(self._shell_env)
+            if (self.program_profile or {}).get("subprocess_proxy") or os.environ.get("RIDDLE_SUBPROCESS_PROXY") == "1":
+                try:
+                    if getattr(self, "_subproc_proxy", None) is None:
+                        from app.fusion.local_http_proxy import SubprocessRecordingProxy
+
+                        self._subproc_proxy = SubprocessRecordingProxy(
+                            task_id=self.task_id,
+                            program_profile=self.program_profile,
+                            db_path=getattr(self, "db_path_override", None),
+                        )
+                    shell_env.update(self._subproc_proxy.env_overrides())
+                except Exception:
+                    pass
             proc = subprocess.Popen(
                 command,
                 shell=True,
@@ -683,6 +696,13 @@ class ToolExecutor:
                 pass
         if hasattr(self, "_proxy_clients"):
             self._proxy_clients.clear()
+        sp_proxy = getattr(self, "_subproc_proxy", None)
+        if sp_proxy is not None:
+            try:
+                sp_proxy.close()
+            except Exception:
+                pass
+            self._subproc_proxy = None
 
     # ---- http_request ----
     def http_request(
@@ -1952,6 +1972,42 @@ class ToolExecutor:
             keyword=keyword,
             host=host,
             limit=limit,
+            db_path=self.db_path_override,
+        )
+
+    def audit_apk_package(self, apk_path: str) -> dict[str, Any]:
+        from app.tools.apk_auditor import audit_apk_file
+
+        return audit_apk_file(
+            apk_path,
+            task_id=self.task_id,
+            writeback_assets=True,
+            db_path=self.db_path_override,
+        )
+
+    def inspect_visual_evidence(self, image_path: str, question: str = "", llm_client: Any = None) -> dict[str, Any]:
+        from app.tools.vision_inspector import inspect_visual_evidence_sync
+
+        p = Path(image_path)
+        if not p.is_absolute():
+            p = (self.work_dir / p).resolve()
+        allowed = [self.work_dir, self.work_dir.parent]
+        return inspect_visual_evidence_sync(
+            p,
+            question=question or "请客观提取该截图中的可见功能入口、接口路径或报错信息。",
+            allowed_roots=allowed,
+            llm_client=llm_client,
+        )
+
+    def execute_custom_tool(self, tool_name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        from app.tools.custom_tools import execute_custom_tool_sync
+
+        return execute_custom_tool_sync(
+            tool_name,
+            arguments=arguments,
+            task_id=self.task_id,
+            program_profile=self.program_profile,
+            cwd=self._shell_cwd,
             db_path=self.db_path_override,
         )
 

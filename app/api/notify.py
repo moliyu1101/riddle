@@ -20,6 +20,8 @@ class NotifyConfigUpdate(BaseModel):
     channel: str | None = None
     webhook_url: str | None = None
     clear_webhook_url: bool = False
+    signing_secret: str | None = None
+    clear_signing_secret: bool = False
     telegram_bot_token: str | None = None
     clear_telegram_bot_token: bool = False
     telegram_chat_id: str | None = None

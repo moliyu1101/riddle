@@ -418,6 +418,17 @@ function TaskDetailInner() {
               >
                 <Download className="mr-1.5 size-3.5" /> 导出报告包
               </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  void riddleApi
+                    .exportTaskArchiveZip(task.id)
+                    .catch((e) => toast.error(e instanceof Error ? e.message : String(e)))
+                }
+              >
+                <Download className="mr-1.5 size-3.5" /> 任务归档 (.zip)
+              </Button>
               {task.status === "running" ? (
                 <Button variant="secondary" size="sm" onClick={() => void handleControl("pause")}>
                   <Pause className="mr-1.5 size-3.5" /> 暂停

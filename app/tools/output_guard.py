@@ -27,6 +27,7 @@ _EXTERNAL_TOOLS = frozenset({
     "analyze_javascript",
     "audit_api_contracts",
     "audit_miniprogram",
+    "audit_apk_package",
     "service_auth_check",
     "mcp_call_tool",
     "browser_action",
@@ -62,7 +63,8 @@ class ToolOutputLedger:
         return len(self._chunks)
 
     def record(self, tool_name: str, result: Any) -> None:
-        if tool_name not in _OBSERVATION_TOOLS or result is None:
+        is_custom = str(tool_name or "").startswith("custom_")
+        if (tool_name not in _OBSERVATION_TOOLS and not is_custom) or result is None:
             return
         if isinstance(result, dict):
             url = str(result.get("url") or result.get("final_url") or "").strip()
@@ -219,7 +221,8 @@ class RepeatCallGuard:
 
 def inspect_untrusted_tool_result(tool_name: str, result: Any) -> tuple[Any, str]:
     """检查外部不可信工具输出是否包含反制提示注入，并附加安全隔离边界标记。"""
-    if tool_name not in _EXTERNAL_TOOLS or not isinstance(result, dict):
+    is_custom = str(tool_name or "").startswith("custom_")
+    if (tool_name not in _EXTERNAL_TOOLS and not is_custom) or not isinstance(result, dict):
         return result, ""
 
     blob_parts = [str(result.get(k) or "") for k in ("body", "output", "stdout", "stderr", "title")]

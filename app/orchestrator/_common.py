@@ -176,6 +176,7 @@ _WORKER_TRACE_KINDS = frozenset({
     "finding_submitted", "finding_duplicate", "finding_invalid",
     "auth_status", "finish_blocked",
     "budget_exhausted", "budget_economy_switch", "tool_expand_digest", "tool_query_traces",
+    "worker_pretool_steered", "tool_apk_audit", "tool_vision_inspect", "tool_custom_exec", "finding_deterministic_rejected",
 })
 
 _TRACE_TEXT_KEYS = ("text", "command", "url", "error", "message", "reason", "query", "summary")

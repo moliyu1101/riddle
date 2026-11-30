@@ -17,6 +17,7 @@ import {
   Sparkles,
   Target,
   Terminal,
+  Wrench,
 } from "lucide-react";
 
 export type NavBadge = "new" | "soon";
@@ -80,6 +81,7 @@ export const sidebarItems: NavGroup[] = [
       { id: "skills", title: "技能与知识库", url: "/system/skills", icon: Sparkles },
       { id: "intercept", title: "融合护栏与审批", url: "/system/intercept", icon: ShieldAlert },
       { id: "eval", title: "回归·评测·经验库", url: "/system/eval", icon: FlaskConical, badge: "new" },
+      { id: "workbench", title: "自定义工具·APK·归档", url: "/system/workbench", icon: Wrench, badge: "new" },
     ],
   },
   {

@@ -6,10 +6,14 @@
 """
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import logging
 import os
 import threading
 import time
+import urllib.parse
 from datetime import datetime, timezone
 from typing import Any
 
@@ -53,6 +57,7 @@ def _default_config() -> dict[str, Any]:
         "enabled": False,
         "channel": "feishu",
         "webhook_url": "",
+        "signing_secret": "",
         "telegram_bot_token": "",
         "telegram_chat_id": "",
         "console_base_url": "",
@@ -85,6 +90,8 @@ def public_notify_config() -> dict[str, Any]:
         "channel": str(cfg.get("channel") or "feishu"),
         "webhook_url": _mask_url(str(cfg.get("webhook_url") or "")),
         "webhook_url_set": bool(str(cfg.get("webhook_url") or "").strip()),
+        "signing_secret": _mask_secret(str(cfg.get("signing_secret") or "")),
+        "signing_secret_set": bool(str(cfg.get("signing_secret") or "").strip()),
         "telegram_bot_token": _mask_secret(str(cfg.get("telegram_bot_token") or "")),
         "telegram_bot_token_set": bool(str(cfg.get("telegram_bot_token") or "").strip()),
         "telegram_chat_id": str(cfg.get("telegram_chat_id") or ""),
@@ -110,6 +117,12 @@ def merge_notify_patch(incoming: dict[str, Any]) -> dict[str, Any]:
             out["webhook_url"] = val
         elif incoming.get("clear_webhook_url"):
             out["webhook_url"] = ""
+    if "signing_secret" in incoming:
+        val = str(incoming["signing_secret"] or "").strip()
+        if val and "••••" not in val:
+            out["signing_secret"] = val
+        elif incoming.get("clear_signing_secret"):
+            out["signing_secret"] = ""
     if "telegram_bot_token" in incoming:
         val = str(incoming["telegram_bot_token"] or "").strip()
         if val and "••••" not in val:
@@ -140,28 +153,45 @@ def build_channel_request(
     lines: list[str],
     *,
     webhook_url: str = "",
+    signing_secret: str = "",
     telegram_bot_token: str = "",
     telegram_chat_id: str = "",
     event_type: str = "alert",
     link_url: str = "",
 ) -> tuple[str, dict[str, Any]]:
-    """按目标渠道构造 (url, json_body)。"""
+    """按目标渠道构造 (url, json_body)，支持飞书与钉钉机器人 HMAC-SHA256 安全加签。"""
     body_lines = [line for line in lines if line]
     if link_url:
         body_lines.append(f"控制台直达：{link_url}")
     text = f"【知蠹 Riddle】{title}\n" + "\n".join(body_lines)
+    sec = (signing_secret or "").strip()
 
     ch = (channel or "feishu").strip().lower()
     if ch == "feishu":
-        return webhook_url, {
+        payload: dict[str, Any] = {
             "msg_type": "interactive",
             "card": {
                 "header": {"title": {"tag": "plain_text", "content": f"知蠹 Riddle · {title}"}, "template": "blue"},
                 "elements": [{"tag": "markdown", "content": "\n".join(body_lines)}],
             },
         }
+        if sec:
+            ts_sec = str(int(time.time()))
+            str_to_sign = f"{ts_sec}\n{sec}".encode("utf-8")
+            sign = base64.b64encode(hmac.new(str_to_sign, digestmod=hashlib.sha256).digest()).decode("ascii")
+            payload["timestamp"] = ts_sec
+            payload["sign"] = sign
+        return webhook_url, payload
     if ch == "dingtalk":
-        return webhook_url, {
+        target_url = webhook_url
+        if sec and target_url:
+            ts_ms = str(int(time.time() * 1000))
+            str_to_sign = f"{ts_ms}\n{sec}".encode("utf-8")
+            hmac_code = hmac.new(sec.encode("utf-8"), str_to_sign, digestmod=hashlib.sha256).digest()
+            sign = urllib.parse.quote_plus(base64.b64encode(hmac_code).decode("ascii"))
+            sep = "&" if "?" in target_url else "?"
+            target_url = f"{target_url}{sep}timestamp={ts_ms}&sign={sign}"
+        return target_url, {
             "msg_type": "markdown",
             "msgtype": "markdown",
             "markdown": {"title": f"知蠹 Riddle · {title}", "text": f"### 知蠹 Riddle · {title}\n\n" + "\n\n".join(body_lines)},
@@ -227,6 +257,7 @@ def send_notification_sync(
         title,
         lines,
         webhook_url=webhook_url,
+        signing_secret=str(cfg.get("signing_secret") or ""),
         telegram_bot_token=tg_token,
         telegram_chat_id=tg_chat,
         event_type=event_type,

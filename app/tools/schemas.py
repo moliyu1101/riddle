@@ -979,6 +979,35 @@ SESSION_TOOL_SCHEMAS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "audit_apk_package",
+            "description": "对本地 Android .apk 安装包执行自动化静态安全与服务端接口审计（解析 AXML/DEX 提取 API 入双图并检测密钥与风险配置）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "apk_path": {"type": "string", "description": "APK 文件路径"},
+                },
+                "required": ["apk_path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "inspect_visual_evidence",
+            "description": "多模态视觉取证分析：读取受控目录内的页面截图或架构图提取可见模块与报错信息（严禁用于识别或绕过验证码）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "image_path": {"type": "string", "description": "工作目录或存证目录下的图像路径"},
+                    "question": {"type": "string", "description": "需要分析的视觉取证问题"},
+                },
+                "required": ["image_path"],
+            },
+        },
+    },
 ]
 
 

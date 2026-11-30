@@ -189,10 +189,13 @@ def _upsert_fusion_node_sqlite(
         return node_id
     pk_id = _node_id(task_id, node_id)
     now_str = datetime.now(timezone.utc).isoformat()
-    exists = conn.execute(
-        "SELECT id FROM fusion_graph_nodes WHERE id = ?",
-        (pk_id,),
-    ).fetchone()
+    try:
+        exists = conn.execute(
+            "SELECT id FROM fusion_graph_nodes WHERE id = ?",
+            (pk_id,),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return pk_id
     if exists is None:
         conn.execute(
             """
@@ -224,10 +227,13 @@ def _upsert_fusion_edge_sqlite(
     if not task_id or not src or not dst:
         return
     now_str = datetime.now(timezone.utc).isoformat()
-    exists = conn.execute(
-        "SELECT id FROM fusion_graph_edges WHERE task_id = ? AND kind = ? AND src = ? AND dst = ?",
-        (task_id, kind, src, dst),
-    ).fetchone()
+    try:
+        exists = conn.execute(
+            "SELECT id FROM fusion_graph_edges WHERE task_id = ? AND kind = ? AND src = ? AND dst = ?",
+            (task_id, kind, src, dst),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return
     if exists is None:
         conn.execute(
             """
@@ -365,7 +371,7 @@ def upsert_assets_sync(
         finally:
             conn.close()
     except Exception as exc:
-        return {"ok": False, "error": f"资产实时写回失败: {exc}"}
+        return {"ok": False, "error": f"资产实时写回失败: {exc}", "total_new": 0}
 
     return {
         "ok": True,

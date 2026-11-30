@@ -1588,6 +1588,25 @@ class LLMClient:
                     })
                 _push("assistant", blocks)
                 continue
+            if isinstance(content, list):
+                u_blocks: list[dict[str, Any]] = []
+                for item in content:
+                    if not isinstance(item, dict):
+                        continue
+                    itype = item.get("type")
+                    if itype == "text" and item.get("text"):
+                        u_blocks.append({"type": "text", "text": str(item["text"])})
+                    elif itype == "image_url":
+                        u_url = str((item.get("image_url") or {}).get("url") or "")
+                        if u_url.startswith("data:") and ";base64," in u_url:
+                            head, b64_data = u_url.split(";base64,", 1)
+                            media_type = head[5:] or "image/png"
+                            u_blocks.append({
+                                "type": "image",
+                                "source": {"type": "base64", "media_type": media_type, "data": b64_data},
+                            })
+                _push("user", u_blocks)
+                continue
             _push("user", [{"type": "text", "text": str(content)}])
         return "\n\n".join(system_parts), out
 
