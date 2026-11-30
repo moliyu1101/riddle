@@ -643,6 +643,12 @@ class Worker:
                 tools += SESSION_TOOL_SCHEMAS
                 if self._js_tool_enabled:
                     tools += JS_ANALYZER_TOOL_SCHEMAS
+                try:
+                    from app.tools.custom_tools import build_custom_tool_schemas
+
+                    tools += build_custom_tool_schemas(db_path=getattr(self.executor, "db_path_override", None))
+                except Exception:
+                    pass
                 send_messages = compact_messages(messages, rounds)
                 # 每轮注入当前状态块（会话态 + 认知卡 + 工作笔记）——临时消息，不存入 messages 历史，
                 # 避免累积膨胀；每轮新鲜生成，始终反映最新的 cookie/token/notes/认知卡。
@@ -789,10 +795,20 @@ class Worker:
             answered: set[str] = set()
             cancelled_mid = False
             blocked_nudge_pending = False
+            pretool_steered = ""
             for tc in tool_calls:
                 if self.cancel_event.is_set():
                     cancelled_mid = True
                     break
+                # P4：PreToolUse 钩子级实时纠偏——单轮多工具执行中途若收到人工干预指令，立即截断后续未执行工具并转向
+                if pop_directive:
+                    try:
+                        mid_dir = (pop_directive() or "").strip()
+                    except Exception:
+                        mid_dir = ""
+                    if mid_dir:
+                        pretool_steered = mid_dir
+                        break
                 name = tc.function.name
                 try:
                     args = json.loads(tc.function.arguments or "{}")
@@ -922,6 +938,17 @@ class Worker:
             # tool 响应已全部 append，此时再补上延迟的 JS 工具提示，保证顺序合法。
             if js_hint_pending:
                 messages.append(js_hint_msg)
+
+            if pretool_steered:
+                messages.append({
+                    "role": "user",
+                    "content": (
+                        "# 人工实时指令（PreToolUse 钩子即时拦截纠偏）\n"
+                        f"{pretool_steered}\n\n"
+                        "本轮剩余旧工具调用已按需跳过，请立即遵循上述最新人工指令调整下一步验证动作。"
+                    ),
+                })
+                self._emit("worker_pretool_steered", round=rounds, text=pretool_steered[:500])
 
             if self._finished is not None:
                 break
@@ -2085,6 +2112,28 @@ class Worker:
             self._emit("tool_query_traces", round=rnd, keyword=kw[:60], host=hst[:80])
             return self.executor.query_sibling_traces(keyword=kw, host=hst, limit=lim)
 
+        if name == "audit_apk_package":
+            self._mark_tool_used(name, rnd)
+            apath = (args.get("apk_path") or "").strip()
+            if not apath:
+                return self._tool_arg_error("audit_apk_package", "apk_path", "必须传入 APK 文件路径 apk_path。")
+            self._emit("tool_apk_audit", round=rnd, apk_path=apath[:120])
+            return self.executor.audit_apk_package(apk_path=apath)
+
+        if name == "inspect_visual_evidence":
+            self._mark_tool_used(name, rnd)
+            ipath = (args.get("image_path") or "").strip()
+            if not ipath:
+                return self._tool_arg_error("inspect_visual_evidence", "image_path", "必须传入图像路径 image_path。")
+            q_txt = (args.get("question") or "").strip()
+            self._emit("tool_vision_inspect", round=rnd, image_path=ipath[:120])
+            return self.executor.inspect_visual_evidence(image_path=ipath, question=q_txt, llm_client=self.llm)
+
+        if name.startswith("custom_"):
+            self._mark_tool_used(name, rnd)
+            self._emit("tool_custom_exec", round=rnd, tool=name[:60])
+            return self.executor.execute_custom_tool(tool_name=name, arguments=args)
+
         if name == "update_notes":
             self._mark_tool_used(name, rnd)
             return self.executor.update_notes(notes=args.get("notes", ""))
@@ -2657,6 +2706,33 @@ class Worker:
                         "获取真实目标响应，并将真实响应体中的关键行原样粘贴到 raw_response 字段后重试。"
                     ),
                 }
+
+        # ===== P4：按漏洞类别的二次确定性语义/上下文机械复验 =====
+        try:
+            from app.fusion.deterministic_validators import run_deterministic_finding_audit
+
+            _det_audit = run_deterministic_finding_audit(
+                finding.model_dump(mode="json"),
+                db_path=getattr(self.executor, "db_path_override", None),
+            )
+            if _det_audit.get("blocking_false_positive"):
+                self._emit(
+                    "finding_deterministic_rejected",
+                    title=finding.title,
+                    strategy=_det_audit.get("strategy", ""),
+                    reason=str(_det_audit.get("reason") or "")[:240],
+                )
+                return {
+                    "ok": False,
+                    "kind": "false_positive_blocked",
+                    "submitted": False,
+                    "error": f"确定性复验拦截（{_det_audit.get('strategy')}）：{_det_audit.get('reason')}",
+                    "guidance": "该响应命中典型误报特征（如 SPA 兜底空壳 HTML、已实体转义文本或零命中 OOB 令牌），请勿强行提交。",
+                }
+            if isinstance(finding.self_check, dict):
+                finding.self_check["deterministic_audit"] = _det_audit
+        except Exception:
+            pass
 
         # ===== 融合层：机械凭据门禁 + 写回范围守卫 =====
         # 纯函数判定始终执行；默认只做提示词纪律，不新增事件、不拦截。

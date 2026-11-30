@@ -172,6 +172,26 @@ class DeepTrackMixin:
                 )
             return
 
+        # P4：Autopilot 无人值守进展熵看门狗——连续空转时自动冷压上下文或暂停低优意图止损
+        try:
+            from app.orchestrator.autopilot import evaluate_autopilot_watchdog
+
+            wd = evaluate_autopilot_watchdog(self.task_id)
+            if wd.get("paused_low_priority_intents", 0) > 0:
+                await session.refresh(task)
+                open_c, run_c, total_c = await self._count_active_intents(session)
+                await self._log(
+                    session,
+                    "planner",
+                    "autopilot_idle_converge",
+                    f"Autopilot 停滞看门狗触发：连续 {wd['stagnant_streak']} 条意图零新事实/新资产产出，已自动暂停 {wd['paused_low_priority_intents']} 条低优意图止损",
+                    level="warn",
+                    stagnant_streak=wd["stagnant_streak"],
+                    paused_intents=wd["paused_low_priority_intents"],
+                )
+        except Exception:
+            logger.debug("autopilot watchdog skipped task=%s", self.task_id[:8], exc_info=True)
+
         should_plan = False
         if self._planner_force_wakeup:
             should_plan = True

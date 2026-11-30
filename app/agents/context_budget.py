@@ -199,10 +199,12 @@ def compact_exploration_graph(
             clusters.setdefault((h, d), []).append(row)
 
         fact_nodes_by_host: dict[str, list[dict[str, Any]]] = {}
+        gn_cols: set[str] = set()
         if "fusion_graph_nodes" in tables:
+            gn_cols = {r["name"] for r in conn.execute("PRAGMA table_info(fusion_graph_nodes)").fetchall()}
             f_rows = conn.execute(
                 """
-                SELECT id, kind, label, host, url, severity, payload
+                SELECT *
                 FROM fusion_graph_nodes
                 WHERE task_id = ? AND kind IN ('fact', 'hint')
                 ORDER BY created_at ASC
@@ -210,11 +212,14 @@ def compact_exploration_graph(
                 (task_id,),
             ).fetchall()
             for fr in f_rows:
-                fid = str(fr["id"])
+                fr_dict = dict(fr)
+                fid = str(fr_dict.get("id") or "")
                 if fid in already_archived_nodes:
                     continue
-                fh = str(fr["host"] or "").strip() or "unknown"
-                fact_nodes_by_host.setdefault(fh, []).append(dict(fr))
+                pl_raw = fr_dict.get("payload")
+                pl_obj = json.loads(pl_raw) if isinstance(pl_raw, str) and pl_raw.strip().startswith("{") else (pl_raw if isinstance(pl_raw, dict) else {})
+                fh = str(fr_dict.get("host") or fr_dict.get("ref_id") or pl_obj.get("host") or "").strip() or "unknown"
+                fact_nodes_by_host.setdefault(fh, []).append(fr_dict)
 
         created_digests: list[dict[str, Any]] = []
         total_archived_intents = 0
@@ -320,31 +325,43 @@ def compact_exploration_graph(
             # 同步向双图探索层写入 digest 冷节点，便于拓扑可视化与统一检索
             if "fusion_graph_nodes" in tables:
                 gnode_id = f"{task_id[:10]}_digest_{digest_id[:12]}"
-                conn.execute(
-                    """
-                    INSERT OR REPLACE INTO fusion_graph_nodes (
-                        id, task_id, graph, kind, label, host, url, severity, payload, created_at
-                    ) VALUES (?, ?, 'exploration', 'digest', ?, ?, ?, 'info', ?, ?)
-                    """,
-                    (
-                        gnode_id,
-                        task_id,
-                        title[:250],
-                        host[:255],
-                        f"https://{host}" if host != "unknown" else "",
-                        json.dumps(
-                            {
-                                "digest_id": digest_id,
-                                "dimension": dim,
-                                "intents_count": len(items),
-                                "facts_count": len(all_facts),
-                                "summary": summary[:400],
-                            },
-                            ensure_ascii=False,
-                        ),
-                        now_iso,
-                    ),
+                digest_payload = json.dumps(
+                    {
+                        "digest_id": digest_id,
+                        "host": host[:255],
+                        "dimension": dim,
+                        "intents_count": len(items),
+                        "facts_count": len(all_facts),
+                        "summary": summary[:400],
+                    },
+                    ensure_ascii=False,
                 )
+                if "ref_id" in gn_cols:
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO fusion_graph_nodes (
+                            id, task_id, graph, kind, label, ref_id, payload, created_at
+                        ) VALUES (?, ?, 'exploration', 'digest', ?, ?, ?, ?)
+                        """,
+                        (gnode_id, task_id, title[:250], host[:64], digest_payload, now_iso),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO fusion_graph_nodes (
+                            id, task_id, graph, kind, label, host, url, severity, payload, created_at
+                        ) VALUES (?, ?, 'exploration', 'digest', ?, ?, ?, 'info', ?, ?)
+                        """,
+                        (
+                            gnode_id,
+                            task_id,
+                            title[:250],
+                            host[:255],
+                            f"https://{host}" if host != "unknown" else "",
+                            digest_payload,
+                            now_iso,
+                        ),
+                    )
 
             total_archived_intents += len(items)
             created_digests.append({
