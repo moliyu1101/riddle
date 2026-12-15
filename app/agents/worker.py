@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 from pydantic import ValidationError
 
 from app.agents.history import compact_messages
+from app.telemetry import traced
 from app.agents.prompts import is_enterprise_src, normalize_worker_prompt_version, worker_system_prompt
 from app.agents.backdoor_proof import weak_backdoor_block_reason
 from app.agents.edu_scope import edu_bombing_block_reason
@@ -532,6 +533,7 @@ class Worker:
         except Exception:
             return ""
 
+    @traced("riddle.worker")
     def run(self) -> WorkerResult:
         # 用户凭据：在任何 LLM 轮次前强制尝试，结果写进 target_meta 供 prompt 与看板。
         try:

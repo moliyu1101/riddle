@@ -26,6 +26,7 @@ import httpx
 from app.agents.business_profiler import profile_business, render_business_block
 from app.agents.prefilter import capped_resolution
 from app.config import worker_config
+from app.telemetry import traced
 from app.memory import drop_file_cache, drop_tree_cache, trim_process_memory
 from app.tools.decoder import decode_transform as _decode_transform
 from app.tools.guard import (
@@ -390,6 +391,7 @@ class ToolExecutor:
                     break
         return "\n".join(keep)
 
+    @traced("riddle.tool.run_shell")
     def run_shell(
         self,
         command: str,

@@ -127,6 +127,12 @@ async def lifespan(app: FastAPI):
     except Exception:
         pass
     _install_diagnostics(asyncio.get_running_loop())
+    try:
+        from app.telemetry import init_telemetry
+
+        init_telemetry()
+    except Exception:
+        pass
     default_executor = ThreadPoolExecutor(
         max_workers=DEFAULT_THREAD_POOL_SIZE,
         thread_name_prefix="riddle-default",
@@ -137,6 +143,13 @@ async def lifespan(app: FastAPI):
     memory_task = asyncio.create_task(run_periodic_memory_reclaim())
     backup_task = asyncio.create_task(run_periodic_backup())
     intel_sync_task = asyncio.create_task(run_periodic_intel_sync())
+    notify_queue_task = None
+    try:
+        from app.notify import run_notify_queue_worker
+
+        notify_queue_task = asyncio.create_task(run_notify_queue_worker())
+    except Exception:
+        pass
     await init_db()
     await init_settings_cache()
     DIAG_LOG.info(
@@ -175,7 +188,11 @@ async def lifespan(app: FastAPI):
         memory_task.cancel()
         backup_task.cancel()
         intel_sync_task.cancel()
-        for t in (lag_monitor, cleanup_task, memory_task, backup_task, intel_sync_task):
+        wait_list = [lag_monitor, cleanup_task, memory_task, backup_task, intel_sync_task]
+        if notify_queue_task is not None:
+            notify_queue_task.cancel()
+            wait_list.append(notify_queue_task)
+        for t in wait_list:
             try:
                 await t
             except asyncio.CancelledError:

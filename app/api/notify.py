@@ -38,6 +38,14 @@ async def get_notify_config(session: AsyncSession = Depends(get_session)):
     return {"config": notify.public_notify_config(), "channels": list(notify.CHANNELS)}
 
 
+@router.get("/queue")
+async def get_notify_queue(limit: int = 50):
+    import asyncio as _asyncio
+
+    items = await _asyncio.to_thread(notify.list_notify_queue, limit)
+    return {"items": items, "count": len(items)}
+
+
 @router.put("/config")
 async def put_notify_config(body: NotifyConfigUpdate, session: AsyncSession = Depends(get_session)):
     await refresh_cache(session)

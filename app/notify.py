@@ -7,12 +7,15 @@
 from __future__ import annotations
 
 import base64
+import json
 import hashlib
 import hmac
 import logging
 import os
+import sqlite3
 import threading
 import time
+import uuid
 import urllib.parse
 from datetime import datetime, timezone
 from typing import Any
@@ -305,6 +308,180 @@ def send_notification_sync(
     return entry
 
 
+
+
+# ---------------------------------------------------------------------------
+# 持久化通知队列（SQLite outbox）：失败重试 + 指数退避，进程重启不丢
+# ---------------------------------------------------------------------------
+NOTIFY_QUEUE_MAX_ATTEMPTS = 5
+NOTIFY_RETRY_BASE_SECONDS = 15.0
+
+_CREATE_QUEUE_SQL = """
+CREATE TABLE IF NOT EXISTS notify_queue (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    lines TEXT NOT NULL DEFAULT '[]',
+    event_type TEXT NOT NULL DEFAULT 'alert',
+    link_path TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    next_retry_at REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+)
+"""
+
+
+def _queue_conn():
+    try:
+        from app.db import session as _session
+
+        path = str(getattr(_session, "DB_PATH", "") or "")
+        if not path:
+            return None
+        conn = sqlite3.connect(path, timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute(_CREATE_QUEUE_SQL)
+        return conn
+    except Exception:
+        return None
+
+
+def enqueue_notification(
+    title: str,
+    lines: list[str],
+    *,
+    event_type: str = "alert",
+    link_path: str = "",
+) -> str | None:
+    """把通知写入持久化 outbox，返回队列 id；DB 不可用返回 None。"""
+    conn = _queue_conn()
+    if conn is None:
+        return None
+    qid = uuid.uuid4().hex
+    now_iso = _now_iso()
+    try:
+        conn.execute(
+            "INSERT INTO notify_queue (id, title, lines, event_type, link_path, status, attempts,"
+            " last_error, next_retry_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'pending', 0, '', 0, ?, ?)",
+            (qid, title[:300], json.dumps(lines or [], ensure_ascii=False), event_type, link_path, now_iso, now_iso),
+        )
+        conn.commit()
+        return qid
+    except Exception:
+        return None
+    finally:
+        conn.close()
+
+
+def list_notify_queue(limit: int = 50) -> list[dict[str, Any]]:
+    conn = _queue_conn()
+    if conn is None:
+        return []
+    try:
+        rows = conn.execute(
+            "SELECT * FROM notify_queue ORDER BY created_at DESC LIMIT ?", (max(1, min(int(limit or 50), 200)),)
+        ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                lines = json.loads(r["lines"] or "[]")
+            except Exception:
+                lines = []
+            out.append({
+                "id": r["id"], "title": r["title"], "lines": lines, "event_type": r["event_type"],
+                "link_path": r["link_path"], "status": r["status"], "attempts": int(r["attempts"] or 0),
+                "last_error": r["last_error"] or "", "next_retry_at": float(r["next_retry_at"] or 0),
+                "created_at": r["created_at"] or "", "updated_at": r["updated_at"] or "",
+            })
+        return out
+    except Exception:
+        return []
+    finally:
+        conn.close()
+
+
+def _update_queue_row(qid: str, *, status: str, attempts: int, last_error: str, next_retry_at: float) -> None:
+    conn = _queue_conn()
+    if conn is None:
+        return
+    try:
+        conn.execute(
+            "UPDATE notify_queue SET status = ?, attempts = ?, last_error = ?, next_retry_at = ?, updated_at = ?"
+            " WHERE id = ?",
+            (status, attempts, (last_error or "")[:300], next_retry_at, _now_iso(), qid),
+        )
+        conn.commit()
+    except Exception:
+        pass
+    finally:
+        conn.close()
+
+
+def process_pending_notifications(*, limit: int = 10, now: float | None = None) -> dict[str, int]:
+    """处理到期的待发通知：成功标记 sent，失败按指数退避重排，达到上限标记 failed。"""
+    conn = _queue_conn()
+    if conn is None:
+        return {"processed": 0, "sent": 0, "failed": 0, "skipped": 0}
+    now_ts = time.time() if now is None else float(now)
+    try:
+        rows = conn.execute(
+            "SELECT * FROM notify_queue WHERE status = 'pending' AND next_retry_at <= ?"
+            " ORDER BY next_retry_at ASC, created_at ASC LIMIT ?",
+            (now_ts, max(1, min(int(limit or 10), 50))),
+        ).fetchall()
+        items = [dict(r) for r in rows]
+    except Exception:
+        items = []
+    finally:
+        conn.close()
+
+    counts = {"processed": 0, "sent": 0, "failed": 0, "skipped": 0}
+    cfg = raw_notify_config()
+    for row in items:
+        counts["processed"] += 1
+        qid = row["id"]
+        attempts = int(row["attempts"] or 0)
+        try:
+            lines = json.loads(row["lines"] or "[]")
+        except Exception:
+            lines = []
+        res = send_notification_sync(
+            row["title"], lines, event_type=row["event_type"], link_path=row["link_path"], cfg_override=cfg,
+        )
+        if res.get("ok"):
+            _update_queue_row(qid, status="sent", attempts=attempts + 1, last_error="", next_retry_at=0)
+            counts["sent"] += 1
+        elif res.get("skipped"):
+            _update_queue_row(qid, status="skipped", attempts=attempts, last_error=str(res.get("reason") or ""),
+                              next_retry_at=0)
+            counts["skipped"] += 1
+        else:
+            attempts += 1
+            err = str(res.get("error") or "send failed")
+            if attempts >= NOTIFY_QUEUE_MAX_ATTEMPTS:
+                _update_queue_row(qid, status="failed", attempts=attempts, last_error=err, next_retry_at=0)
+                counts["failed"] += 1
+            else:
+                delay = min(300.0, NOTIFY_RETRY_BASE_SECONDS * (2 ** (attempts - 1)))
+                _update_queue_row(qid, status="pending", attempts=attempts, last_error=err,
+                                  next_retry_at=now_ts + delay)
+    return counts
+
+
+async def run_notify_queue_worker(interval: float = 20.0) -> None:
+    """后台重试循环：周期性处理 outbox 中到期的待发通知。"""
+    import asyncio as _asyncio
+
+    while True:
+        try:
+            await _asyncio.to_thread(process_pending_notifications, limit=20)
+        except Exception:
+            logger.debug("notify queue worker tick failed", exc_info=True)
+        await _asyncio.sleep(max(2.0, float(interval)))
+
+
 def fire_notification_async(
     title: str,
     lines: list[str],
@@ -323,9 +500,14 @@ def fire_notification_async(
     if event_type == "task_done" and not cfg.get("on_task_done", True):
         return
 
+    enqueue_id = enqueue_notification(title, lines, event_type=event_type, link_path=link_path)
+
     def _run() -> None:
         try:
-            send_notification_sync(title, lines, event_type=event_type, link_path=link_path, cfg_override=cfg)
+            if enqueue_id is not None:
+                process_pending_notifications(limit=5)
+            else:
+                send_notification_sync(title, lines, event_type=event_type, link_path=link_path, cfg_override=cfg)
         except Exception:  # noqa: BLE001
             logger.debug("async notify failed", exc_info=True)
 

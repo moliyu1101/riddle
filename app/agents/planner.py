@@ -31,6 +31,7 @@ from app.db.models import (
 )
 from app.fusion.scope_guard import normalize_host
 from app.llm.client import LLMClient
+from app.telemetry import traced
 from app.tools.program_profile import render_program_profile_block
 from app.vault import render_credentials_prompt_block
 
@@ -530,6 +531,7 @@ def _extract_candidate_urls_from_task(task: Task, root_targets: list[Target]) ->
     return urls[:15]
 
 
+@traced("riddle.plan")
 async def plan_next_intents(
     session: AsyncSession,
     task: Task,
