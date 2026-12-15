@@ -83,11 +83,16 @@ async def auto_bind_traffic_for_finding(
             row["finding_id"] = finding_id
             if row.get("role") not in traffic_ledger.ROLES:
                 row["role"] = "proof"
+            row["evidence_version"] = 1
             session.add(FusionTraffic(**row))
             imported += 1
             bound += 1
         elif not existing.finding_id:
             existing.finding_id = finding_id
+            existing.evidence_version = int(existing.evidence_version or 0) + 1
+            if not (existing.body or "") and row.get("body"):
+                existing.body = row["body"]
+                existing.body_len = int(row.get("body_len") or len(row["body"]))
             bound += 1
     return {"imported": imported, "bound": bound}
 

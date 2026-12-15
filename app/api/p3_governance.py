@@ -82,6 +82,7 @@ class ReplayBatchBody(BaseModel):
     task_id: str = ""
     status_filter: str = ""
     limit: int = Field(default=25, ge=1, le=100)
+    allow_write: bool = False
 
 
 class RunBenchmarkBody(BaseModel):
@@ -328,9 +329,13 @@ async def sync_regressions_api(body: SyncRegressionsBody, request: Request) -> d
 
 
 @router.post("/regressions/{regression_id}/replay")
-async def replay_single_regression_api(regression_id: str, request: Request) -> dict[str, Any]:
+async def replay_single_regression_api(
+    regression_id: str,
+    request: Request,
+    allow_write: bool = Query(default=False),
+) -> dict[str, Any]:
     _require_non_observer(request)
-    res = await asyncio.to_thread(replay_finding_regression, regression_id)
+    res = await asyncio.to_thread(replay_finding_regression, regression_id, allow_write=allow_write)
     if not res.get("ok"):
         raise HTTPException(status_code=404, detail=res.get("error") or "回归重放失败")
     return res
@@ -344,6 +349,7 @@ async def replay_batch_regressions_api(body: ReplayBatchBody, request: Request) 
         task_id=body.task_id,
         status_filter=body.status_filter,
         limit=body.limit,
+        allow_write=body.allow_write,
     )
 
 

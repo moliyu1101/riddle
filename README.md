@@ -100,6 +100,18 @@ flowchart TD
 | **实证流量与双图溯源** | 自动导入工作区 HTTP JSONL 流量，按 `baseline / proof / verification / supporting` 绑定漏洞证据链；旁路构建资产图 × 探索图与覆盖度 |
 | **复测闭环与公文级 Word 报告** | 支持报告正文在线编辑（`user_edits`）、审计版本历史一键回滚、AI 报告润色助手、HTTP 只读探活/手工复测登记，一键导出公文级 `.docx`、Markdown、HTML、JSON 与整任务报告包 |
 
+### 2.5 纵深编排、证据闭环与专项能力（P0–P5）
+| 模块 | 说明 |
+|---|---|
+| **Planner × Worker 双轨编排** | `src_sweep` / `deep_pentest` / `hybrid` 三种轨道；纵深轨由 Planner 独立会话产出 `ExplorationIntent` 意图队列，按维度/优先级派发专项 Worker 并回写事实与反思 |
+| **Program Profile 硬护栏** | 任务级授权边界前请求生效：域名 allow/deny、测试时间窗、RPS 令牌桶、dry-run 只读、重定向复检与合规请求头，另支持子进程流量记录代理 |
+| **多角色凭据保险库** | 密码/Token/Cookie/TOTP 认证加密落库；提示词只出现角色与状态，模型经 `credential_id` 登录；连续 401/403 自动熔断，支持角色级凭据批量管理 |
+| **输出防幻觉与确定性复验** | 工具输出台账逐字回验 + 4 类确定性误报复核脚本，拦截纸面推理型漏洞；确定性回归 spec 自动生成/落库/回放，写方法需显式 `allow_write`（`reproduced / fixed / partial / error / not_replayable` 五态） |
+| **三层上下文预算与成本网关** | Planner/预算上下文 Index 3KB / Summary 12KB 分层 + 冷图压缩；任务级/意图级 token·USD·覆盖率预算网关与用量计价 |
+| **专项攻击面** | 小程序解包审计、APK 静态逆向（AXML/DEX）、固件/网络设备审计、源码白盒混合审计、API 契约枚举（OpenAPI/SourceMap）、JS 分析、14 类中间件协议只读核验、多模态截图检查、OOB 回连验证 |
+| **扩展与装配** | MCP 客户端（HTTP/SSE/stdio）、零代码自定义工具、技能包 CRUD/ZIP 导入与自定义 Agent 装配链（工具过滤/覆写/版本回滚）、24 项宿主工具链体检 |
+| **评测与交付闭环** | 内置 10 场景靶场评测（含诱饵负样本）+ A/B compare；流量正文入库与证据版本/stale 检测；任务级汇总 Word 报告（目标达成/漏洞清单/逐洞证据/流量与复测汇总）；任务 zip 归档导出导入 |
+
 ### 3. 全新现代化控制台（Next.js 16 + Shadcn UI）
 控制台采用三分组 13 个核心模块设计，兼顾明暗主题与响应式布局：
 

@@ -75,8 +75,8 @@ def test_jsonl_roundtrip_skips_corrupt_lines_and_honours_limit(workdir):
 def test_capture_sync_never_raises_on_bad_path(workdir):
     blocker = workdir / "file"
     blocker.write_text("x", encoding="utf-8")
-    assert traffic_ledger.capture_sync(blocker / "no" / "dir", _result(), "u", "GET") is False
-    assert traffic_ledger.capture_sync(None, {}, "u", "GET") is False
+    assert traffic_ledger.capture_sync(blocker / "no" / "dir", _result(), "u", "GET") == {}
+    assert traffic_ledger.capture_sync(None, {}, "u", "GET") == {}
 
 
 def test_classify_role_all_four_cases():

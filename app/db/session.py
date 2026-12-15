@@ -102,6 +102,9 @@ _MIGRATIONS = [
     ("tasks", "track_mode", "VARCHAR(24) DEFAULT 'src_sweep'"),
     ("tasks", "program_profile", "JSON DEFAULT '{}'"),
     ("tasks", "planner_todo", "JSON DEFAULT '[]'"),
+    ("fusion_traffic", "body", "TEXT DEFAULT ''"),
+    ("fusion_traffic", "body_len", "INTEGER DEFAULT 0"),
+    ("fusion_traffic", "evidence_version", "INTEGER DEFAULT 0"),
 ]
 
 # 唯一索引：目标库(host)/漏洞库(dedup_key)的 DB 级查重兜底。

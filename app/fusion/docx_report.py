@@ -238,7 +238,15 @@ def _styles_xml() -> str:
 
 def build_public_docx_bytes(model: dict) -> bytes:
     """组装完整 docx 包；返回 bytes，可直接作为附件下载。"""
-    document = render_document_xml(model)
+    return _pack_docx_bytes(
+        render_document_xml(model),
+        title=model["title"],
+        subtitle=model["subtitle"],
+        classification=model["classification"],
+    )
+
+
+def _pack_docx_bytes(document: str, *, title: str, subtitle: str, classification: str) -> bytes:
     numbering = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                  '<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
                  '<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0">'
@@ -248,7 +256,7 @@ def build_public_docx_bytes(model: dict) -> bytes:
     ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
     header = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
               f'<w:hdr {ns}><w:p><w:pPr><w:jc w:val="right"/></w:pPr>'
-              f'<w:r><w:t>{escape(model["subtitle"])} · {escape(model["classification"])}</w:t></w:r></w:p></w:hdr>')
+              f'<w:r><w:t>{escape(subtitle)} · {escape(classification)}</w:t></w:r></w:p></w:hdr>')
     footer = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
               f'<w:ftr {ns}><w:p><w:pPr><w:jc w:val="center"/></w:pPr>'
               '<w:r><w:t>第 </w:t></w:r>'
@@ -282,7 +290,7 @@ def build_public_docx_bytes(model: dict) -> bytes:
     core = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
             'xmlns:dc="http://purl.org/dc/elements/1.1/">'
-            f'<dc:title>{escape(model["title"])}</dc:title><dc:creator>知蠹 Riddle</dc:creator></cp:coreProperties>')
+            f'<dc:title>{escape(title)}</dc:title><dc:creator>知蠹 Riddle</dc:creator></cp:coreProperties>')
     app = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
            '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">'
            '<Application>Riddle Fusion</Application></Properties>')
@@ -299,3 +307,177 @@ def build_public_docx_bytes(model: dict) -> bytes:
         zf.writestr("docProps/core.xml", core)
         zf.writestr("docProps/app.xml", app)
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# 任务级汇总报告（整册）：目标达成 + 漏洞清单 + 逐洞证据 + 流量/复测汇总
+# ---------------------------------------------------------------------------
+
+def build_task_report_model(
+    task: dict,
+    findings: list[dict],
+    goals_eval: dict | None = None,
+    meta: dict | None = None,
+) -> dict:
+    """把任务与多条漏洞收敛成任务级汇总报告模型；缺数据用占位，不抛异常。"""
+    meta = meta or {}
+    items = [f for f in (findings or []) if isinstance(f, dict)]
+    sev_counts = {"critical": 0, "high": 0, "medium": 0, "low": 0}
+    sev_alias = {"严重": "critical", "高危": "high", "中危": "medium", "低危": "low"}
+    for f in items:
+        raw = _t(f.get("severity_final") or f.get("severity") or f.get("severity_claimed") or "low").lower()
+        key = sev_alias.get(raw, raw)
+        sev_counts[key if key in sev_counts else "low"] += 1
+    traffic_totals = {role: 0 for role in traffic_ledger.ROLES}
+    retests_total: list[dict] = []
+    for f in items:
+        for row in (f.get("traffic") or []):
+            role = _t(row.get("role") or "supporting")
+            if role in traffic_totals:
+                traffic_totals[role] += 1
+        ev = f.get("evidence") if isinstance(f.get("evidence"), dict) else {}
+        if isinstance(ev.get("retests"), list):
+            retests_total.extend(x for x in ev["retests"] if isinstance(x, dict))
+    return {
+        "title": _t(task.get("name") or "渗透测试汇总报告"),
+        "subtitle": _t(meta.get("subtitle") or "安全测试汇总报告"),
+        "org": _t(meta.get("org") or task.get("owner") or "—"),
+        "date": _t(meta.get("date") or datetime.now().strftime("%Y-%m-%d")),
+        "classification": _t(meta.get("classification") or "内部资料 · 仅限授权范围使用"),
+        "task_status": _t(task.get("status") or ""),
+        "findings": items,
+        "severity_counts": sev_counts,
+        "goals": goals_eval or {},
+        "traffic_totals": traffic_totals,
+        "retests_total": retests_total,
+    }
+
+
+def render_task_document_xml(model: dict) -> str:
+    body: list[str] = []
+    findings = model.get("findings") or []
+    sev = model.get("severity_counts") or {}
+    # 封面
+    body.append(_para(model["subtitle"], bold=True, size=40, color="1F3864"))
+    body.append(_para(model["title"], bold=True, size=34, color="1F3864"))
+    body.append(_para(""))
+    body.append(_table([
+        ("报告单位", model["org"]), ("报告日期", model["date"]),
+        ("密级", model["classification"]),
+        ("漏洞总数", str(len(findings))),
+        ("严重度分布", f'严重 {sev.get("critical", 0)} / 高危 {sev.get("high", 0)} / 中危 {sev.get("medium", 0)} / 低危 {sev.get("low", 0)}'),
+    ]))
+    body.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+    body.append(_heading("目录", 1))
+    body.append('<w:p><w:fldSimple w:instr="TOC \\o &quot;1-2&quot; \\h \\z \\u">'
+                '<w:r><w:t>打开文档时更新目录</w:t></w:r></w:fldSimple></w:p>')
+    body.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+    # 执行摘要
+    body.append(_heading("一、执行摘要", 1))
+    goals = model.get("goals") or {}
+    body.append(_para(
+        f'本任务共登记 {len(findings)} 个漏洞：严重 {sev.get("critical", 0)}、高危 {sev.get("high", 0)}、'
+        f'中危 {sev.get("medium", 0)}、低危 {sev.get("low", 0)}。'
+        f'目标达成情况：{_t(goals.get("summary") or "本任务未设置目标（诚实终态：incomplete）。")}'
+    ))
+    tt = model.get("traffic_totals") or {}
+    body.append(_para(
+        "证据流量分布：" + "，".join(f"{_ROLE_LABEL.get(r, r)} {int(tt.get(r, 0))} 条" for r in traffic_ledger.ROLES)
+        + f"；独立复测记录 {len(model.get('retests_total') or [])} 条。"
+    ))
+    # 目标达成情况
+    body.append(_heading("二、目标达成情况", 1))
+    body.append(_para(goals.get("summary") or "本任务未设置目标（诚实终态：incomplete）。"))
+    for g in (goals.get("met") or [])[:20]:
+        body.append(_para(f'已达成 · {_t(g.get("title"))}｜{_t(g.get("criteria"))}', bullet=True))
+    for g in (goals.get("unmet") or [])[:20]:
+        body.append(_para(f'未达成 · {_t(g.get("title"))}｜{_t(g.get("reason"))}', bullet=True))
+    # 漏洞发现清单
+    body.append(_heading("三、漏洞发现清单", 1))
+    if findings:
+        for idx, f in enumerate(findings, 1):
+            body.append(_para(
+                f'#{idx} [{_t(f.get("severity") or f.get("severity_claimed")) or "待定"}] '
+                f'{_t(f.get("title"))}｜{_t(f.get("vuln_type"))}｜{_t(f.get("status") or "pending")}｜{_t(f.get("target_url"))}',
+                bullet=True,
+            ))
+    else:
+        body.append(_para("本任务暂无漏洞发现。"))
+    # 逐洞详情
+    body.append(_heading("四、漏洞详情与证据链", 1))
+    for idx, f in enumerate(findings, 1):
+        body.append(_heading(f'4.{idx} {_t(f.get("title"))}', 2))
+        body.append(_table([
+            ("漏洞类型", _t(f.get("vuln_type"))), ("严重度", _t(f.get("severity") or f.get("severity_claimed")) or "待定"),
+            ("归属单位", _t(f.get("owner")) or "—"), ("目标 URL", _t(f.get("target_url"))),
+            ("审核结论", _t(f.get("review_verdict") or "待复审")),
+        ]))
+        body.append(_para(_t(f.get("description") or "—")))
+        if f.get("poc"):
+            body.append(_code(_t(f.get("poc"))))
+        # 绑定流量（按四类）
+        grouped = {"baseline": [], "proof": [], "verification": [], "supporting": []}
+        for row in (f.get("traffic") or []):
+            role = _t(row.get("role") or "supporting")
+            grouped.setdefault(role, []).append(row)
+        for role in traffic_ledger.ROLES:
+            rows = grouped.get(role) or []
+            if not rows:
+                continue
+            body.append(_para(f'{_ROLE_LABEL.get(role, role)}（{len(rows)} 条）', bold=True, size=20))
+            for row in rows[:10]:
+                line = (f'{_t(row.get("method"))} {_t(row.get("url"))} → {_t(row.get("status_code"))}｜'
+                        f'sha256 {_t(row.get("body_sha256"))[:16]}…')
+                body.append(_para(line, size=18))
+                if row.get("body"):
+                    body.append(_code(_t(row.get("body"), 600)))
+    if not findings:
+        body.append(_para("（无）"))
+    # 流量与复测汇总
+    body.append(_heading("五、流量证据与复测汇总", 1))
+    body.append(_para(
+        "按角色汇总：" + "；".join(f"{_ROLE_LABEL.get(r, r)} {int(tt.get(r, 0))} 条" for r in traffic_ledger.ROLES)
+    ))
+    retests = model.get("retests_total") or []
+    if retests:
+        for idx, rt in enumerate(retests[:30], 1):
+            body.append(_para(
+                f'#{idx} [{_t(rt.get("created_at"))}] {_t(rt.get("status_label") or rt.get("status"))}'
+                f'｜{_t(rt.get("method"))} {_t(rt.get("url"))}｜{_t(rt.get("notes"), 200)}',
+                bullet=True,
+            ))
+    else:
+        body.append(_para("尚无独立复测记录。"))
+    # 修复路线图
+    body.append(_heading("六、修复路线图", 1))
+    for item in (
+        "对清单中的每个漏洞按严重度排期修复，优先处理严重与高危项。",
+        "在授权范围内执行回归复测，保留原始请求包与响应作为对照基线。",
+        "对同类接口做横向排查，确认是否存在共用根因。",
+        "修复后重新执行复现步骤，确认原 PoC 不再产生同等危害。",
+    ):
+        body.append(_para(item, bullet=True))
+    body.append(_heading("七、附录：结构化证据字段", 1))
+    for idx, f in enumerate(findings, 1):
+        ev = f.get("evidence") if isinstance(f.get("evidence"), dict) else {}
+        for k, v in ev.items():
+            body.append(_para(f'#{idx} {_t(k)}：{_t(v, 300)}', size=18))
+    sect = ('<w:sectPr><w:headerReference w:type="default" r:id="rIdH1"/>'
+            '<w:footerReference w:type="default" r:id="rIdF1"/>'
+            '<w:pgSz w:w="11906" w:h="16838"/>'
+            '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" '
+            'w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>')
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            f'<w:body>{"".join(body)}{sect}</w:body></w:document>')
+
+
+def build_task_docx_bytes(model: dict) -> bytes:
+    """组装任务级汇总 docx 包；返回 bytes，可直接作为附件下载。"""
+    return _pack_docx_bytes(
+        render_task_document_xml(model),
+        title=model["title"],
+        subtitle=model["subtitle"],
+        classification=model["classification"],
+    )

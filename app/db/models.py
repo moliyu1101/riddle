@@ -405,8 +405,11 @@ class FusionTraffic(Base):
     status_code: Mapped[int] = mapped_column(Integer, default=0)
     request_head: Mapped[str] = mapped_column(Text, default="")
     response_head: Mapped[str] = mapped_column(Text, default="")
+    body: Mapped[str] = mapped_column(Text, default="")  # 响应正文样本（截断至 4000 字符，审核员可直接核验）
+    body_len: Mapped[int] = mapped_column(Integer, default=0)  # 原始响应正文长度
     body_sha256: Mapped[str] = mapped_column(String(64), default="", index=True)
     notes: Mapped[str] = mapped_column(Text, default="")
+    evidence_version: Mapped[int] = mapped_column(Integer, default=0)  # 每次绑定/改绑自增，用于报告 stale 检测
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
 
 

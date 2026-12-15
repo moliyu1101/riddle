@@ -18,6 +18,7 @@ STATUS_LABEL = {
     "fixed": "已修复",
     "partial": "部分缓解",
     "error": "探测异常",
+    "not_replayable": "不可回放",
 }
 
 Requester = Callable[[str, str, dict[str, str]], Any]

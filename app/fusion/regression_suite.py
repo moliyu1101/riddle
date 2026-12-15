@@ -43,6 +43,8 @@ _HIGH_SIGNAL_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r'"swagger"\s*:\s*"2\.0"|"openapi"\s*:\s*"3\.\d+\.\d+"'),
 )
 
+_WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
 ReplayRequester = Callable[[dict[str, Any]], tuple[int, dict[str, str], str]]
 
 
@@ -536,9 +538,14 @@ def replay_finding_regression(
     *,
     requester: ReplayRequester | None = None,
     allow_loopback: bool = False,
+    allow_write: bool = False,
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """零 LLM 消耗重放单条回归用例，同时更新 `finding_regressions` 与 `findings.evidence["retests"]`。"""
+    """零 LLM 消耗重放单条回归用例，同时更新 `finding_regressions` 与 `findings.evidence["retests"]`。
+
+    状态变更方法（POST/PUT/PATCH/DELETE）默认不发送请求：只有显式 ``allow_write=True`` 才回放，
+    否则落 ``not_replayable``，避免误对真实目标重复触发写操作。
+    """
     target_db = ensure_regression_schema(db_path)
     conn = sqlite3.connect(target_db, timeout=8.0)
     conn.row_factory = sqlite3.Row
@@ -565,25 +572,35 @@ def replay_finding_regression(
     proof_body = ""
     err_msg = ""
 
-    try:
-        if isinstance(base_spec, dict) and base_spec.get("url"):
-            base_code, _, base_body = send_fn(base_spec)
-        proof_code, _, proof_body = send_fn(proof_spec)
-    except Exception as exc:
-        err_msg = f"{type(exc).__name__}: {exc}"
+    proof_method = str((proof_spec or {}).get("method") or "GET").upper()
+    base_method = str((base_spec or {}).get("method") or "GET").upper() if isinstance(base_spec, dict) else "GET"
+    write_blocked = (proof_method in _WRITE_METHODS or base_method in _WRITE_METHODS) and not allow_write
 
-    if err_msg:
-        verdict_status = "error"
-        notes = f"重放请求失败：{err_msg}"[:400]
+    if not proof_spec.get("url"):
+        verdict_status, notes = "not_replayable", "回归 spec 缺少 proof 请求 URL，无法回放"
+    elif write_blocked:
+        verdict_status = "not_replayable"
+        notes = f"写方法 {proof_method or base_method} 需显式 allow_write=True 才回放，本次未发送请求"
     else:
-        verdict_status, notes = evaluate_replay_outcome(
-            strategy,
-            assert_spec,
-            proof_code=proof_code,
-            proof_body=proof_body,
-            baseline_code=base_code,
-            baseline_body=base_body,
-        )
+        try:
+            if isinstance(base_spec, dict) and base_spec.get("url"):
+                base_code, _, base_body = send_fn(base_spec)
+            proof_code, _, proof_body = send_fn(proof_spec)
+        except Exception as exc:
+            err_msg = f"{type(exc).__name__}: {exc}"
+
+        if err_msg:
+            verdict_status = "error"
+            notes = f"重放请求失败：{err_msg}"[:400]
+        else:
+            verdict_status, notes = evaluate_replay_outcome(
+                strategy,
+                assert_spec,
+                proof_code=proof_code,
+                proof_body=proof_body,
+                baseline_code=base_code,
+                baseline_body=base_body,
+            )
 
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     status_lbl = STATUS_LABEL.get(verdict_status, verdict_status)
@@ -660,16 +677,18 @@ def replay_batch_regressions(
     limit: int = 30,
     requester: ReplayRequester | None = None,
     allow_loopback: bool = False,
+    allow_write: bool = False,
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
     rows = list_finding_regressions(task_id=task_id, status=status_filter, limit=limit, db_path=db_path)
     results: list[dict[str, Any]] = []
-    counts = {"reproduced": 0, "fixed": 0, "partial": 0, "error": 0}
+    counts = {"reproduced": 0, "fixed": 0, "partial": 0, "error": 0, "not_replayable": 0}
     for item in rows:
         res = replay_finding_regression(
             item["id"],
             requester=requester,
             allow_loopback=allow_loopback,
+            allow_write=allow_write,
             db_path=db_path,
         )
         if res.get("ok") and isinstance(res.get("replay"), dict):

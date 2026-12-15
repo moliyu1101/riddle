@@ -647,6 +647,7 @@ def _run_deterministic_pipeline_against_range(
                         rep_res = replay_finding_regression(
                             reg["id"],
                             allow_loopback=True,
+                            allow_write=True,  # 内置靶场为本地测试环境，允许重放写方法场景
                             db_path=db_path,
                         )
                         if rep_res.get("ok") and (rep_res.get("replay") or {}).get("status") == "reproduced":

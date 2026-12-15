@@ -44,7 +44,8 @@ def exchange_hash(row: dict) -> str:
 
 def encode_exchange(result: dict, url: str, method: str, target: str = "") -> dict:
     """把 http_request 的返回值收敛成一条留痕记录（含被动敏感信息扫描摘要）。"""
-    body_str = _head(result.get("body") or "")
+    raw_body = _text(result.get("body") or "")
+    body_str = raw_body[:_MAX_HEAD_CHARS]
     resp_hdrs = result.get("response_headers") if isinstance(result.get("response_headers"), dict) else {}
     alerts = scan_passive_sensitive(body_str, resp_hdrs, url=url)
     alert_note = ""
@@ -63,6 +64,7 @@ def encode_exchange(result: dict, url: str, method: str, target: str = "") -> di
         "request_head": _head(result.get("raw_request") or result.get("request") or ""),
         "response_head": _head(result.get("raw_response") or result.get("response_headers") or ""),
         "body": body_str,
+        "body_len": len(raw_body),
         "target": _text(target)[:255],
         "notes": combined_notes,
         "passive_alerts": alerts,
@@ -95,32 +97,53 @@ def persist_traffic_row_sync(task_id: str, row: dict, *, db_path: str | Path | N
     try:
         conn = sqlite3.connect(target_db, timeout=5.0)
         try:
+            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(fusion_traffic)").fetchall()}
+            has_body = "body" in cols
             exists = conn.execute(
-                "SELECT id FROM fusion_traffic WHERE task_id = ? AND body_sha256 = ? AND url = ?",
+                ("SELECT id, body FROM fusion_traffic" if has_body else "SELECT id, '' FROM fusion_traffic")
+                + " WHERE task_id = ? AND body_sha256 = ? AND url = ?",
                 (task_id, sha, str(row.get("url") or "")[:1000]),
             ).fetchone()
             if exists is not None:
+                # 老记录没有正文：用本次新鲜编码内容回填一次
+                if has_body and not (exists[1] or "") and (row.get("body") or ""):
+                    conn.execute(
+                        "UPDATE fusion_traffic SET body = ?, body_len = ? WHERE id = ?",
+                        (_head(row.get("body") or ""), int(row.get("body_len") or len(row.get("body") or "")), exists[0]),
+                    )
+                    conn.commit()
                 return False
+            insert_cols = [
+                "id", "task_id", "finding_id", "role", "method", "url", "status_code",
+                "request_head", "response_head", "body_sha256", "notes", "created_at",
+            ]
+            values: list[Any] = [
+                uuid.uuid4().hex,
+                task_id,
+                "",
+                role,
+                _text(row.get("method") or "GET")[:10],
+                _text(row.get("url") or "")[:1000],
+                int(row.get("status_code") or 0),
+                _head(row.get("request_head") or ""),
+                _head(row.get("response_head") or ""),
+                sha[:64],
+                _head(row.get("notes") or ""),
+                now_str,
+            ]
+            if has_body:
+                insert_cols.append("body")
+                values.append(_head(row.get("body") or ""))
+            if "body_len" in cols:
+                insert_cols.append("body_len")
+                values.append(int(row.get("body_len") or len(_text(row.get("body") or ""))))
+            if "evidence_version" in cols:
+                insert_cols.append("evidence_version")
+                values.append(0)
+            placeholders = ",".join("?" for _ in insert_cols)
             conn.execute(
-                """
-                INSERT INTO fusion_traffic (
-                    id, task_id, finding_id, role, method, url, status_code,
-                    request_head, response_head, body_sha256, notes, created_at
-                ) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    uuid.uuid4().hex,
-                    task_id,
-                    role,
-                    _text(row.get("method") or "GET")[:10],
-                    _text(row.get("url") or "")[:1000],
-                    int(row.get("status_code") or 0),
-                    _head(row.get("request_head") or ""),
-                    _head(row.get("response_head") or ""),
-                    sha[:64],
-                    _head(row.get("notes") or ""),
-                    now_str,
-                ),
+                f"INSERT INTO fusion_traffic ({','.join(insert_cols)}) VALUES ({placeholders})",
+                values,
             )
             conn.commit()
             return True
@@ -141,12 +164,18 @@ def capture_sync(
     persist_db: bool = True,
     db_path: str | Path | None = None,
 ) -> dict:
-    """executor 钩子入口：编码 + 被动敏感扫描 + JSONL 落盘 + 可选实时写 DB，永不抛异常。"""
+    """executor 钩子入口：编码 + 被动敏感扫描 + JSONL 落盘 + 可选实时写 DB，永不抛异常。
+
+    返回落盘的留痕记录；JSONL 与 DB 均写入失败时返回空 dict（调用方无需区分失败原因）。
+    """
     try:
         encoded = encode_exchange(result, url, method, target)
-        append_jsonl(work_dir, encoded)
+        appended = append_jsonl(work_dir, encoded)
+        persisted = False
         if persist_db and task_id:
-            persist_traffic_row_sync(task_id, encoded, db_path=db_path)
+            persisted = persist_traffic_row_sync(task_id, encoded, db_path=db_path)
+        if not appended and not persisted:
+            return {}
         return encoded
     except Exception:
         return {}
@@ -208,6 +237,8 @@ def build_db_rows(rows: list[dict], task_id: str) -> list[dict]:
             "status_code": int(row.get("status_code") or 0),
             "request_head": _head(row.get("request_head") or ""),
             "response_head": _head(row.get("response_head") or ""),
+            "body": _head(row.get("body") or ""),
+            "body_len": int(row.get("body_len") or len(_text(row.get("body") or ""))),
             "body_sha256": sha,
             "notes": _head(row.get("notes") or _text(row.get("target") or "")),
         })

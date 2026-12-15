@@ -211,6 +211,7 @@ def _console_finding_dict(
     task: Task | None = None,
     traffic_count: int = 0,
     include_report: bool = False,
+    evidence_meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     sev = _map_severity((r.user_severity if r else None) or (r.severity_final if r else None) or f.severity_claimed)
     src_type = (task.src_type if task else None) or "edusrc"
@@ -220,6 +221,10 @@ def _console_finding_dict(
     assets = []
     if f.target_url:
         assets.append({"id": str(f.target_id or f.id), "type": "endpoint", "label": f.target_url})
+    em = evidence_meta or {}
+    ev_ver = int(em.get("evidence_version") or 0)
+    rep_ver = int(em.get("report_evidence_version") or 0)
+    stale = bool(em.get("report_stale") or False)
     return {
         "id": f.id,
         "finding_id": f.id,
@@ -234,11 +239,76 @@ def _console_finding_dict(
         "task_description": task.name if task else "",
         "assets": assets,
         "traffic_count": traffic_count,
-        "evidence_version": 1,
-        "report_evidence_version": 1,
-        "report_stale": False,
+        "evidence_version": ev_ver or 1,
+        "report_evidence_version": rep_ver or 1,
+        "report_stale": stale,
         "ts": _iso(f.created_at),
     }
+
+
+async def _finding_evidence_meta(session: AsyncSession) -> dict[str, dict[str, Any]]:
+    """证据版本与报告一致性（stale）：改绑流量后，既有报告标记为过期需重新导出。"""
+    from app.db.models import ReportVersion as _RV
+
+    traffic_rows = (
+        await session.execute(
+            select(
+                FusionTraffic.finding_id,
+                func.max(FusionTraffic.evidence_version),
+                func.max(FusionTraffic.created_at),
+            )
+            .where(FusionTraffic.finding_id != "")
+            .group_by(FusionTraffic.finding_id)
+        )
+    ).all()
+    rep_rows = (
+        await session.execute(
+            select(_RV.finding_id, _RV.version, _RV.created_at, _RV.snapshot)
+            .order_by(_RV.version.asc())
+        )
+    ).all()
+    out: dict[str, dict[str, Any]] = {}
+    for fid, max_ev, latest_traffic in traffic_rows:
+        if not fid:
+            continue
+        out[str(fid)] = {
+            "evidence_version": int(max_ev or 0),
+            "latest_traffic_at": latest_traffic,
+            "report_exists": False,
+            "report_version": 0,
+            "report_evidence_version": 0,
+            "report_created_at": None,
+            "report_stale": False,
+        }
+    for fid, ver, created_at, snapshot in rep_rows:
+        if not fid:
+            continue
+        entry = out.setdefault(str(fid), {
+            "evidence_version": 0, "latest_traffic_at": None, "report_exists": False,
+            "report_version": 0, "report_evidence_version": 0, "report_created_at": None,
+            "report_stale": False,
+        })
+        snap = snapshot if isinstance(snapshot, dict) else {}
+        entry["report_exists"] = True
+        entry["report_version"] = int(ver or 0)
+        entry["report_evidence_version"] = int(snap.get("evidence_version") or 0)
+        entry["report_created_at"] = created_at
+    for entry in out.values():
+        rep_ev = int(entry.get("report_evidence_version") or 0)
+        ev = int(entry.get("evidence_version") or 0)
+        stale = False
+        if entry.get("report_exists"):
+            if ev > rep_ev:
+                stale = True
+            lt, rc = entry.get("latest_traffic_at"), entry.get("report_created_at")
+            if lt is not None and rc is not None:
+                try:
+                    if lt > rc:
+                        stale = True
+                except TypeError:
+                    pass
+        entry["report_stale"] = stale
+    return out
 
 
 async def _task_finding_counts(session: AsyncSession) -> dict[str, dict[str, int]]:
@@ -1370,7 +1440,8 @@ async def console_export_findings(
         q = q.where(Finding.task_id == task_id)
     rows = (await session.execute(q.order_by(Finding.created_at.desc()))).all()
     if format == "json":
-        payload = [_console_finding_dict(f, r, t, include_report=True) for f, r, t in rows]
+        ev_meta = await _finding_evidence_meta(session)
+        payload = [_console_finding_dict(f, r, t, include_report=True, evidence_meta=ev_meta.get(f.id)) for f, r, t in rows]
         return Response(
             json.dumps(payload, ensure_ascii=False, indent=2),
             media_type="application/json; charset=utf-8",
@@ -1423,12 +1494,13 @@ async def console_list_findings(
         )
     ).all()
     tf_counts = await _finding_traffic_counts(session)
+    ev_meta = await _finding_evidence_meta(session)
     tid = task_id or task
     items: list[dict[str, Any]] = []
     for f, r, t in rows:
         if tid and tid != "all" and f.task_id != tid:
             continue
-        item = _console_finding_dict(f, r, t, traffic_count=tf_counts.get(f.id, 0))
+        item = _console_finding_dict(f, r, t, traffic_count=tf_counts.get(f.id, 0), evidence_meta=ev_meta.get(f.id))
         if severity and severity != "all" and item["severity"] != severity:
             continue
         if status and status != "all" and item["status"] != status:
@@ -1461,7 +1533,8 @@ async def console_get_finding(finding_id: str, session: AsyncSession = Depends(g
     tf_cnt = (
         await session.execute(select(func.count()).select_from(FusionTraffic).where(FusionTraffic.finding_id == finding_id))
     ).scalar() or 0
-    return _console_finding_dict(f, r, t, traffic_count=tf_cnt, include_report=True)
+    ev_meta = await _finding_evidence_meta(session)
+    return _console_finding_dict(f, r, t, traffic_count=tf_cnt, include_report=True, evidence_meta=ev_meta.get(finding_id))
 
 
 @router.patch("/exploration/findings/{finding_id}")
@@ -1757,15 +1830,67 @@ async def console_markdown_report(task: str = "", session: AsyncSession = Depend
 
 @router.get("/report/export")
 async def console_task_docx_report(task: str = "", session: AsyncSession = Depends(get_session)):
+    task_row = await session.get(Task, task) if task else None
     q = select(Finding).where(Finding.status != "superseded")
     if task:
         q = q.where(Finding.task_id == task)
-    f = (await session.execute(q.order_by(Finding.created_at.desc()).limit(1))).scalar_one_or_none()
-    if f is None:
-        model = docx_report.build_report_model({"title": "渗透测试汇总报告", "vuln_type": "summary", "severity_claimed": "info", "target_url": "-", "owner": "Riddle", "description": "当前任务暂无漏洞发现"}, None, {}, [], {"org": "Riddle"})
-        data = docx_report.build_public_docx_bytes(model)
-        return Response(data, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document", headers={"Content-Disposition": 'attachment; filename="riddle-report.docx"'})
-    return await console_export_finding_docx(f.id, session)
+    rows = (await session.execute(q.order_by(Finding.created_at.desc()).limit(200))).scalars().all()
+    fids = [f.id for f in rows]
+    reviews: dict[str, Review] = {}
+    traffic_by_f: dict[str, list[dict[str, Any]]] = {}
+    if fids:
+        for rv in (await session.execute(select(Review).where(Review.finding_id.in_(fids)))).scalars().all():
+            reviews[rv.finding_id] = rv
+        for tf in (await session.execute(select(FusionTraffic).where(FusionTraffic.finding_id.in_(fids)))).scalars().all():
+            traffic_by_f.setdefault(tf.finding_id, []).append({
+                "id": tf.id, "role": tf.role, "method": tf.method, "url": tf.url,
+                "status_code": tf.status_code, "body_sha256": tf.body_sha256,
+                "body": tf.body or "", "notes": tf.notes or "",
+            })
+    finding_dicts: list[dict[str, Any]] = []
+    for f in rows:
+        rv = reviews.get(f.id)
+        finding_dicts.append({
+            "id": f.id,
+            "title": f.title,
+            "vuln_type": f.vuln_type,
+            "severity": _map_severity((rv.user_severity if rv else None) or (rv.severity_final if rv else None) or f.severity_claimed),
+            "severity_claimed": f.severity_claimed,
+            "status": f.status,
+            "target_url": f.target_url,
+            "owner": f.owner,
+            "description": f.description,
+            "poc": f.poc,
+            "raw_request": f.raw_request,
+            "raw_response": f.raw_response,
+            "evidence": f.evidence or {},
+            "review_verdict": (rv.verdict if rv else "") or "待复审",
+            "traffic": traffic_by_f.get(f.id, []),
+        })
+    goals_eval: dict[str, Any] = {}
+    if task:
+        goal_rows = (await session.execute(select(FusionGoal).where(FusionGoal.task_id == task))).scalars().all()
+        if goal_rows:
+            gdicts = [{"id": g.goal_key, "title": g.title, "criteria": g.criteria, "kind": g.kind,
+                       "match": g.match_terms or [], "status": g.status, "evidence_ref": g.evidence_ref} for g in goal_rows]
+            goals_eval = goal_gate.evaluate(gdicts, finding_dicts)
+    meta_org = (task_row.name if task_row else "") or (finding_dicts[0]["owner"] if finding_dicts else "") or "Riddle"
+    model = docx_report.build_task_report_model(
+        {
+            "name": (task_row.name if task_row else "渗透测试汇总报告"),
+            "status": (task_row.status if task_row else ""),
+            "owner": next((f.owner for f in rows if f.owner), "") or meta_org,
+        },
+        finding_dicts,
+        goals_eval,
+        {"org": next((f.owner for f in rows if f.owner), "") or "—", "subtitle": "安全测试汇总报告"},
+    )
+    data = docx_report.build_task_docx_bytes(model)
+    return Response(
+        data,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": 'attachment; filename="riddle-task-report.docx"'},
+    )
 
 
 # ---------------------------------------------------------------------------

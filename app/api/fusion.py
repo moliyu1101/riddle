@@ -318,6 +318,7 @@ class TrafficBindReq(BaseModel):
     finding_id: str
     traffic_ids: list[str] = Field(default_factory=list)
     role: str = "supporting"
+    note: str = ""
 
 
 def _overlay() -> dict:
@@ -349,8 +350,11 @@ def _traffic_dict(row: FusionTraffic) -> dict:
     notes = row.notes or ""
     return {"id": row.id, "role": row.role, "method": row.method, "url": row.url,
             "status_code": row.status_code, "request_head": row.request_head,
-            "response_head": row.response_head, "body_sha256": row.body_sha256,
+            "response_head": row.response_head, "body": row.body or "",
+            "body_len": int(row.body_len or len(row.body or "")),
+            "body_sha256": row.body_sha256,
             "notes": notes, "has_passive_alert": "被动敏感命中" in notes,
+            "evidence_version": int(row.evidence_version or 0),
             "finding_id": row.finding_id, "created_at": to_cst_iso(row.created_at)}
 
 
@@ -525,12 +529,17 @@ async def traffic_bind(req: TrafficBindReq, session: AsyncSession = Depends(get_
     if not exists:
         raise HTTPException(status_code=404, detail="漏洞不存在")
     role = req.role if req.role in traffic_ledger.ROLES else "supporting"
+    note = str(req.note or "").strip()[:300]
     updated = 0
     for tid in req.traffic_ids:
         row = (await session.execute(select(FusionTraffic).where(FusionTraffic.id == tid))).scalar_one_or_none()
         if row:
             row.finding_id = req.finding_id
             row.role = role
+            if note:
+                prev = (row.notes or "").strip()
+                row.notes = (f"{prev} | 绑定备注: {note}" if prev else f"绑定备注: {note}")[:2000]
+            row.evidence_version = int(row.evidence_version or 0) + 1
             updated += 1
     await session.commit()
     return {"ok": True, "updated": updated, "role": role}
@@ -584,6 +593,74 @@ async def report_docx(finding_id: str, session: AsyncSession = Depends(get_sessi
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={"Content-Disposition": f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quoted}'},
     )
+
+
+@router.get("/report/task/{task_id}/model")
+async def report_task_model(task_id: str, session: AsyncSession = Depends(get_session)):
+    _require("report")
+    model, _ = await _build_task_report_model(session, task_id)
+    return {"task_id": task_id, "model": model}
+
+
+@router.get("/report/task/{task_id}/docx")
+async def report_task_docx(task_id: str, session: AsyncSession = Depends(get_session)):
+    _require("report")
+    model, _ = await _build_task_report_model(session, task_id)
+    data = docx_report.build_task_docx_bytes(model)
+    from urllib.parse import quote
+
+    ascii_name = f"riddle-task-report-{task_id[:8]}.docx"
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in model["title"])[:40].strip("_") or "task"
+    quoted = quote(f"riddle_{safe}.docx")
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quoted}'},
+    )
+
+
+async def _build_task_report_model(session: AsyncSession, task_id: str) -> tuple[dict, Task | None]:
+    task = await session.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    findings = (await session.execute(
+        select(Finding).where(Finding.task_id == task_id, Finding.status != "superseded")
+        .order_by(Finding.created_at.asc())
+    )).scalars().all()
+    reviews = {
+        rv.finding_id: rv
+        for rv in (await session.execute(
+            select(Review).where(Review.finding_id.in_([f.id for f in findings] or [""]))
+        )).scalars().all()
+    } if findings else {}
+    traffic_by_f: dict[str, list[dict]] = {}
+    if findings:
+        for tf in (await session.execute(
+            select(FusionTraffic).where(FusionTraffic.finding_id.in_([f.id for f in findings]))
+        )).scalars().all():
+            traffic_by_f.setdefault(tf.finding_id, []).append(_traffic_dict(tf))
+    finding_dicts: list[dict] = []
+    for f in findings:
+        rv = reviews.get(f.id)
+        item = _finding_to_dict(f)
+        item.update({
+            "severity": (rv.severity_final if rv and rv.severity_final else f.severity_claimed),
+            "status": f.status,
+            "review_verdict": (rv.verdict if rv else "") or "待复审",
+            "traffic": traffic_by_f.get(f.id, []),
+        })
+        finding_dicts.append(item)
+    goals = (await session.execute(select(FusionGoal).where(FusionGoal.task_id == task_id))).scalars().all()
+    gdicts = [{"id": g.goal_key, "title": g.title, "criteria": g.criteria, "kind": g.kind,
+               "match": g.match_terms or [], "status": g.status, "evidence_ref": g.evidence_ref} for g in goals]
+    goals_eval = goal_gate.evaluate(gdicts, finding_dicts) if gdicts else {}
+    model = docx_report.build_task_report_model(
+        {"name": task.name or "渗透测试汇总报告", "status": task.status or "", "owner": task.name or ""},
+        finding_dicts,
+        goals_eval,
+        {"org": (task.name or "—")[:60], "subtitle": "安全测试汇总报告"},
+    )
+    return model, task
 
 
 # ===========================================================================

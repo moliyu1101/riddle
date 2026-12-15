@@ -14,12 +14,13 @@ class AlembicAlignTest(unittest.IsolatedAsyncioTestCase):
     async def test_stamp_head_then_upgrade_idempotent(self):
         """临时库：init_db → alembic_version=head；二次 init_db 幂等；upgrade 增量路径通。"""
         tmp = tempfile.mkdtemp(prefix="_mig_test_")
+        prev_db_path = os.environ.get("DB_PATH")
         os.environ["DB_PATH"] = str(Path(tmp) / "riddle.db")
+        import importlib
+
+        from app.db import session as dbmod
         try:
             # 隔离环境：重新加载模块使其按临时 DB_PATH 建引擎
-            import importlib
-
-            from app.db import session as dbmod
             importlib.reload(dbmod)
             await dbmod.init_db()
 
@@ -44,7 +45,17 @@ class AlembicAlignTest(unittest.IsolatedAsyncioTestCase):
                 ver = (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar()
             self.assertEqual(ver, head)
         finally:
-            os.environ.pop("DB_PATH", None)
+            # 恢复全局会话模块：否则 get_session 仍指向临时库，
+            # 而直接 import SessionLocal 的路由指向原库，后续 API 测试出现「库分裂」404。
+            if prev_db_path is not None:
+                os.environ["DB_PATH"] = prev_db_path
+            else:
+                os.environ.pop("DB_PATH", None)
+            try:
+                await dbmod.engine.dispose()
+            except Exception:
+                pass
+            importlib.reload(dbmod)
             import shutil
             shutil.rmtree(tmp, ignore_errors=True)
 
