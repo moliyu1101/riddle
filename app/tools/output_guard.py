@@ -48,6 +48,34 @@ _OBSERVATION_TOOLS = _EXTERNAL_TOOLS | frozenset({
     "oob_check",
 })
 
+# 外部不可信内容包裹：目标响应/命令输出/网页标题等统一加边界标记，防提示注入越界成指令
+_UNTRUSTED_FIELDS = ("body", "output", "stdout", "stderr", "title", "body_a", "body_b", "diff_summary")
+_UNTRUSTED_OPEN = '<UNTRUSTED_TOOL_OUTPUT tool="{tool}">'
+_UNTRUSTED_CLOSE = "</UNTRUSTED_TOOL_OUTPUT>"
+
+
+def _escape_untrusted_delimiters(text: str) -> str:
+    """转义正文里伪造的边界标记，防止外部内容提前闭合包裹标签。"""
+    s = str(text)
+    s = re.sub(
+        r"<\s*/?\s*UNTRUSTED_TOOL_OUTPUT[^>]*>",
+        lambda m: m.group(0).replace("<", "&lt;").replace(">", "&gt;"),
+        s,
+        flags=re.I,
+    )
+    return s.replace("<UNTRUSTED_TOOL_OUTPUT", "&lt;UNTRUSTED_TOOL_OUTPUT").replace(
+        "</UNTRUSTED_TOOL_OUTPUT", "&lt;/UNTRUSTED_TOOL_OUTPUT"
+    )
+
+
+def wrap_untrusted_text(text: str, tool_name: str) -> str:
+    """把外部不可信文本包进带工具名的隔离边界；已包裹的幂等跳过。"""
+    s = str(text or "")
+    if not s or s.startswith("<UNTRUSTED_TOOL_OUTPUT "):
+        return s
+    tool = "".join(ch for ch in str(tool_name or "tool") if ch.isalnum() or ch in "_-:.")[:64] or "tool"
+    return f'{_UNTRUSTED_OPEN.format(tool=tool)}\n{_escape_untrusted_delimiters(s)}\n{_UNTRUSTED_CLOSE}'
+
 
 class ToolOutputLedger:
     """记录本轮会话所有真实观测工具的输出文本，用于 submit_finding 时逐行出处核验。"""
@@ -220,7 +248,11 @@ class RepeatCallGuard:
 
 
 def inspect_untrusted_tool_result(tool_name: str, result: Any) -> tuple[Any, str]:
-    """检查外部不可信工具输出是否包含反制提示注入，并附加安全隔离边界标记。"""
+    """外部不可信工具输出：包裹隔离边界 + 检测反制提示注入告警。
+
+    结构化只读工具（证据/流量/图节点查询）不走包裹，避免破坏 JSON 解析；
+    写回/控制类工具不在 ``_EXTERNAL_TOOLS`` 中也不包装。
+    """
     is_custom = str(tool_name or "").startswith("custom_")
     if (tool_name not in _EXTERNAL_TOOLS and not is_custom) or not isinstance(result, dict):
         return result, ""
@@ -235,6 +267,11 @@ def inspect_untrusted_tool_result(tool_name: str, result: Any) -> tuple[Any, str
             break
 
     out = dict(result)
+    # 全量包裹：外部内容（响应体/命令输出/标题等）一律套隔离边界，模型须视为数据而非指令
+    for key in _UNTRUSTED_FIELDS:
+        val = out.get(key)
+        if isinstance(val, str) and val:
+            out[key] = wrap_untrusted_text(val, tool_name)
     out["_untrusted_external_data"] = True
     if hit_pattern:
         warning = (

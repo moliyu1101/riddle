@@ -430,21 +430,31 @@ class ToolExecutor:
         except CommandBlocked as e:
             return {"ok": False, "blocked": True, "error": str(e)}
 
-        # 融合层三层命令拦截旁路登记：把上下文敏感或边界变更命令记入审批台账；
-        # 若操作已被人工审批台账显式拒绝，则直接拦阻，保持默认对存量测试无侵入。
+        # 融合层三层命令拦截：记录审批台账；judge 层优先交窄视野 LLM 裁判（无模型通道时退回启发式），
+        # 裁判拒绝或人工拒绝均直接阻执行。ask 层待人工审批期间保留原有“未勾选即放行”的兼容语义。
         try:
             from app.fusion import intercept as fusion_intercept
 
+            if not hasattr(self, "_llm_judge_built"):
+                self._llm_judge_built = True
+                try:
+                    self._llm_judge = fusion_intercept.build_llm_judge(None, role="judge")
+                except Exception:
+                    self._llm_judge = None
             ic = fusion_intercept.evaluate_command(
                 command,
                 tool="run_shell",
                 cwd=str(self._shell_cwd),
                 src_type="enterprise" if self.enterprise else "edusrc",
+                task_id=self.task_id,
                 forbidden_ops=self._forbidden_ops,
+                llm_judge=getattr(self, "_llm_judge", None),
                 record=True,
             )
             if ic.get("rule") == "manual_decision" and ic.get("approval_status") == "denied":
                 return {"ok": False, "blocked": True, "error": f"人工审批台账已拒绝：{ic.get('reason')}"}
+            if ic.get("tier") == "judge" and ic.get("action") == "deny":
+                return {"ok": False, "blocked": True, "error": f"命令裁判拒绝执行：{ic.get('reason')}"}
         except Exception:
             pass
 
