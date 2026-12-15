@@ -2206,6 +2206,39 @@ class Worker:
             self._emit("tool_protocol_enumerate", round=rnd, host=phost[:120], service=psvc[:32])
             return self.executor.protocol_enumerate(host=phost, service=psvc, port=pport)
 
+        if name == "active_protocol_enum":
+            self._mark_tool_used(name, rnd)
+            ahost = (args.get("host") or "").strip()
+            asvc = (args.get("service") or "").strip().lower()
+            if not ahost or not asvc:
+                return self._tool_arg_error("active_protocol_enum", "host/service", "必须传入 host 与 service。")
+            try:
+                aport = int(args.get("port") or 0)
+            except (TypeError, ValueError):
+                aport = 0
+            self._emit("tool_active_protocol_enum", round=rnd, host=ahost[:120], service=asvc[:32])
+            return self.executor.active_protocol_enum(
+                host=ahost, service=asvc, username=str(args.get("username") or ""),
+                password=str(args.get("password") or ""), database=str(args.get("database") or ""), port=aport,
+            )
+
+        if name == "ssh_exec":
+            self._mark_tool_used(name, rnd)
+            shost = (args.get("host") or "").strip()
+            suser = (args.get("username") or "").strip()
+            if not shost or not suser:
+                return self._tool_arg_error("ssh_exec", "host/username", "必须传入 host 与 username。")
+            try:
+                sport = int(args.get("port") or 22)
+            except (TypeError, ValueError):
+                sport = 22
+            self._emit("tool_ssh_exec", round=rnd, host=shost[:120], username=suser[:60])
+            return self.executor.ssh_exec(
+                host=shost, username=suser, password=str(args.get("password") or ""),
+                key_path=str(args.get("key_path") or ""), command=str(args.get("command") or "id"),
+                port=sport, confirm=bool(args.get("confirm")),
+            )
+
         if name == "audit_ad_domain":
             self._mark_tool_used(name, rnd)
             host = (args.get("host") or "").strip()

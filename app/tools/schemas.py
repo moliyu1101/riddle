@@ -1013,6 +1013,45 @@ SESSION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "active_protocol_enum",
+            "description": "使用已获取凭据对数据库/中间件执行认证态只读枚举（redis: INFO/SCAN/GET 样本；mysql/postgresql: 版本/库/表；mongodb: 库/集合；ldap: 绑定后目录对象抽样）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "host": {"type": "string", "description": "目标主机名或 IP"},
+                    "service": {"type": "string", "description": "服务类型：redis/mysql/postgresql/mongodb/ldap"},
+                    "port": {"type": "integer", "description": "可选端口"},
+                    "username": {"type": "string", "description": "用户名（可选）"},
+                    "password": {"type": "string", "description": "口令（可选，不落日志不回显）"},
+                    "database": {"type": "string", "description": "可选库名 / LDAP base DN"},
+                },
+                "required": ["host", "service"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "ssh_exec",
+            "description": "使用凭据 SSH 登录目标并执行单条命令并回显 stdout/stderr（主动操作，必须显式 confirm=true 确认）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "host": {"type": "string", "description": "目标主机名或 IP"},
+                    "port": {"type": "integer", "description": "SSH 端口，默认 22"},
+                    "username": {"type": "string", "description": "SSH 用户名"},
+                    "password": {"type": "string", "description": "SSH 口令（可选）"},
+                    "key_path": {"type": "string", "description": "私钥路径（可选）"},
+                    "command": {"type": "string", "description": "要执行的命令（默认 id）"},
+                    "confirm": {"type": "boolean", "description": "主动命令执行确认开关，必须为 true"},
+                },
+                "required": ["host", "username"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "audit_ad_domain",
             "description": "对 Windows AD 域控主机执行只读探测：常见 AD 端口连通性、LDAP 匿名绑定是否成功、是否疑似域控。",
             "parameters": {

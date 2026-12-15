@@ -92,9 +92,11 @@ RUN set -eux; \
     apt-get purge -y unzip; rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY requirements.txt .
+COPY requirements.txt requirements-redteam.txt .
 # 国内网络优先清华 PyPI 镜像，提速并降低 install 失败率（HTTPS 证书正规，无需 trusted-host）
 RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt
+# 可选红队协议客户端驱动（数据库/LDAP/SSH）；失败不阻断构建，缺失时工具优雅降级
+RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements-redteam.txt \n    || echo "WARN: 可选红队协议驱动安装失败（pymysql/psycopg2-binary/pymongo/redis/ldap3/paramiko），相关主动客户端将优雅降级" >&2
 
 # 真实浏览器截图：playwright + chromium（无头）。--with-deps 自动装系统依赖；
 # 国内网络下载失败不阻断构建，但必须打出显著警告——截图功能缺失时

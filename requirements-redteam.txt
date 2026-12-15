@@ -1,0 +1,9 @@
+# 可选红队主动协议客户端驱动（认证态数据库/LDAP/SSH 枚举与执行）
+# 未安装时对应 active_protocol_enum / ssh_exec 工具会优雅返回 driver_missing，
+# 不影响平台其余只读能力。
+pymysql>=1.0.0
+psycopg2-binary>=2.9.0
+pymongo>=4.0.0
+redis>=5.0.0
+ldap3>=2.9.0
+paramiko>=3.0.0

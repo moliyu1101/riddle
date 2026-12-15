@@ -2027,6 +2027,39 @@ class ToolExecutor:
 
         return audit_firmware_file(firmware_path, vendor_hint=vendor, model_hint=model)
 
+    def active_protocol_enum(
+        self, host: str, service: str, username: str = "", password: str = "",
+        database: str = "", port: int = 0,
+    ) -> dict[str, Any]:
+        from app.tools.active_clients import active_protocol_enum as _fn
+
+        return _fn(
+            service, host, port=port, username=username, password=password, database=database,
+            program_profile=self.program_profile, task_id=self.task_id,
+        )
+
+    def ssh_exec(
+        self, host: str, username: str, password: str = "", key_path: str = "",
+        command: str = "id", port: int = 22, confirm: bool = False,
+    ) -> dict[str, Any]:
+        from app.tools.active_clients import ssh_exec_command
+
+        try:
+            from app.tools.program_profile import enforce_http_profile
+
+            allowed, reason, _ = enforce_http_profile(
+                self.program_profile, task_id=self.task_id, method="GET", url=f"http://{host}:{port or 22}/",
+                apply_throttle=True,
+            )
+            if not allowed:
+                return {"ok": False, "blocked": True, "program_profile_blocked": True, "error": reason}
+        except Exception:
+            pass
+        return ssh_exec_command(
+            host, port=port or 22, username=username, password=password, key_path=key_path,
+            command=command, confirm=confirm,
+        )
+
     def protocol_enumerate(self, host: str, service: str, port: int = 0) -> dict[str, Any]:
         from app.tools.protocol_clients import enumerate_service
 

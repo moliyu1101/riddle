@@ -40,6 +40,8 @@ _EXTERNAL_TOOLS = frozenset({
     "audit_k8s_cluster",
     "audit_ad_domain",
     "protocol_enumerate",
+    "active_protocol_enum",
+    "ssh_exec",
 })
 
 _OBSERVATION_TOOLS = _EXTERNAL_TOOLS | frozenset({
