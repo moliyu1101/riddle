@@ -695,6 +695,19 @@ class Worker:
                     )
                 except Exception:
                     pass
+                self._all_tools_cache = list(tools)
+                try:
+                    from app.agents.tool_visibility import apply_tool_visibility
+
+                    _intent_ctx = getattr(self, "intent_context", None)
+                    _intent_title = str((_intent_ctx or {}).get("title") or "") if isinstance(_intent_ctx, dict) else ""
+                    _meta = getattr(self, "target_meta", None) or {}
+                    _vq = " ".join(
+                        x for x in (str(self.target or ""), _intent_title, str(_meta.get("priority_reason") or "")) if x
+                    )
+                    tools = apply_tool_visibility(tools, query_text=_vq, unlocked=getattr(self, "_unlocked_tools", None))
+                except Exception:
+                    pass
                 send_messages = compact_messages(messages, rounds)
                 prof_brief = ""
                 try:
@@ -2192,6 +2205,26 @@ class Worker:
                 return self._tool_arg_error("audit_k8s_cluster", "api_url", "必须传入 K8s API 地址 api_url。")
             self._emit("tool_k8s_audit", round=rnd, api_url=api_url[:160])
             return self.executor.audit_k8s_cluster(api_url=api_url, token=(args.get("token") or "").strip())
+
+        if name == "search_tools":
+            self._mark_tool_used(name, rnd)
+            q = str(args.get("query") or "").strip()
+            try:
+                from app.agents.tool_visibility import search_tools as _search_tools
+
+                res = _search_tools(getattr(self, "_all_tools_cache", None) or [], q)
+            except Exception as exc:  # noqa: BLE001
+                res = {"ok": False, "error": str(exc)[:200], "matched": [], "count": 0}
+            unlocked = getattr(self, "_unlocked_tools", None)
+            if unlocked is None:
+                unlocked = set()
+                self._unlocked_tools = unlocked
+            for item in res.get("matched") or []:
+                n = str(item.get("name") or "")
+                if n:
+                    unlocked.add(n)
+            self._emit("tool_search", round=rnd, query=q[:80], matched=res.get("count", 0))
+            return res
 
         if name == "honeypot_risk_check":
             self._mark_tool_used(name, rnd)
