@@ -391,6 +391,30 @@ class ToolExecutor:
                     break
         return "\n".join(keep)
 
+    def _subproc_egress_env(self) -> tuple[bool, dict[str, str], str]:
+        """返回 (ok, env_overrides, error)。Egress Guard 激活时 fail-closed：代理不可用则阻断子进程。"""
+        from app.tools.egress_guard import egress_guard_active
+
+        prof = self.program_profile or {}
+        guard_on = egress_guard_active(prof)
+        need_proxy = bool(prof.get("subprocess_proxy")) or os.environ.get("RIDDLE_SUBPROCESS_PROXY") == "1" or guard_on
+        if not need_proxy:
+            return True, {}, ""
+        try:
+            if getattr(self, "_subproc_proxy", None) is None:
+                from app.fusion.local_http_proxy import SubprocessRecordingProxy
+
+                self._subproc_proxy = SubprocessRecordingProxy(
+                    task_id=self.task_id,
+                    program_profile=prof,
+                    db_path=getattr(self, "db_path_override", None),
+                )
+            return True, self._subproc_proxy.env_overrides(), ""
+        except Exception as exc:  # noqa: BLE001
+            if guard_on:
+                return False, {}, f"Egress Guard fail-closed：子进程记录代理启动失败，已阻断子进程出网：{exc}"
+            return True, {}, ""
+
     @traced("riddle.tool.run_shell")
     def run_shell(
         self,
@@ -475,19 +499,11 @@ class ToolExecutor:
 
             shell_env = sanitized_subprocess_env(self.program_profile)
             shell_env.update(self._shell_env)
-            if (self.program_profile or {}).get("subprocess_proxy") or os.environ.get("RIDDLE_SUBPROCESS_PROXY") == "1":
-                try:
-                    if getattr(self, "_subproc_proxy", None) is None:
-                        from app.fusion.local_http_proxy import SubprocessRecordingProxy
-
-                        self._subproc_proxy = SubprocessRecordingProxy(
-                            task_id=self.task_id,
-                            program_profile=self.program_profile,
-                            db_path=getattr(self, "db_path_override", None),
-                        )
-                    shell_env.update(self._subproc_proxy.env_overrides())
-                except Exception:
-                    pass
+            eg_ok, eg_env, eg_err = self._subproc_egress_env()
+            if not eg_ok:
+                return {"ok": False, "blocked": True, "egress_guard_blocked": True, "error": eg_err}
+            if eg_env:
+                shell_env.update(eg_env)
             proc = subprocess.Popen(
                 command,
                 shell=True,
@@ -1846,6 +1862,12 @@ class ToolExecutor:
     def job_start(self, command: str, label: str = "", timeout: int = 300) -> dict[str, Any]:
         from app.tools.job_manager import job_pool
 
+        eg_ok, eg_env, eg_err = self._subproc_egress_env()
+        if not eg_ok:
+            return {"ok": False, "blocked": True, "egress_guard_blocked": True, "error": eg_err}
+        job_env = dict(self._shell_env)
+        if eg_env:
+            job_env.update(eg_env)
         res = job_pool.start_job(
             command,
             cwd=self._shell_cwd,
@@ -1854,7 +1876,7 @@ class ToolExecutor:
             timeout=timeout,
             enterprise=self.enterprise,
             forbidden_ops=self._forbidden_ops,
-            env=self._shell_env,
+            env=job_env,
         )
         if res.get("ok") and res.get("job_id"):
             self._spawned_job_ids.add(str(res["job_id"]))

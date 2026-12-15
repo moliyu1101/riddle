@@ -274,3 +274,10 @@ async def get_opsec_cleanup(task_id: str, request: Request):
     from app.tools.opsec import cleanup_checklist
 
     return {"ok": True, **cleanup_checklist(task_id=task_id)}
+
+
+@router.get("/egress/guard")
+async def get_egress_guard_status(request: Request):
+    from app.tools.egress_guard import egress_guard_status
+
+    return {"ok": True, **egress_guard_status({})}

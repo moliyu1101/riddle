@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -185,6 +186,63 @@ class SubprocessRecordingProxy:
             do_HEAD = _handle_forward
             do_OPTIONS = _handle_forward
 
+            def do_CONNECT(self) -> None:  # noqa: N802 - HTTPS tunnel host-level guard
+                host_port = (self.path or "").strip()
+                host = host_port.split(":", 1)[0]
+                try:
+                    port = int(host_port.rsplit(":", 1)[1]) if ":" in host_port else 443
+                except ValueError:
+                    port = 443
+                probe_url = f"https://{host}:{port}/"
+                try:
+                    if not outer.allow_loopback_for_test:
+                        assert_safe_outbound_url(probe_url)
+                except Exception as exc:
+                    self._reply_error(403, f"Subprocess Proxy NetGuard Blocked: {exc}")
+                    return
+                allowed, block_reason, _ = enforce_http_profile(
+                    outer.program_profile, task_id=outer.task_id, method="GET", url=probe_url,
+                )
+                if not allowed:
+                    self._reply_error(403, block_reason)
+                    return
+                try:
+                    upstream = socket.create_connection((host, port), timeout=10.0)
+                except Exception as exc:
+                    self._reply_error(502, f"Upstream CONNECT failed: {exc}")
+                    return
+                self.wfile.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                self.wfile.flush()
+                client = self.connection
+
+                def _pipe(src: socket.socket, dst: socket.socket) -> None:
+                    try:
+                        while True:
+                            data = src.recv(8192)
+                            if not data:
+                                break
+                            dst.sendall(data)
+                    except Exception:
+                        pass
+                    finally:
+                        try:
+                            dst.shutdown(socket.SHUT_WR)
+                        except Exception:
+                            pass
+
+                t1 = threading.Thread(target=_pipe, args=(client, upstream), daemon=True)
+                t2 = threading.Thread(target=_pipe, args=(upstream, client), daemon=True)
+                t1.start()
+                t2.start()
+                t1.join()
+                t2.join()
+                try:
+                    upstream.close()
+                except Exception:
+                    pass
+                with outer._lock:
+                    outer.captured_count += 1
+
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), _ProxyHandler)
         port = self._httpd.server_address[1]
         self.proxy_url = f"http://127.0.0.1:{port}"
@@ -197,6 +255,10 @@ class SubprocessRecordingProxy:
         return {
             "HTTP_PROXY": url,
             "http_proxy": url,
+            "HTTPS_PROXY": url,
+            "https_proxy": url,
+            "ALL_PROXY": url,
+            "all_proxy": url,
             "NO_PROXY": "127.0.0.1,localhost",
             "no_proxy": "127.0.0.1,localhost",
         }
