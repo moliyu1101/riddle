@@ -2090,6 +2090,11 @@ class ToolExecutor:
             command=command, confirm=confirm,
         )
 
+    def honeypot_risk_check(self, signals: dict[str, Any]) -> dict[str, Any]:
+        from app.tools.honeyguard import evaluate_honeypot_risk
+
+        return evaluate_honeypot_risk(signals)
+
     def protocol_enumerate(self, host: str, service: str, port: int = 0) -> dict[str, Any]:
         from app.tools.protocol_clients import enumerate_service
 

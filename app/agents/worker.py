@@ -2193,6 +2193,12 @@ class Worker:
             self._emit("tool_k8s_audit", round=rnd, api_url=api_url[:160])
             return self.executor.audit_k8s_cluster(api_url=api_url, token=(args.get("token") or "").strip())
 
+        if name == "honeypot_risk_check":
+            self._mark_tool_used(name, rnd)
+            sigs = args.get("signals") if isinstance(args.get("signals"), dict) else args
+            self._emit("tool_honeypot_check", round=rnd)
+            return self.executor.honeypot_risk_check(sigs)
+
         if name == "protocol_enumerate":
             self._mark_tool_used(name, rnd)
             phost = (args.get("host") or "").strip()

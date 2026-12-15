@@ -997,6 +997,23 @@ SESSION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "honeypot_risk_check",
+            "description": "根据观测信号评估目标是否为蜜罐/tarpit（响应超时、响应体高度重复、异常凭据被接受、端口泛滥、Banner 复用等），返回风险分与停手建议。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "signals": {
+                        "type": "object",
+                        "description": "观测信号：avg_response_sec/timeout_ratio/probe_count/unique_bodies/status_codes/invalid_cred_successes/open_port_count/same_banner_multi_service/headers_mismatch",
+                    },
+                },
+                "required": ["signals"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "protocol_enumerate",
             "description": "对中间件服务执行只读结构化枚举（redis: INFO/SCAN/DBSIZE；memcached: stats；zookeeper: 4lw；kafka: Metadata 抓 broker/topic；mqtt: 匿名连接并订阅样例消息；soap: WSDL 操作；elasticsearch: _cat 索引/节点；docker_api: 版本与容器列表）。",
             "parameters": {
