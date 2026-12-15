@@ -36,6 +36,24 @@ _CLI_CHECKS: tuple[tuple[str, str, str, tuple[str, ...], str, str], ...] = (
     ("redis_cli", "redis-cli", "中间件诊断客户端", ("redis-cli",), "--version", "Redis 鉴权配置核验"),
     ("mysql_cli", "mysql", "中间件诊断客户端", ("mysql",), "--version", "MySQL 协议连通核验"),
     ("psql_cli", "psql", "中间件诊断客户端", ("psql",), "--version", "PostgreSQL 协议连通核验"),
+    ("socat", "socat", "红队与后渗透", ("socat",), "-V", "端口转发与隧道中继"),
+    ("chisel", "chisel", "红队与后渗透", ("chisel",), "--version", "HTTP 隧道与 SOCKS 代理"),
+    ("proxychains", "proxychains", "红队与后渗透", ("proxychains4", "proxychains", "proxychains-ng"), "--version", "经代理链执行工具"),
+    ("hydra", "hydra", "红队与后渗透", ("hydra",), "--version", "授权口令强度核验"),
+    ("hashcat", "hashcat", "红队与后渗透", ("hashcat",), "--version", "离线哈希强度核验"),
+    ("netexec", "netexec (nxc)", "红队与后渗透", ("nxc", "netexec"), "--version", "SMB/LDAP/WinRM 域内枚举"),
+    ("evil_winrm", "evil-winrm", "红队与后渗透", ("evil-winrm",), "--version", "WinRM 远程会话"),
+    ("certipy", "certipy", "红队与后渗透", ("certipy", "certipy-ad"), "--version", "ADCS 证书服务枚举"),
+    ("kerbrute", "kerbrute", "红队与后渗透", ("kerbrute",), "version", "Kerberos 用户枚举"),
+    ("bloodhound", "bloodhound-python", "红队与后渗透", ("bloodhound-python",), "--version", "域内 ACL 关系采集"),
+    ("aircrack", "aircrack-ng", "红队与后渗透", ("aircrack-ng",), "--help", "授权无线安全评估"),
+    ("snmpwalk", "snmpwalk", "红队与后渗透", ("snmpwalk",), "--version", "SNMP 只读信息枚举"),
+    ("mosquitto_sub", "mosquitto_sub", "红队与后渗透", ("mosquitto_sub",), "--help", "MQTT 只读主题订阅核验"),
+    ("binwalk", "binwalk", "红队与后渗透", ("binwalk",), "--help", "固件镜像提取与识别"),
+    ("adb", "adb", "红队与后渗透", ("adb",), "version", "Android 设备调试桥"),
+    ("frida", "frida", "红队与后渗透", ("frida",), "--version", "移动端动态插桩"),
+    ("slither", "slither", "红队与后渗透", ("slither",), "--version", "智能合约静态分析"),
+    ("cast", "cast (foundry)", "红队与后渗透", ("cast",), "--version", "链上只读查询与解码"),
 )
 
 _PY_CHECKS: tuple[tuple[str, str, str], ...] = (
@@ -44,6 +62,14 @@ _PY_CHECKS: tuple[tuple[str, str, str], ...] = (
     ("docx", "python-docx", "企业级公文 Word 交付报告生成"),
     ("sqlalchemy", "SQLAlchemy", "双图资产真值库与探索意图状态机持久化"),
     ("cryptography", "cryptography", "TLS 证书解析与加密凭据处理"),
+    ("pymysql", "pymysql（可选）", "MySQL 认证态只读枚举客户端"),
+    ("psycopg2", "psycopg2（可选）", "PostgreSQL 认证态只读枚举客户端"),
+    ("pymongo", "pymongo（可选）", "MongoDB 认证态只读枚举客户端"),
+    ("redis", "redis（可选）", "Redis 认证态 INFO/SCAN/GET 枚举"),
+    ("ldap3", "ldap3（可选）", "LDAP 绑定与目录对象抽样"),
+    ("paramiko", "paramiko（可选）", "SSH 登录与命令执行"),
+    ("impacket", "impacket（可选）", "AD/Kerberos/SMB 协议工具库"),
+    ("pwn", "pwntools（可选）", "二进制利用脚本辅助"),
 )
 
 
