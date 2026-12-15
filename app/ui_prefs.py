@@ -19,6 +19,7 @@ _ALLOWED_SIGS = (
 
 DEFAULT_UI = {
     "theme": "dark",
+    "locale": "zh-CN",
     "accentHue": 330,
     "accent2Hue": 195,
     "glow": 1.0,
@@ -157,7 +158,11 @@ def normalize_ui(raw: Any, *, saved: bool | None = None) -> dict[str, Any]:
         mark = bool(src.get("saved"))
     elif src:
         mark = True
+    locale = str(src.get("locale") or DEFAULT_UI["locale"]).strip()
+    if locale not in ("zh-CN", "en", "ru", "ja", "ko"):
+        locale = "zh-CN"
     return {
+        "locale": locale,
         "theme": "light" if src.get("theme") == "light" else "dark",
         "accentHue": _clamp_hue(src.get("accentHue", src.get("accent_hue")), DEFAULT_UI["accentHue"]),
         "accent2Hue": _clamp_hue(src.get("accent2Hue", src.get("accent2_hue")), DEFAULT_UI["accent2Hue"]),
