@@ -22,9 +22,10 @@ def _clean_login_failures():
 
 def test_auth_status_reflects_real_initialization(monkeypatch):
     monkeypatch.setattr(console_compat, "auth_enabled", lambda: False)
-    assert __import__("asyncio").run(console_compat.console_auth_status()) == {"initialized": False}
+    assert __import__("asyncio").run(console_compat.console_auth_status())["initialized"] is False
     monkeypatch.setattr(console_compat, "auth_enabled", lambda: True)
-    assert __import__("asyncio").run(console_compat.console_auth_status()) == {"initialized": True}
+    st = __import__("asyncio").run(console_compat.console_auth_status())
+    assert st["initialized"] is True and "mfa_required" in st
 
 
 def test_init_password_validates_and_persists(monkeypatch):

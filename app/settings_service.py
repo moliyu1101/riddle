@@ -656,6 +656,8 @@ def public_settings_view() -> dict[str, Any]:
             "env_full": bool(os.environ.get("RIDDLE_API_TOKEN", "").strip()),
             "env_read": bool(os.environ.get("RIDDLE_READ_TOKEN", "").strip()),
             "env_observer": bool(os.environ.get("RIDDLE_OBSERVER_TOKEN", "").strip()),
+            "totp_enabled": bool(auth.get("totp_enabled")) and bool(auth.get("totp_secret")),
+            "totp_secret_set": bool(auth.get("totp_secret")),
         },
         "ui": public_ui(eff.get("ui")),
         "updated_at": _cache.get("updated_at"),

@@ -316,3 +316,20 @@ def record_credential_auth_sync(
     except Exception:
         pass
 
+
+def verify_totp(secret: str, code: str, *, timestamp: float | None = None, step: int = 30, digits: int = 6, window: int = 1) -> bool:
+    """校验 6 位 TOTP 验证码（允许前后 window 个时间步容差）。"""
+    import re as _re
+
+    clean = _re.sub(r"\D", "", str(code or ""))
+    if len(clean) != digits:
+        return False
+    now = float(timestamp if timestamp is not None else time.time())
+    for off in range(-int(window), int(window) + 1):
+        try:
+            cand = generate_totp(secret, timestamp=now + off * step, step=step, digits=digits)
+            if hmac.compare_digest(cand, clean):
+                return True
+        except Exception:
+            continue
+    return False

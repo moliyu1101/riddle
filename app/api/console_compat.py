@@ -358,14 +358,26 @@ async def console_version():
     return {"service": "riddle", "version": _read_version()}
 
 
+def _auth_totp_state() -> tuple[bool, str]:
+    try:
+        auth_cfg = effective_settings().get("auth") or {}
+    except Exception:
+        auth_cfg = {}
+    secret = str(auth_cfg.get("totp_secret") or "").strip()
+    enabled = bool(auth_cfg.get("totp_enabled")) and bool(secret)
+    return enabled, secret
+
+
 @router.get("/auth/status")
 async def console_auth_status():
-    return {"initialized": bool(auth_enabled())}
+    enabled, _ = _auth_totp_state()
+    return {"initialized": bool(auth_enabled()), "mfa_required": bool(enabled)}
 
 
 class LoginReq(BaseModel):
     username: str = ""
     password: str = ""
+    otp: str = ""
 
 
 # 登录失败限流：同一客户端 60 秒内失败 >= 5 次后短暂锁定（进程内轻量计数）
@@ -408,8 +420,19 @@ async def console_login(body: LoginReq, request: Request):
     if not pw or pw not in valid:
         _login_record_failure(key)
         raise HTTPException(status_code=401, detail="访问令牌错误")
+    mfa_enabled, mfa_secret = _auth_totp_state()
+    if mfa_enabled:
+        try:
+            from app.vault import verify_totp
+
+            otp_ok = verify_totp(mfa_secret, str(getattr(body, "otp", "") or ""))
+        except Exception:
+            otp_ok = False
+        if not otp_ok:
+            _login_record_failure(key)
+            raise HTTPException(status_code=401, detail="需要两步验证码（TOTP）或验证码错误")
     _login_failures.pop(key, None)
-    return {"token": pw}
+    return {"token": pw, "mfa_used": bool(mfa_enabled)}
 
 
 @router.post("/auth/init")
@@ -422,6 +445,50 @@ async def console_auth_init(body: dict[str, Any], session: AsyncSession = Depend
         raise HTTPException(status_code=400, detail="管理员口令长度至少 8 位")
     await update_settings(session, {"auth": {"full_token": pw}})
     return {"token": pw, "initialized": True}
+
+
+
+
+class MfaCodeReq(BaseModel):
+    code: str = ""
+
+
+@router.post("/auth/mfa/setup")
+async def console_mfa_setup(session: AsyncSession = Depends(get_session)):
+    """生成新的 TOTP 密钥（待 enable 确认后生效）；密钥可通过 otpauth URI 扫码导入。"""
+    import base64 as _b64
+    import secrets as _secrets
+    from urllib.parse import quote as _quote
+
+    secret = _b64.b32encode(_secrets.token_bytes(20)).decode("ascii").rstrip("=")
+    await update_settings(session, {"auth": {"totp_secret": secret, "totp_enabled": False}})
+    uri = f"otpauth://totp/{_quote('Riddle:admin')}?secret={secret}&issuer=Riddle&digits=6&period=30"
+    return {"ok": True, "secret": secret, "otpauth_uri": uri, "next": "请用验证器扫码后调用 /api/console/auth/mfa/enable 提交 6 位验证码完成启用"}
+
+
+@router.post("/auth/mfa/enable")
+async def console_mfa_enable(body: MfaCodeReq, session: AsyncSession = Depends(get_session)):
+    _enabled, secret = _auth_totp_state()
+    if not secret:
+        raise HTTPException(status_code=400, detail="请先调用 /api/console/auth/mfa/setup 生成 TOTP 密钥")
+    from app.vault import verify_totp
+
+    if not verify_totp(secret, body.code):
+        raise HTTPException(status_code=401, detail="TOTP 验证码错误")
+    await update_settings(session, {"auth": {"totp_enabled": True}})
+    return {"ok": True, "mfa_enabled": True}
+
+
+@router.post("/auth/mfa/disable")
+async def console_mfa_disable(body: MfaCodeReq, session: AsyncSession = Depends(get_session)):
+    enabled, secret = _auth_totp_state()
+    if enabled:
+        from app.vault import verify_totp
+
+        if not verify_totp(secret, body.code):
+            raise HTTPException(status_code=401, detail="TOTP 验证码错误")
+    await update_settings(session, {"auth": {"totp_enabled": False, "totp_secret": ""}})
+    return {"ok": True, "mfa_enabled": False}
 
 
 class ChangePwReq(BaseModel):
