@@ -301,3 +301,54 @@ async def post_toolchain_install(body: ToolInstallBody, request: Request):
     from app.tools.tool_installer import install_tool
 
     return await asyncio.to_thread(install_tool, body.item_id, confirm=body.confirm)
+
+
+class LlmQuotaBody(BaseModel):
+    id: str = ""
+    provider: str = "*"
+    model: str = "*"
+    window_hours: float = 24.0
+    max_tokens: int = 0
+    max_calls: int = 0
+    enabled: bool = True
+    note: str = ""
+
+
+@router.get("/llm/quotas")
+async def get_llm_quotas(request: Request):
+    from app.llm import quota as llm_quota
+
+    items = await asyncio.to_thread(llm_quota.list_quotas)
+    return {"ok": True, "items": items, "count": len(items)}
+
+
+@router.post("/llm/quotas")
+async def post_llm_quota(body: LlmQuotaBody, request: Request):
+    from app.llm import quota as llm_quota
+
+    return await asyncio.to_thread(
+        llm_quota.upsert_quota, quota_id=body.id, provider=body.provider, model=body.model,
+        window_hours=body.window_hours, max_tokens=body.max_tokens, max_calls=body.max_calls,
+        enabled=body.enabled, note=body.note,
+    )
+
+
+@router.delete("/llm/quotas/{quota_id}")
+async def delete_llm_quota(quota_id: str, request: Request):
+    from app.llm import quota as llm_quota
+
+    ok = await asyncio.to_thread(llm_quota.delete_quota, quota_id)
+    return {"ok": ok}
+
+
+@router.get("/llm/records")
+async def get_llm_records(
+    request: Request, task_id: str = "", provider: str = "", model: str = "",
+    limit: int = Query(default=50, ge=1, le=500),
+):
+    from app.llm import quota as llm_quota
+
+    items = await asyncio.to_thread(
+        llm_quota.list_records, task_id=task_id, provider=provider, model=model, limit=limit,
+    )
+    return {"ok": True, "items": items, "count": len(items)}

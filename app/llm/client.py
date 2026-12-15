@@ -1180,6 +1180,15 @@ class LLMClient:
         order = self._provider_order()
         for index, provider in enumerate(order):
             self._activate_provider(provider)
+            try:
+                from app.llm import quota as _llm_quota
+
+                _qchk = _llm_quota.check_quota(str(getattr(provider, "base_url", "") or ""), str(getattr(provider, "model", "") or ""))
+                if not _qchk.get("allowed", True):
+                    last_exc = LLMError("quota", f"LLM 配额已用尽：{_qchk.get('reason') or ''}")
+                    continue
+            except Exception:
+                pass
             can_try, slot_state = acquire_provider_slot(
                 provider.base_url,
                 provider.model,
@@ -1210,6 +1219,20 @@ class LLMClient:
                 return message
             except Exception as exc:
                 error = exc if isinstance(exc, LLMError) else _classify_error(exc)
+                try:
+                    from app.llm import quota as _llm_quota
+
+                    _llm_quota.record_call(
+                        self.usage_key,
+                        str(getattr(provider, "base_url", "") or ""),
+                        str(getattr(provider, "model", "") or ""),
+                        protocol=str(getattr(provider, "protocol", "") or ""),
+                        ok=False,
+                        status_code=int(getattr(error, "status", 0) or 0),
+                        error=str(error)[:200],
+                    )
+                except Exception:
+                    pass
                 state = mark_provider_failed(
                     provider.base_url,
                     provider.model,
@@ -1709,6 +1732,21 @@ class LLMClient:
             cache_hit_tokens=cache_hit,
             cache_miss_tokens=cache_miss,
         )
+        try:
+            from app.llm import quota as _llm_quota
+
+            sp = getattr(self, "selected_provider", None)
+            _llm_quota.record_call(
+                self.usage_key,
+                str(getattr(sp, "base_url", "") or ""),
+                eff_model,
+                protocol=str(getattr(sp, "protocol", "") or ""),
+                prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
+                completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
+                total_tokens=getattr(usage, "total_tokens", 0) or 0,
+            )
+        except Exception:
+            pass
 
     def _record_messages_usage(self, data: dict[str, Any]) -> None:
         usage = data.get("usage") or {}
@@ -1725,3 +1763,18 @@ class LLMClient:
             cache_hit_tokens=cache_hit,
             cache_miss_tokens=cache_miss,
         )
+        try:
+            from app.llm import quota as _llm_quota
+
+            sp = getattr(self, "selected_provider", None)
+            _llm_quota.record_call(
+                self.usage_key,
+                str(getattr(sp, "base_url", "") or ""),
+                eff_model,
+                protocol=str(getattr(sp, "protocol", "") or ""),
+                prompt_tokens=usage.get("input_tokens") or usage.get("prompt_tokens") or 0,
+                completion_tokens=usage.get("output_tokens") or usage.get("completion_tokens") or 0,
+                total_tokens=usage.get("total_tokens") or 0,
+            )
+        except Exception:
+            pass
