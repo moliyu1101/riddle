@@ -263,6 +263,17 @@ def ensure_builtin_skill_packages(skills_dir: str | Path | None = None) -> Path:
                 fp.parent.mkdir(parents=True, exist_ok=True)
                 fp.write_text(text, encoding="utf-8")
             marker.write_text("builtin\n", encoding="utf-8")
+        # 以磁盘内置技能包目录为准补种：自定义 skills_dir 时也能拿到全部内置技能
+        try:
+            default_root = _DEFAULT_SKILLS_ROOT.resolve()
+            if root != default_root and default_root.is_dir():
+                for child in sorted(default_root.iterdir()):
+                    if child.is_dir() and (child / "SKILL.md").is_file():
+                        dst = root / child.name
+                        if not dst.exists():
+                            shutil.copytree(child, dst)
+        except Exception:
+            pass
         _SEEDED_ROOTS.add(key)
     return root
 

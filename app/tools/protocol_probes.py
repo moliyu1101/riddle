@@ -31,7 +31,34 @@ SUPPORTED_SERVICES: dict[str, dict[str, Any]] = {
     "kubelet_ro": {"default_port": 10255, "mode": "http", "http_path": "/pods"},
     "prometheus": {"default_port": 9090, "mode": "http", "http_path": "/api/v1/status/buildinfo"},
     "nacos": {"default_port": 8848, "mode": "http", "http_path": "/nacos/v1/console/server/state"},
+    "amqp": {"default_port": 5672, "mode": "tcp_amqp"},
+    "mqtt": {"default_port": 1883, "mode": "tcp_mqtt"},
+    "ldap": {"default_port": 389, "mode": "tcp_ldap"},
+    "zookeeper": {"default_port": 2181, "mode": "tcp_zookeeper"},
+    "cassandra": {"default_port": 9042, "mode": "tcp_cassandra"},
+    "kafka": {"default_port": 9092, "mode": "tcp_kafka"},
+    "rabbitmq_mgmt": {"default_port": 15672, "mode": "http", "http_path": "/api/overview"},
+    "clickhouse": {"default_port": 8123, "mode": "http", "http_path": "/ping"},
+    "consul": {"default_port": 8500, "mode": "http", "http_path": "/v1/status/leader"},
+    "kubernetes_api": {"default_port": 6443, "mode": "http", "http_path": "/version"},
+    "solr": {"default_port": 8983, "mode": "http", "http_path": "/solr/admin/info/system?wt=json"},
+    "druid": {"default_port": 8888, "mode": "http", "http_path": "/status"},
+    "influxdb": {"default_port": 8086, "mode": "http", "http_path": "/ping"},
+    "yarn": {"default_port": 8088, "mode": "http", "http_path": "/ws/v1/cluster/info"},
 }
+
+
+def _mqtt_remaining_length(n: int) -> bytes:
+    out = bytearray()
+    while True:
+        digit = n % 128
+        n //= 128
+        if n > 0:
+            digit |= 0x80
+        out.append(digit)
+        if n == 0:
+            break
+    return bytes(out)
 
 
 def _tcp_exchange(host: str, port: int, send_bytes: bytes = b"", timeout: float = 4.0) -> bytes:
@@ -132,6 +159,101 @@ def check_service_auth(
                 "unauthenticated_access": False,
                 "ssl_supported": ch == "S",
                 "body": f"POSTGRES_SSL_NEGOTIATION: {ch!r}",
+            }
+
+        if mode == "tcp_amqp":
+            # AMQP 0-9-1 协议头交换（仅协商，不进入认证与任何写操作）
+            raw = _tcp_exchange(clean_host, eff_port, b"AMQP\x00\x00\x09\x01", timeout=timeout)
+            replied = raw[:4] == b"AMQP"
+            return {
+                "ok": True,
+                "url": target_uri,
+                "service": svc,
+                "host": clean_host,
+                "port": eff_port,
+                "unauthenticated_access": False,
+                "amqp_protocol": replied,
+                "body": f"AMQP_HEADER_REPLY: {raw[:16]!r}",
+            }
+
+        if mode == "tcp_mqtt":
+            client_id = b"riddle-probe"
+            payload = b"\x00\x04MQTT\x04\x02\x00\x3c" + struct.pack(">H", len(client_id)) + client_id
+            packet = b"\x10" + _mqtt_remaining_length(len(payload)) + payload
+            raw = _tcp_exchange(clean_host, eff_port, packet, timeout=timeout)
+            # CONNACK: 0x20 len=2 <session_present> <return_code>；return_code 0 = 匿名连接被接受
+            accepted = len(raw) >= 4 and raw[0] == 0x20 and raw[3] == 0x00
+            denied = len(raw) >= 4 and raw[0] == 0x20 and raw[3] in (0x04, 0x05)
+            return {
+                "ok": True,
+                "url": target_uri,
+                "service": svc,
+                "host": clean_host,
+                "port": eff_port,
+                "unauthenticated_access": accepted,
+                "auth_enforced": denied,
+                "body": f"MQTT_CONNACK: {raw[:8]!r}",
+            }
+
+        if mode == "tcp_ldap":
+            # 匿名 BindRequest（version=3, name="", simple auth=""），只验证是否允许匿名绑定
+            anon_bind = bytes.fromhex("300c020101600702010304008000")
+            raw = _tcp_exchange(clean_host, eff_port, anon_bind, timeout=timeout)
+            anon_ok = b"\x61" in raw and b"\x0a\x01\x00" in raw
+            return {
+                "ok": True,
+                "url": target_uri,
+                "service": svc,
+                "host": clean_host,
+                "port": eff_port,
+                "unauthenticated_access": anon_ok,
+                "auth_enforced": not anon_ok and bool(raw),
+                "body": f"LDAP_ANON_BIND: {raw[:60]!r}",
+            }
+
+        if mode == "tcp_zookeeper":
+            raw = _tcp_exchange(clean_host, eff_port, b"ruok", timeout=timeout)
+            text = raw.decode("utf-8", errors="replace").strip()
+            unauth = "imok" in text.lower()
+            return {
+                "ok": True,
+                "url": target_uri,
+                "service": svc,
+                "host": clean_host,
+                "port": eff_port,
+                "unauthenticated_access": unauth,
+                "auth_enforced": not unauth and bool(text),
+                "body": f"ZOOKEEPER_RUOK: {text[:120]}",
+            }
+
+        if mode == "tcp_cassandra":
+            # CQL native protocol v4 OPTIONS 帧（无副作用）
+            raw = _tcp_exchange(clean_host, eff_port, b"\x04\x00\x00\x01\x05\x00\x00\x00\x00", timeout=timeout)
+            replied = len(raw) >= 9 and raw[4] == 0x06
+            return {
+                "ok": True,
+                "url": target_uri,
+                "service": svc,
+                "host": clean_host,
+                "port": eff_port,
+                "unauthenticated_access": False,
+                "cql_supported": replied,
+                "body": f"CQL_OPTIONS_REPLY: {raw[:16]!r}",
+            }
+
+        if mode == "tcp_kafka":
+            # Kafka ApiVersions v0 请求（只读版本协商）
+            raw = _tcp_exchange(clean_host, eff_port, struct.pack(">hhih", 18, 0, 1, 0), timeout=timeout)
+            replied = len(raw) >= 8
+            return {
+                "ok": True,
+                "url": target_uri,
+                "service": svc,
+                "host": clean_host,
+                "port": eff_port,
+                "unauthenticated_access": False,
+                "kafka_responded": replied,
+                "body": f"KAFKA_APIVERSIONS_RESP: {len(raw)} bytes {raw[:24]!r}",
             }
 
         if mode == "tcp_banner":
