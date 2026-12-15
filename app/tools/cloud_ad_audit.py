@@ -24,7 +24,7 @@ def audit_k8s_cluster(api_url: str, *, token: str = "", timeout: float = 6.0) ->
         headers["Authorization"] = f"Bearer {token.strip()}"
     out: dict[str, Any] = {"ok": True, "api_url": url, "anonymous_readable": False, "namespaces": [], "checked": []}
     try:
-        with httpx.Client(verify=False, timeout=timeout, follow_redirects=False) as client:
+        with httpx.Client(verify=False, timeout=timeout, follow_redirects=False, trust_env=False) as client:
             r_ver = client.get(f"{url}/version", headers=headers)
             out["version_status"] = r_ver.status_code
             if r_ver.status_code == 200:

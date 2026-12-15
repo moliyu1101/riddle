@@ -2193,6 +2193,19 @@ class Worker:
             self._emit("tool_k8s_audit", round=rnd, api_url=api_url[:160])
             return self.executor.audit_k8s_cluster(api_url=api_url, token=(args.get("token") or "").strip())
 
+        if name == "protocol_enumerate":
+            self._mark_tool_used(name, rnd)
+            phost = (args.get("host") or "").strip()
+            psvc = (args.get("service") or "").strip().lower()
+            if not phost or not psvc:
+                return self._tool_arg_error("protocol_enumerate", "host/service", "必须传入 host 与 service。")
+            try:
+                pport = int(args.get("port") or 0)
+            except (TypeError, ValueError):
+                pport = 0
+            self._emit("tool_protocol_enumerate", round=rnd, host=phost[:120], service=psvc[:32])
+            return self.executor.protocol_enumerate(host=phost, service=psvc, port=pport)
+
         if name == "audit_ad_domain":
             self._mark_tool_used(name, rnd)
             host = (args.get("host") or "").strip()

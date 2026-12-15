@@ -2027,6 +2027,13 @@ class ToolExecutor:
 
         return audit_firmware_file(firmware_path, vendor_hint=vendor, model_hint=model)
 
+    def protocol_enumerate(self, host: str, service: str, port: int = 0) -> dict[str, Any]:
+        from app.tools.protocol_clients import enumerate_service
+
+        return enumerate_service(
+            service, host, port=port, program_profile=self.program_profile, task_id=self.task_id,
+        )
+
     def audit_k8s_cluster(self, api_url: str, token: str = "") -> dict[str, Any]:
         from app.tools.cloud_ad_audit import audit_k8s_cluster as _audit
 

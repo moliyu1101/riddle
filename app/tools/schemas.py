@@ -997,6 +997,22 @@ SESSION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "protocol_enumerate",
+            "description": "对中间件服务执行只读结构化枚举（redis: INFO/SCAN/DBSIZE；memcached: stats；zookeeper: 4lw；kafka: Metadata 抓 broker/topic；mqtt: 匿名连接并订阅样例消息；soap: WSDL 操作；elasticsearch: _cat 索引/节点；docker_api: 版本与容器列表）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "host": {"type": "string", "description": "目标主机名或 IP"},
+                    "service": {"type": "string", "description": "服务类型：redis/memcached/zookeeper/kafka/mqtt/soap/elasticsearch/docker_api"},
+                    "port": {"type": "integer", "description": "可选端口，留空用该服务默认端口"},
+                },
+                "required": ["host", "service"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "audit_ad_domain",
             "description": "对 Windows AD 域控主机执行只读探测：常见 AD 端口连通性、LDAP 匿名绑定是否成功、是否疑似域控。",
             "parameters": {
