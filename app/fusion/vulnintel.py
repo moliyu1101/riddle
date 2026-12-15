@@ -29,6 +29,7 @@ logger = logging.getLogger("riddle.fusion.intel")
 INTEL_KIND = "cve_feed"
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+GHSA_URL = "https://api.github.com/advisories"
 
 Fetcher = Callable[[str, dict, dict], dict]
 
@@ -378,8 +379,20 @@ def _iso_days_ago(days: int) -> str:
     return (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.000")
 
 
-def sync(fetcher: Fetcher | None = None, cfg=None, *, include_kev: bool = True) -> dict:
-    """执行一次时间流同步。返回归一化条目、快通道、可入库行；由 API 负责落库。"""
+def sync(
+    fetcher: Fetcher | None = None,
+    cfg=None,
+    *,
+    include_kev: bool = True,
+    include_ghsa: bool = False,
+    max_pages: int = 5,
+    page_size: int = 500,
+) -> dict:
+    """执行一次时间流同步。
+
+    NVD 2.0 按 ``startIndex`` 分页翻页（最多 ``max_pages`` 页，防失控）；KEV 默认拉取；
+    GHSA 可按需开启（``include_ghsa=True``）。返回归一化条目、快通道与可入库行，由 API 负责落库。
+    """
     cfg = cfg or load_config()
     if not cfg.intel_sync_enabled:
         return {"ok": False, "error": "情报同步未启用（FUSION_INTEL_SYNC）", "entries": []}
@@ -389,12 +402,30 @@ def sync(fetcher: Fetcher | None = None, cfg=None, *, include_kev: bool = True) 
         headers["apiKey"] = cfg.nvd_api_key
     entries: list[dict] = []
     errors: list[str] = []
+    pages = 0
+    total_results = 0
     try:
-        nvd = fetch(NVD_URL, {
-            "pubStartDate": _iso_days_ago(cfg.intel_lookback_days),
-            "resultsPerPage": 500,
-        }, headers)
-        entries.extend(parse_nvd(nvd))
+        start_index = 0
+        size = max(1, min(int(page_size or 500), 2000))
+        pages_cap = max(1, min(int(max_pages or 1), 20))
+        while pages < pages_cap:
+            nvd = fetch(NVD_URL, {
+                "pubStartDate": _iso_days_ago(cfg.intel_lookback_days),
+                "resultsPerPage": size,
+                "startIndex": start_index,
+            }, headers)
+            batch = parse_nvd(nvd)
+            entries.extend(batch)
+            pages += 1
+            try:
+                total_results = max(total_results, int((nvd or {}).get("totalResults") or 0))
+            except (TypeError, ValueError, AttributeError):
+                total_results = max(total_results, 0)
+            if not batch:
+                break
+            start_index += len(batch)
+            if len(batch) < size or (total_results and start_index >= total_results):
+                break
     except Exception as exc:
         errors.append(f"NVD 同步失败: {type(exc).__name__}: {exc}")
     if include_kev:
@@ -403,11 +434,19 @@ def sync(fetcher: Fetcher | None = None, cfg=None, *, include_kev: bool = True) 
             entries.extend(parse_kev(kev))
         except Exception as exc:
             errors.append(f"KEV 同步失败: {type(exc).__name__}: {exc}")
+    if include_ghsa:
+        try:
+            ghsa = fetch(GHSA_URL, {"per_page": 100}, headers)
+            entries.extend(parse_ghsa(ghsa))
+        except Exception as exc:
+            errors.append(f"GHSA 同步失败: {type(exc).__name__}: {exc}")
     merged = dedup_entries(entries)
     return {
         "ok": not errors or bool(merged),
         "source_count": len(entries),
         "entry_count": len(merged),
+        "nvd_pages": pages,
+        "nvd_total_results": total_results,
         "fastlane_count": len(fastlane(merged, cfg)),
         "entries": merged[:200],
         "fastlane": fastlane(merged, cfg)[:50],
@@ -423,12 +462,16 @@ async def sync_and_store(
     fetcher: Fetcher | None = None,
     cfg=None,
     include_kev: bool = True,
+    include_ghsa: bool = False,
+    max_pages: int = 5,
 ) -> dict:
     """执行时间流同步并按 dedup_hash 幂等写入 Intel 表。API 与后台定时共用的单一实现。"""
     from sqlalchemy import select
     from app.db.models import Intel
 
-    result = await asyncio.to_thread(sync, fetcher=fetcher, cfg=cfg, include_kev=include_kev)
+    result = await asyncio.to_thread(
+        sync, fetcher=fetcher, cfg=cfg, include_kev=include_kev, include_ghsa=include_ghsa, max_pages=max_pages,
+    )
     rows = result.get("rows") or []
     if not rows:
         return {**result, "stored": 0}

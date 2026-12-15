@@ -522,6 +522,16 @@ class Worker:
             lines.append(f"- 其余 {len(self.duplicate_history) - 6} 条仅在后台查重池中。")
         return "\n".join(lines) + "\n\n"
 
+    def _tool_routing_block(self) -> str:
+        """跨任务工具路由学习提示块（低/高错误率工具分块提示；样本不足返回空）。"""
+        try:
+            from app.agents.tool_routing import build_tool_routing_block
+
+            blk = build_tool_routing_block(getattr(self.executor, "db_path_override", None))
+            return (blk + "\n\n") if blk else ""
+        except Exception:
+            return ""
+
     def run(self) -> WorkerResult:
         # 用户凭据：在任何 LLM 轮次前强制尝试，结果写进 target_meta 供 prompt 与看板。
         try:
@@ -535,12 +545,15 @@ class Worker:
         self._restore_interrupt_progress()
 
         if self.deepen_context:
-            user_content = self._intel_block() + self._duplicate_block() + self._deepen_brief()
+            user_content = (
+                self._intel_block() + self._duplicate_block() + self._tool_routing_block() + self._deepen_brief()
+            )
             self._emit("worker_start", target=self.target, mode="deepen", prompt_version=self.prompt_version)
         else:
             user_content = (
                 self._intel_block()
                 + self._duplicate_block()
+                + self._tool_routing_block()
                 + f"目标：{self.target}\n\n"
                 + "只挖此目标；自主侦察取证，结束调用 finish。"
             )
