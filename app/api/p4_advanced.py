@@ -711,6 +711,30 @@ async def c2_list_sessions(
     return {"ok": True, "items": items, "count": len(items)}
 
 
+@router.post("/c2/sessions/{session_id}/approve")
+async def c2_approve_session(session_id: str, body: dict[str, Any], request: Request):
+    """人工审批回连会话（植入体注册审批）：通过后才允许下发命令。"""
+    _require_non_observer(request)
+    from app.tools import c2_lab
+
+    approved = bool((body or {}).get("approved", True))
+    return await asyncio.to_thread(c2_lab.approve_session, session_id, approved)
+
+
+@router.post("/c2/sessions/{session_id}/command")
+async def c2_session_command(session_id: str, body: dict[str, Any], request: Request):
+    """向已审批且在线的回连会话下发命令并回读输出。"""
+    _require_non_observer(request)
+    from app.tools import c2_lab
+
+    command = str((body or {}).get("command") or "")
+    try:
+        wait = float((body or {}).get("wait") or 1.5)
+    except (TypeError, ValueError):
+        wait = 1.5
+    return await asyncio.to_thread(c2_lab.send_command, session_id, command, wait=wait)
+
+
 @router.post("/c2/payload")
 async def c2_payload_lab(body: C2PayloadBody, request: Request):
     _require_non_observer(request)
