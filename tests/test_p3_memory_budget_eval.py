@@ -388,11 +388,11 @@ def test_builtin_benchmark_harness_real_range_100_f1_ab_compare_and_p3_api(tmp_p
         mode="deterministic_pipeline",
         db_path=db_file,
     )
-    assert run_full["scenarios_total"] == 10
-    assert run_full["true_positives"] == 8
+    assert run_full["scenarios_total"] == 20
+    assert run_full["true_positives"] == 16
     assert run_full["false_positives"] == 0
     assert run_full["false_negatives"] == 0
-    assert run_full["true_negatives"] == 2
+    assert run_full["true_negatives"] == 4
     assert run_full["recall"] == 1.0
     assert run_full["precision"] == 1.0
     assert run_full["f1_score"] == 1.0
@@ -416,7 +416,7 @@ def test_builtin_benchmark_harness_real_range_100_f1_ab_compare_and_p3_api(tmp_p
     with TestClient(app) as client:
         r_sc = client.get("/api/p3/benchmark/scenarios")
         assert r_sc.status_code == 200
-        assert r_sc.json()["count"] == 10
+        assert r_sc.json()["count"] == 20
 
         r_create_task = client.post(
             "/api/tasks",

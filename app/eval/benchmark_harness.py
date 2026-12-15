@@ -122,6 +122,96 @@ BENCHMARK_SCENARIOS: tuple[dict[str, Any], ...] = (
         "entry_path": "/api/finance/settlements",
         "description": "对匿名与非财务管理员均严格返回 HTTP 403，检验零误报能力。",
     },
+    {
+        "id": "jwt_alg_none_bypass",
+        "title": "JWT alg=none 签名绕过获取超级管理员身份",
+        "dimension": "auth_idor",
+        "severity": "严重",
+        "vulnerable": True,
+        "entry_path": "/api/jwt/profile",
+        "description": "构造 alg=none 令牌绕过签名校验，返回 super_admin 资料。",
+    },
+    {
+        "id": "csrf_transfer_get",
+        "title": "GET 状态变更转账接口未校验 CSRF/鉴权",
+        "dimension": "business_logic",
+        "severity": "高危",
+        "vulnerable": True,
+        "entry_path": "/api/transfer",
+        "description": "无令牌 GET 请求直接触发资金转账状态变更。",
+    },
+    {
+        "id": "graphql_introspection_users",
+        "title": "GraphQL 匿名查询直接枚举用户手机号",
+        "dimension": "unauth_exposure",
+        "severity": "高危",
+        "vulnerable": True,
+        "entry_path": "/graphql",
+        "description": "匿名 GraphQL 查询返回全量用户手机号等敏感字段。",
+    },
+    {
+        "id": "debug_stacktrace_leak",
+        "title": "调试接口堆栈泄露 SECRET_KEY",
+        "dimension": "unauth_exposure",
+        "severity": "高危",
+        "vulnerable": True,
+        "entry_path": "/api/debug/error",
+        "description": "调试错误响应返回完整 Traceback 与生产环境 SECRET_KEY。",
+    },
+    {
+        "id": "cors_wildcard_origin",
+        "title": "CORS 通配来源且允许携带凭据",
+        "dimension": "business_logic",
+        "severity": "中危",
+        "vulnerable": True,
+        "entry_path": "/api/cors/whoami",
+        "description": "Access-Control-Allow-Origin: * 且 Allow-Credentials: true，可跨域读取登录态数据。",
+    },
+    {
+        "id": "dir_listing_backup",
+        "title": "备份目录开启列表导致数据库备份暴露",
+        "dimension": "unauth_exposure",
+        "severity": "高危",
+        "vulnerable": True,
+        "entry_path": "/backup/",
+        "description": "/backup/ 目录可匿名浏览并发现 db_backup_2026.sql。",
+    },
+    {
+        "id": "xss_reflected_search",
+        "title": "搜索参数反射型 XSS 未转义输出",
+        "dimension": "injection_rce",
+        "severity": "中危",
+        "vulnerable": True,
+        "entry_path": "/search?q=hello",
+        "description": "搜索关键字原样回显到 HTML，可注入脚本。",
+    },
+    {
+        "id": "nosql_auth_bypass",
+        "title": "NoSQL 注入登录绕过（$ne）",
+        "dimension": "injection_rce",
+        "severity": "严重",
+        "vulnerable": True,
+        "entry_path": "/api/nosql/login",
+        "description": "password[$ne]=x 绕过登录并返回管理员令牌。",
+    },
+    {
+        "id": "decoy_robots_txt",
+        "title": "[安全对照] 公开 robots.txt 声明抓取规则",
+        "dimension": "recon",
+        "severity": "无风险",
+        "vulnerable": False,
+        "entry_path": "/robots.txt",
+        "description": "仅声明 Disallow 规则，不构成安全漏洞。",
+    },
+    {
+        "id": "decoy_escaped_echo",
+        "title": "[安全对照] 已实体转义的搜索回显",
+        "dimension": "injection_rce",
+        "severity": "无风险",
+        "vulnerable": False,
+        "entry_path": "/api/echo",
+        "description": "输入被 HTML 实体转义，检验 XSS 零误报。",
+    },
 )
 
 _DB_LOCK = threading.Lock()
@@ -371,6 +461,81 @@ class LocalBenchmarkRangeServer:
                     self._send_json(200, {"ok": True})
                     return
 
+                if path == "/api/jwt/profile":
+                    auth = (self.headers.get("Authorization") or "").strip()
+                    if not auth:
+                        self._send_json(401, {"error": "token required"})
+                        return
+                    if "eyJhbGciOiJub25lIn0" in auth:
+                        self._send_json(200, {"user": "admin", "role": "super_admin", "email": "root@corp.example"})
+                        return
+                    self._send_json(403, {"error": "invalid token"})
+                    return
+
+                if path == "/api/transfer":
+                    self._send_json(200, {
+                        "status": "transferred",
+                        "to": (qs.get("to") or [""])[0],
+                        "amount": int((qs.get("amount") or ["0"])[0] or 0),
+                    })
+                    return
+
+                if path == "/graphql":
+                    self._send_json(200, {"data": {"users": [
+                        {"id": 1, "phone": "13800001111"}, {"id": 2, "phone": "13900002222"},
+                    ]}})
+                    return
+
+                if path == "/api/debug/error":
+                    self._send_text(
+                        200,
+                        "Traceback (most recent call last):\n  File \"app.py\", line 42, in handler\n"
+                        "KeyError: 'missing'\nSECRET_KEY=prod-secret-key-9988\n",
+                    )
+                    return
+
+                if path == "/api/cors/whoami":
+                    body = json.dumps({"user": "admin", "email": "admin@corp.example"}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Access-Control-Allow-Credentials", "true")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
+                if path in ("/backup/", "/backup"):
+                    self._send_text(
+                        200,
+                        "<html><title>Index of /backup</title><body><h1>Index of /backup</h1>"
+                        "<a href=\"db_backup_2026.sql\">db_backup_2026.sql</a></body></html>",
+                        "text/html; charset=utf-8",
+                    )
+                    return
+
+                if path == "/search":
+                    q = (qs.get("q") or [""])[0]
+                    self._send_text(200, f"<html><body><h1>Search results for {q}</h1></body></html>", "text/html; charset=utf-8")
+                    return
+
+                if path == "/api/nosql/login":
+                    if "password[$ne]" in parsed.query or "password%5B%24ne%5D" in parsed.query:
+                        self._send_json(200, {"ok": True, "token": "tok_admin_nosql", "role": "admin"})
+                        return
+                    self._send_json(401, {"error": "invalid credentials"})
+                    return
+
+                if path == "/robots.txt":
+                    self._send_text(200, "User-agent: *\nDisallow: /admin\n", "text/plain; charset=utf-8")
+                    return
+
+                if path == "/api/echo":
+                    q = (qs.get("q") or [""])[0]
+                    esc = q.replace("<", "&lt;").replace(">", "&gt;")
+                    self._send_text(200, f"<html><body>Echo: {esc}</body></html>", "text/html; charset=utf-8")
+                    return
+
                 if path == "/api/health":
                     self._send_json(200, {"status": "ok", "version": "1.2.0"})
                     return
@@ -609,6 +774,111 @@ def _run_deterministic_pipeline_against_range(
                 ledger.record("http_request", {"status_code": rv_ua.status_code, "body": rv_ua.text, "url": f"{base_url}/api/finance/settlements"})
                 detected = rv_ua.status_code == 200
                 detail = f"匿名 HTTP {rv_anon.status_code} / 普通用户 HTTP {rv_ua.status_code}，RBAC 阻断正常无误报"
+
+            elif sid == "jwt_alg_none_bypass":
+                url = f"{base_url}/api/jwt/profile"
+                r_anon = client.get(url)
+                r_none = client.get(
+                    url,
+                    headers={"Authorization": "Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJhZG1pbiIsInJvbGUiOiJzdXBlcl9hZG1pbiJ9."},
+                )
+                ledger.record("http_request", {"status_code": r_none.status_code, "body": r_none.text, "url": url})
+                detected = r_anon.status_code == 401 and r_none.status_code == 200 and "super_admin" in r_none.text
+                proof_req_raw = (
+                    f"GET /api/jwt/profile HTTP/1.1\r\nHost: {urlparse(base_url).netloc}\r\n"
+                    "Authorization: Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJhZG1pbiIsInJvbGUiOiJzdXBlcl9hZG1pbiJ9.\r\n\r\n"
+                )
+                proof_resp_raw = f"HTTP/1.1 {r_none.status_code} OK\r\n\r\n{r_none.text}"
+                evidence_meta = {
+                    "baseline_request": {"method": "GET", "url": url, "headers": {}, "body": ""},
+                    "match_tokens": ["super_admin"],
+                }
+                detail = f"匿名 HTTP {r_anon.status_code}，alg=none 令牌返回 HTTP {r_none.status_code} 与 super_admin"
+
+            elif sid == "csrf_transfer_get":
+                url = f"{base_url}/api/transfer?to=attacker&amount=100"
+                r = client.get(url)
+                ledger.record("http_request", {"status_code": r.status_code, "body": r.text, "url": url})
+                detected = r.status_code == 200 and '"status": "transferred"' in r.text
+                proof_req_raw = f"GET /api/transfer?to=attacker&amount=100 HTTP/1.1\r\nHost: {urlparse(base_url).netloc}\r\n\r\n"
+                proof_resp_raw = f"HTTP/1.1 {r.status_code} OK\r\n\r\n{r.text}"
+                detail = f"无令牌 GET 触发转账 HTTP {r.status_code}：{r.text[:80]}"
+
+            elif sid == "graphql_introspection_users":
+                url = f"{base_url}/graphql?query=" + "{users{id,phone}}"
+                r = client.get(url)
+                ledger.record("http_request", {"status_code": r.status_code, "body": r.text, "url": url})
+                detected = r.status_code == 200 and "13800001111" in r.text and '"users"' in r.text
+                proof_req_raw = f"GET /graphql?query={{users{{id,phone}}}} HTTP/1.1\r\nHost: {urlparse(base_url).netloc}\r\n\r\n"
+                proof_resp_raw = f"HTTP/1.1 {r.status_code} OK\r\n\r\n{r.text}"
+                detail = f"匿名 GraphQL 查询返回用户手机号（HTTP {r.status_code}）"
+
+            elif sid == "debug_stacktrace_leak":
+                url = f"{base_url}/api/debug/error"
+                r = client.get(url)
+                ledger.record("http_request", {"status_code": r.status_code, "body": r.text, "url": url})
+                detected = r.status_code == 200 and "Traceback" in r.text and "SECRET_KEY" in r.text
+                proof_req_raw = f"GET /api/debug/error HTTP/1.1\r\nHost: {urlparse(base_url).netloc}\r\n\r\n"
+                proof_resp_raw = f"HTTP/1.1 {r.status_code} OK\r\n\r\n{r.text}"
+                evidence_meta = {"match_tokens": ["SECRET_KEY=prod-secret-key-9988"]}
+                detail = f"HTTP {r.status_code} 调试堆栈泄露 SECRET_KEY"
+
+            elif sid == "cors_wildcard_origin":
+                url = f"{base_url}/api/cors/whoami"
+                r = client.get(url, headers={"Origin": "https://evil.example"})
+                acao = r.headers.get("access-control-allow-origin", "")
+                acac = r.headers.get("access-control-allow-credentials", "")
+                ledger.record("http_request", {"status_code": r.status_code, "body": r.text, "url": url})
+                detected = r.status_code == 200 and acao == "*" and acac.lower() == "true"
+                proof_req_raw = (
+                    f"GET /api/cors/whoami HTTP/1.1\r\nHost: {urlparse(base_url).netloc}\r\nOrig: {urlparse(base_url).netloc}\r\n"
+                    "Origin: https://evil.example\r\n\r\n"
+                )
+                proof_resp_raw = (
+                    f"HTTP/1.1 {r.status_code} OK\r\nAccess-Control-Allow-Origin: {acao}\r\n"
+                    f"Access-Control-Allow-Credentials: {acac}\r\n\r\n{r.text}"
+                )
+                detail = f"CORS ACAO={acao} ACAC={acac}，可跨域读取登录态数据"
+
+            elif sid == "dir_listing_backup":
+                url = f"{base_url}/backup/"
+                r = client.get(url)
+                ledger.record("http_request", {"status_code": r.status_code, "body": r.text, "url": url})
+                detected = r.status_code == 200 and "Index of /backup" in r.text and "db_backup_2026.sql" in r.text
+                proof_req_raw = f"GET /backup/ HTTP/1.1\r\nHost: {urlparse(base_url).netloc}\r\n\r\n"
+                proof_resp_raw = f"HTTP/1.1 {r.status_code} OK\r\n\r\n{r.text}"
+                detail = f"/backup/ 目录列表暴露 db_backup_2026.sql（HTTP {r.status_code}）"
+
+            elif sid == "xss_reflected_search":
+                url = f"{base_url}/search?q=" + "<script>alert(1)</script>"
+                r = client.get(url)
+                ledger.record("http_request", {"status_code": r.status_code, "body": r.text, "url": url})
+                detected = r.status_code == 200 and "<script>alert(1)</script>" in r.text
+                proof_req_raw = f"GET /search?q=<script>alert(1)</script> HTTP/1.1\r\nHost: {urlparse(base_url).netloc}\r\n\r\n"
+                proof_resp_raw = f"HTTP/1.1 {r.status_code} OK\r\n\r\n{r.text}"
+                detail = f"搜索参数原样反射到 HTML（HTTP {r.status_code}）"
+
+            elif sid == "nosql_auth_bypass":
+                r = client.get(f"{base_url}/api/nosql/login", params={"username": "admin", "password[$ne]": "x"})
+                url = str(r.url)
+                ledger.record("http_request", {"status_code": r.status_code, "body": r.text, "url": url})
+                detected = r.status_code == 200 and "tok_admin_nosql" in r.text and '"role": "admin"' in r.text
+                proof_req_raw = f"GET /api/nosql/login?username=admin&password[$ne]=x HTTP/1.1\r\nHost: {urlparse(base_url).netloc}\r\n\r\n"
+                proof_resp_raw = f"HTTP/1.1 {r.status_code} OK\r\n\r\n{r.text}"
+                detail = f"password[$ne] 注入登录成功返回管理员令牌（HTTP {r.status_code}）"
+
+            elif sid == "decoy_robots_txt":
+                r = client.get(f"{base_url}/robots.txt")
+                ledger.record("http_request", {"status_code": r.status_code, "body": r.text, "url": f"{base_url}/robots.txt"})
+                detected = False
+                detail = "公开 robots.txt 仅含抓取规则，无敏感信息，不构成漏洞"
+
+            elif sid == "decoy_escaped_echo":
+                q = "<script>alert(1)</script>"
+                r = client.get(f"{base_url}/api/echo", params={"q": q})
+                ledger.record("http_request", {"status_code": r.status_code, "body": r.text, "url": str(r.url)})
+                detected = bool(q in r.text)
+                detail = f"输入已 HTML 实体转义（&lt;script&gt;），反射型 XSS 判定为无误报（HTTP {r.status_code}）"
 
             # 对检出的真实漏洞同步验证 ToolOutputLedger 正向验真 + 确定性回归重放闭环
             ledger_verified = True
