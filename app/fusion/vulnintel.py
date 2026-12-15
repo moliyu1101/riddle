@@ -547,3 +547,38 @@ async def run_periodic_intel_sync(
         except Exception:
             logger.exception("情报自动同步异常")
             await asyncio.sleep(max(0.05, float(poll_seconds)))
+
+
+async def fastlane_sync_once(*, fetcher: Fetcher | None = None, cfg=None, db_path=None) -> dict:
+    """高危快通道单次同步：缩短回看窗口到 2 天并包含 KEV，供 30 分钟循环调用。"""
+    from app.db.session import SessionLocal
+
+    cfg = cfg or load_config()
+    try:
+        from dataclasses import replace as _replace
+
+        if int(getattr(cfg, "intel_lookback_days", 7) or 7) > 2:
+            cfg = _replace(cfg, intel_lookback_days=2)
+    except Exception:
+        pass
+    async with SessionLocal() as session:
+        return await sync_and_store(session, fetcher=fetcher, cfg=cfg, include_kev=True)
+
+
+async def run_fastlane_intel_loop(interval_seconds: float = 1800.0) -> None:
+    """后台 30 分钟高危情报快通道循环：拉取近 2 天 NVD + KEV 并入库（评测环境自动跳过）。"""
+    import asyncio as _asyncio
+    import os as _os
+
+    if _os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    if _os.environ.get("RIDDLE_FASTLANE_INTEL", "1").strip().lower() in ("0", "false", "off", "no"):
+        return
+    while True:
+        try:
+            cfg = load_config()
+            if cfg.intel_sync_enabled:
+                await fastlane_sync_once(cfg=cfg)
+        except Exception:
+            logger.debug("fastlane intel sync tick failed", exc_info=True)
+        await _asyncio.sleep(max(60.0, float(interval_seconds)))

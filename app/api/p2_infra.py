@@ -352,3 +352,21 @@ async def get_llm_records(
         llm_quota.list_records, task_id=task_id, provider=provider, model=model, limit=limit,
     )
     return {"ok": True, "items": items, "count": len(items)}
+
+
+class AssetSyncBody(BaseModel):
+    base_url: str
+    token: str = ""
+    endpoint: str = "/api/assets"
+    task_id: str = ""
+    company: str = ""
+
+
+@router.post("/asset-sync/scopesentry")
+async def post_scopesentry_sync(body: AssetSyncBody, request: Request):
+    from app.tools.asset_sync import sync_external_assets
+
+    return await asyncio.to_thread(
+        sync_external_assets, body.base_url, token=body.token, endpoint=body.endpoint,
+        task_id=body.task_id, company=body.company,
+    )

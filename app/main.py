@@ -151,6 +151,13 @@ async def lifespan(app: FastAPI):
             mcp_health_task = asyncio.create_task(asyncio.to_thread(check_all_mcp_healths))
     except Exception:
         pass
+    fastlane_task = None
+    try:
+        from app.fusion.vulnintel import run_fastlane_intel_loop
+
+        fastlane_task = asyncio.create_task(run_fastlane_intel_loop())
+    except Exception:
+        pass
     notify_queue_task = None
     try:
         from app.notify import run_notify_queue_worker
@@ -200,6 +207,9 @@ async def lifespan(app: FastAPI):
         if notify_queue_task is not None:
             notify_queue_task.cancel()
             wait_list.append(notify_queue_task)
+        if fastlane_task is not None:
+            fastlane_task.cancel()
+            wait_list.append(fastlane_task)
         for t in wait_list:
             try:
                 await t
