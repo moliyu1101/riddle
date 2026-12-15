@@ -260,3 +260,17 @@ async def run_readonly_protocol_check(body: _ServiceProbeBody, request: Request)
     if _is_observer(request):
         raise HTTPException(403, "观摩令牌禁止发起协议核验")
     return check_service_auth(body.host, body.service, port=body.port)
+
+
+@router.get("/opsec/policy")
+async def get_opsec_policy(request: Request):
+    from app.tools.opsec import opsec_policy
+
+    return {"ok": True, **opsec_policy()}
+
+
+@router.get("/opsec/cleanup/{task_id}")
+async def get_opsec_cleanup(task_id: str, request: Request):
+    from app.tools.opsec import cleanup_checklist
+
+    return {"ok": True, **cleanup_checklist(task_id=task_id)}

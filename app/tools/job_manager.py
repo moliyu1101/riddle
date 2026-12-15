@@ -146,7 +146,12 @@ class BackgroundJobPool:
                 }
 
         timeout_sec = max(5, min(int(timeout or DEFAULT_JOB_TIMEOUT), 900))
-        merged_env = {**os.environ, **(env or {})}
+        try:
+            from app.tools.opsec import sanitized_subprocess_env
+
+            merged_env = {**sanitized_subprocess_env(None), **(env or {})}
+        except Exception:
+            merged_env = {**os.environ, **(env or {})}
         popen_kwargs: dict[str, Any] = {
             "shell": True,
             "cwd": str(work_path),

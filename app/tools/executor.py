@@ -471,7 +471,9 @@ class ToolExecutor:
         omitted_bytes = 0
         chunks: list[bytes] = []
         try:
-            shell_env = dict(os.environ)
+            from app.tools.opsec import sanitized_subprocess_env
+
+            shell_env = sanitized_subprocess_env(self.program_profile)
             shell_env.update(self._shell_env)
             if (self.program_profile or {}).get("subprocess_proxy") or os.environ.get("RIDDLE_SUBPROCESS_PROXY") == "1":
                 try:
@@ -883,6 +885,12 @@ class ToolExecutor:
         """发送一次 HTTP 请求并构造完整结果（不含自动 WAF 绕过）。"""
         # 会话保持：把已维持的 cookie/header 合并进本次请求（用户传的同名键优先）。
         merged_headers, session_applied = self._apply_session(headers)
+        try:
+            from app.tools.opsec import ensure_ua_header
+
+            merged_headers = ensure_ua_header(merged_headers, getattr(self, "program_profile", None))
+        except Exception:
+            pass
 
         req: httpx.Request | None = None
         chosen_proxy: dict[str, Any] | None = None
