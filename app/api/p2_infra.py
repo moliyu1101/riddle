@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import shutil
 import tempfile
 from pathlib import Path
@@ -281,3 +282,22 @@ async def get_egress_guard_status(request: Request):
     from app.tools.egress_guard import egress_guard_status
 
     return {"ok": True, **egress_guard_status({})}
+
+
+class ToolInstallBody(BaseModel):
+    item_id: str
+    confirm: bool = False
+
+
+@router.get("/toolchain/install-plan/{item_id}")
+async def get_toolchain_install_plan(item_id: str, request: Request):
+    from app.tools.tool_installer import install_plan
+
+    return await asyncio.to_thread(install_plan, item_id)
+
+
+@router.post("/toolchain/install")
+async def post_toolchain_install(body: ToolInstallBody, request: Request):
+    from app.tools.tool_installer import install_tool
+
+    return await asyncio.to_thread(install_tool, body.item_id, confirm=body.confirm)
