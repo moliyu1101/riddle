@@ -806,3 +806,51 @@ async def exec_webshell_api(ws_id: str, body: dict[str, Any], request: Request):
     command = str((body or {}).get("command") or "")
     confirm = bool((body or {}).get("confirm"))
     return await asyncio.to_thread(wm.exec_webshell_command, ws_id, command, confirm=confirm)
+
+
+# ---------------------------------------------------------------------------
+# 8. 原生 C2 加密信道：植入体密钥 / HMAC 注册审批 / AES-GCM 信封
+# ---------------------------------------------------------------------------
+
+class ImplantCreateBody(BaseModel):
+    task_id: str = ""
+    listener_id: str = ""
+    note: str = ""
+
+
+@router.post("/c2/implants")
+async def c2_create_implant(body: ImplantCreateBody, request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_protocol
+
+    return await asyncio.to_thread(
+        c2_protocol.create_implant, task_id=body.task_id, listener_id=body.listener_id, note=body.note,
+    )
+
+
+@router.get("/c2/implants")
+async def c2_list_implants(request: Request, task_id: str = "", limit: int = Query(default=50, ge=1, le=200)):
+    _require_non_observer(request)
+    from app.tools import c2_protocol
+
+    items = await asyncio.to_thread(c2_protocol.list_implants, task_id=task_id, limit=limit)
+    return {"ok": True, "items": items, "count": len(items)}
+
+
+@router.post("/c2/implants/{implant_id}/verify")
+async def c2_verify_implant(implant_id: str, body: dict[str, Any], request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_protocol
+
+    nonce = str((body or {}).get("nonce") or "")
+    sig = str((body or {}).get("sig") or "")
+    return await asyncio.to_thread(c2_protocol.verify_registration, implant_id, nonce, sig)
+
+
+@router.post("/c2/implants/{implant_id}/approve")
+async def c2_approve_implant(implant_id: str, body: dict[str, Any], request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_protocol
+
+    approved = bool((body or {}).get("approved", True))
+    return await asyncio.to_thread(c2_protocol.approve_implant, implant_id, approved)

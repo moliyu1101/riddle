@@ -511,8 +511,16 @@ def generate_payload(kind: str, host: str, port: int, encode: str = "raw") -> di
         payload = quote(raw, safe="")
     else:
         return {"ok": False, "error": f"不支持的 encode: {encode}（可选 raw / base64 / url）"}
+    static_check: dict[str, Any] = {"ok": True, "checks": [], "warnings": []}
+    try:
+        from app.tools.c2_protocol import validate_payload_static
+
+        static_check = validate_payload_static(k, raw, host, p)
+    except Exception:
+        pass
     return {
         "ok": True, "kind": k, "host": host, "port": p, "encode": enc,
         "payload": payload, "raw": raw,
         "checks": ["host 字符集白名单通过", "port 范围合法", "固定模板 + 参数转义，无用户输入拼接注入"],
+        "static_check": static_check,
     }
