@@ -137,6 +137,39 @@ MCP_PRESETS: list[dict[str, Any]] = [
         "env_keys": ["BRIDGE_API_KEY"],
         "requires": "需远程或本地 HTTP MCP 服务端在线",
     },
+    {
+        "id": "quake",
+        "name": "quake-mcp",
+        "title": "Quake 空间测绘 MCP",
+        "description": "通过 Quake MCP 服务检索资产指纹、端口服务与证书数据。",
+        "transport": "http",
+        "endpoint": "http://127.0.0.1:9002/mcp",
+        "args": [],
+        "env_keys": ["QUAKE_API_KEY"],
+        "requires": "需配置 Quake MCP 服务地址与 QUAKE_API_KEY",
+    },
+    {
+        "id": "censys",
+        "name": "censys-mcp",
+        "title": "Censys 资产测绘 MCP",
+        "description": "通过 Censys MCP 服务检索互联网主机、证书与开放服务。",
+        "transport": "http",
+        "endpoint": "http://127.0.0.1:9003/mcp",
+        "args": [],
+        "env_keys": ["CENSYS_API_ID", "CENSYS_API_SECRET"],
+        "requires": "需配置 Censys MCP 服务地址与 API 凭据",
+    },
+    {
+        "id": "zoomeye",
+        "name": "zoomeye-mcp",
+        "title": "ZoomEye 空间测绘 MCP",
+        "description": "通过 ZoomEye MCP 服务检索全球网络空间资产与组件指纹。",
+        "transport": "http",
+        "endpoint": "http://127.0.0.1:9004/mcp",
+        "args": [],
+        "env_keys": ["ZOOMEYE_API_KEY"],
+        "requires": "需配置 ZoomEye MCP 服务地址与 ZOOMEYE_API_KEY",
+    },
 ]
 
 
@@ -594,6 +627,8 @@ def call_mcp_tool_sync(
     tname = (tool_name or "").strip()
     if not key or not tname:
         return {"ok": False, "error": "必须指定 server 与 tool_name"}
+    if mcp_in_cooldown(key):
+        return {"ok": False, "error": f"MCP 服务 `{key}` 处于健康冷却期（{MCP_HEALTH_COOLDOWN_SECONDS} 秒），暂不重拨"}
 
     conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
     conn.row_factory = sqlite3.Row
@@ -652,3 +687,48 @@ def call_mcp_tool_sync(
         }
     except Exception as exc:
         return {"ok": False, "server": r_dict["name"], "tool": tname, "error": f"MCP 工具调用失败: {exc}"}
+
+
+MCP_HEALTH_COOLDOWN_SECONDS = 600
+_MCP_COOLDOWN: dict[str, float] = {}
+
+
+def mcp_in_cooldown(server_id: str) -> bool:
+    return time.time() < _MCP_COOLDOWN.get(str(server_id or "").strip(), 0.0)
+
+
+def clear_mcp_cooldown(server_id: str = "") -> None:
+    if server_id:
+        _MCP_COOLDOWN.pop(str(server_id), None)
+    else:
+        _MCP_COOLDOWN.clear()
+
+
+def mcp_health_check_allowed() -> bool:
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    return os.environ.get("RIDDLE_MCP_HEALTH_CHECK", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def check_all_mcp_healths(*, db_path: str | Path | None = None) -> dict[str, Any]:
+    """启动时巡检全部启用的 MCP 服务；失败进入 10 分钟冷却，避免运行中反复重拨。"""
+    servers = list_mcp_servers(enabled_only=True, db_path=db_path)
+    results: list[dict[str, Any]] = []
+    for srv in servers:
+        sid = str(srv.get("id") or "")
+        if not sid:
+            continue
+        if mcp_in_cooldown(sid):
+            results.append({"id": sid, "skipped": "cooldown"})
+            continue
+        try:
+            r = probe_and_sync_mcp_server(sid, db_path=db_path)
+        except Exception as exc:  # noqa: BLE001
+            r = {"ok": False, "error": str(exc)[:200]}
+        ok = bool(r.get("ok"))
+        if ok:
+            _MCP_COOLDOWN.pop(sid, None)
+        else:
+            _MCP_COOLDOWN[sid] = time.time() + MCP_HEALTH_COOLDOWN_SECONDS
+        results.append({"id": sid, "ok": ok, "error": str(r.get("error") or "")[:200]})
+    return {"ok": True, "checked": len(results), "results": results}

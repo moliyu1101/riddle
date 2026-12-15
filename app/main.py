@@ -143,6 +143,14 @@ async def lifespan(app: FastAPI):
     memory_task = asyncio.create_task(run_periodic_memory_reclaim())
     backup_task = asyncio.create_task(run_periodic_backup())
     intel_sync_task = asyncio.create_task(run_periodic_intel_sync())
+    mcp_health_task = None
+    try:
+        from app.tools.mcp_client import check_all_mcp_healths, mcp_health_check_allowed
+
+        if mcp_health_check_allowed():
+            mcp_health_task = asyncio.create_task(asyncio.to_thread(check_all_mcp_healths))
+    except Exception:
+        pass
     notify_queue_task = None
     try:
         from app.notify import run_notify_queue_worker
