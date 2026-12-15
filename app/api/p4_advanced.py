@@ -16,16 +16,43 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from app.db.models import Finding
+from app.db.models import Finding, Task, TaskEvent
 from app.db.session import SessionLocal
+from app.events import bus
+from app.orchestrator.manager import manager
 from app.fusion.deterministic_validators import (
     generate_readonly_verification_bundle,
     run_deterministic_finding_audit,
 )
-from app.fusion.task_archive import export_task_archive_zip, import_task_archive_zip
+from app.fusion.task_archive import (
+    archive_task_to_store,
+    delete_stored_task_archive,
+    export_task_archive_zip,
+    get_stored_task_archive_bytes,
+    import_task_archive_zip,
+    list_stored_task_archives,
+    restore_stored_task_archive,
+)
+from app.fusion.task_drafts import (
+    MAX_ATTACHMENT_BYTES,
+    bind_draft_to_task,
+    delete_task_template,
+    list_task_templates,
+    stage_task_attachment,
+    upsert_task_template,
+)
 from app.orchestrator.autopilot import evaluate_autopilot_watchdog
 from app.security import resolve_role, token_from_headers
 from app.tools.apk_auditor import MAX_APK_BYTES, audit_apk_bytes, audit_apk_file
+from app.tools.firmware_auditor import (
+    NETWORK_DEVICE_CATALOG,
+    audit_firmware_bytes,
+    confirm_task_scope_candidates,
+    list_task_scope_candidates,
+    query_cyberspace_candidates_sync,
+    save_task_scope_candidates,
+    synthesize_device_fingerprint,
+)
 from app.tools.custom_tools import (
     delete_or_toggle_custom_tool,
     execute_custom_tool_sync,
@@ -262,3 +289,356 @@ async def import_task_archive_api(
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("error") or "任务归档导入失败")
     return res
+
+
+# ---------- 6. 服务端任务归档仓（归档移出 / 列表 / 还原 / 下载 / 删除） ----------
+
+class ArchiveTaskBody(BaseModel):
+    remove_active: bool = False
+
+
+class RestoreArchiveBody(BaseModel):
+    delete_archive_after: bool = False
+
+
+@router.get("/task-archives")
+async def list_task_archives_api(request: Request) -> dict[str, Any]:
+    _require_non_observer(request)
+    items = await asyncio.to_thread(list_stored_task_archives)
+    return {"ok": True, "items": items, "count": len(items)}
+
+
+@router.post("/tasks/{task_id}/archive")
+async def archive_task_to_store_api(
+    task_id: str,
+    body: ArchiveTaskBody,
+    request: Request,
+) -> dict[str, Any]:
+    _require_non_observer(request)
+    try:
+        return await asyncio.to_thread(
+            archive_task_to_store,
+            task_id,
+            remove_active=body.remove_active,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/task-archives/{archive_id}/download")
+async def download_stored_task_archive_api(archive_id: str, request: Request) -> Response:
+    _require_non_observer(request)
+    try:
+        filename, zip_bytes = await asyncio.to_thread(get_stored_task_archive_bytes, archive_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/task-archives/{archive_id}/restore")
+async def restore_stored_task_archive_api(
+    archive_id: str,
+    body: RestoreArchiveBody,
+    request: Request,
+) -> dict[str, Any]:
+    _require_non_observer(request)
+    try:
+        res = await asyncio.to_thread(
+            restore_stored_task_archive,
+            archive_id,
+            delete_archive_after=body.delete_archive_after,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "归档还原失败")
+    return res
+
+
+@router.delete("/task-archives/{archive_id}")
+async def delete_stored_task_archive_api(archive_id: str, request: Request) -> dict[str, Any]:
+    _require_non_observer(request)
+    res = await asyncio.to_thread(delete_stored_task_archive, archive_id)
+    if not res.get("ok"):
+        raise HTTPException(status_code=404, detail=res.get("error") or "归档不存在")
+    return res
+
+
+# ---------- 7. 新建任务模板 & 多类型附件实时解包审计与创建后联动绑定 ----------
+
+class TaskTemplateBody(BaseModel):
+    id: str = ""
+    name: str
+    description: str = ""
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class BindTaskDraftBody(BaseModel):
+    draft_id: str = ""
+    company_ids: list[str] = Field(default_factory=list)
+    source_task_ids: list[str] = Field(default_factory=list)
+    seed_first_intent: bool = False
+    first_intent_goal: str = ""
+    task_category: str = ""
+    confirmed_cyberspace_urls: list[str] = Field(default_factory=list)
+    stage_cyberspace_candidates: bool = False
+    cyberspace_engine: str = ""
+    cyberspace_query: str = ""
+    verify_paths: list[str] = Field(default_factory=list)
+
+
+class NetDeviceSynthesizeBody(BaseModel):
+    preset_id: str = "router_gateway"
+    vendor: str = ""
+    model: str = ""
+    title: str = ""
+    body: str = ""
+    header: str = ""
+    port: str = ""
+    check_paths: list[str] = Field(default_factory=list)
+
+
+class CyberspaceCandidateQueryBody(BaseModel):
+    query: str
+    engine: str = "fofa"
+    max_results: int = 30
+
+
+class ConfirmTaskScopeBody(BaseModel):
+    selected_urls: list[str]
+    verify_paths: list[str] = Field(default_factory=list)
+    start_task: bool = True
+
+
+@router.get("/task-templates")
+async def list_task_templates_api(request: Request) -> dict[str, Any]:
+    _require_non_observer(request)
+    items = await asyncio.to_thread(list_task_templates)
+    return {"ok": True, "items": items, "count": len(items)}
+
+
+@router.post("/task-templates")
+async def upsert_task_template_api(body: TaskTemplateBody, request: Request) -> dict[str, Any]:
+    _require_non_observer(request)
+    try:
+        tpl = await asyncio.to_thread(upsert_task_template, body.model_dump())
+        return {"ok": True, "template": tpl}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/task-templates/{template_id}")
+async def delete_task_template_api(template_id: str, request: Request) -> dict[str, Any]:
+    _require_non_observer(request)
+    try:
+        res = await asyncio.to_thread(delete_task_template, template_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not res.get("ok"):
+        raise HTTPException(status_code=404, detail=res.get("error") or "模板不存在")
+    return res
+
+
+@router.post("/tasks/stage-attachment")
+async def stage_task_attachment_api(
+    request: Request,
+    file: UploadFile = File(...),
+    draft_id: str = Form(default=""),
+    base_url_hint: str = Form(default=""),
+    category_hint: str = Form(default=""),
+    vendor_hint: str = Form(default=""),
+    model_hint: str = Form(default=""),
+    defer_reverse: bool = Form(default=False),
+    run_vision: bool = Form(default=False),
+    vision_question: str = Form(default=""),
+) -> dict[str, Any]:
+    _require_non_observer(request)
+    raw = await file.read(MAX_ATTACHMENT_BYTES + 1)
+    if len(raw) > MAX_ATTACHMENT_BYTES:
+        raise HTTPException(status_code=413, detail="上传附件超过 128MB 安全体积上限")
+    res = await asyncio.to_thread(
+        stage_task_attachment,
+        raw,
+        filename=file.filename or "attachment.bin",
+        draft_id=draft_id,
+        base_url_hint=base_url_hint,
+        category_hint=category_hint,
+        vendor_hint=vendor_hint,
+        model_hint=model_hint,
+        defer_reverse=defer_reverse,
+        run_vision=run_vision,
+        vision_question=vision_question,
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "附件解析失败")
+    return res
+
+
+@router.post("/tasks/{task_id}/bind-draft")
+async def bind_draft_to_task_api(
+    task_id: str,
+    body: BindTaskDraftBody,
+    request: Request,
+) -> dict[str, Any]:
+    _require_non_observer(request)
+    res = await asyncio.to_thread(
+        bind_draft_to_task,
+        task_id,
+        draft_id=body.draft_id,
+        company_ids=body.company_ids,
+        source_task_ids=body.source_task_ids,
+        seed_first_intent=body.seed_first_intent,
+        first_intent_goal=body.first_intent_goal,
+        task_category=body.task_category,
+        confirmed_cyberspace_urls=body.confirmed_cyberspace_urls,
+        stage_cyberspace_candidates=body.stage_cyberspace_candidates,
+        cyberspace_engine=body.cyberspace_engine,
+        cyberspace_query=body.cyberspace_query,
+        verify_paths=body.verify_paths,
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "草稿绑定失败")
+    return res
+
+
+# ---------- 8. 固件与网络设备逆向指纹合成、测绘候选检索与人工范围确认 ----------
+
+@router.get("/net-device/catalog")
+async def get_net_device_catalog_api(request: Request) -> dict[str, Any]:
+    _require_non_observer(request)
+    return {"ok": True, "items": NETWORK_DEVICE_CATALOG}
+
+
+@router.post("/net-device/synthesize")
+async def synthesize_net_device_fingerprint_api(
+    body: NetDeviceSynthesizeBody,
+    request: Request,
+) -> dict[str, Any]:
+    _require_non_observer(request)
+    return await asyncio.to_thread(synthesize_device_fingerprint, body.model_dump())
+
+
+@router.post("/firmware/upload")
+async def upload_and_audit_firmware_api(
+    request: Request,
+    file: UploadFile = File(...),
+    vendor: str = Form(default=""),
+    model: str = Form(default=""),
+) -> dict[str, Any]:
+    _require_non_observer(request)
+    raw = await file.read(MAX_ATTACHMENT_BYTES + 1)
+    if len(raw) > MAX_ATTACHMENT_BYTES:
+        raise HTTPException(status_code=413, detail="固件文件超过 128MB 安全体积上限")
+    res = await asyncio.to_thread(
+        audit_firmware_bytes,
+        raw,
+        filename=file.filename or "firmware.bin",
+        vendor_hint=vendor,
+        model_hint=model,
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "固件解析失败")
+    return res
+
+
+@router.post("/cyberspace/query-candidates")
+async def query_cyberspace_candidates_api(
+    body: CyberspaceCandidateQueryBody,
+    request: Request,
+) -> dict[str, Any]:
+    """仅调用空间测绘引擎返回候选设备列表供用户勾选确认范围，未确认前不对任何公网设备发包。"""
+    _require_non_observer(request)
+    return await asyncio.to_thread(
+        query_cyberspace_candidates_sync,
+        body.query,
+        engine_name=body.engine,
+        max_results=body.max_results,
+    )
+
+
+@router.get("/tasks/scope-candidates/summary")
+async def get_scope_candidates_summary_api(request: Request) -> dict[str, Any]:
+    _require_non_observer(request)
+    return await asyncio.to_thread(list_task_scope_candidates, "")
+
+
+@router.get("/tasks/{task_id}/scope-candidates")
+async def list_task_scope_candidates_api(task_id: str, request: Request) -> dict[str, Any]:
+    _require_non_observer(request)
+    return await asyncio.to_thread(list_task_scope_candidates, task_id)
+
+
+@router.post("/tasks/{task_id}/scope-candidates/confirm")
+async def confirm_task_scope_candidates_api(
+    task_id: str,
+    body: ConfirmTaskScopeBody,
+    request: Request,
+) -> dict[str, Any]:
+    _require_non_observer(request)
+    res = await asyncio.to_thread(
+        confirm_task_scope_candidates,
+        task_id,
+        body.selected_urls,
+        verify_paths=body.verify_paths,
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "范围确认失败")
+    if body.start_task:
+        msg = f"人工已确认 {res.get('confirmed_count', 0)} 台目标设备测试范围，渗透验证智能体开始结合逆向结果执行漏洞复现"
+        async with SessionLocal() as session:
+            t = await session.get(Task, task_id)
+            if t is not None:
+                t.status = "running"
+            session.add(TaskEvent(task_id=task_id, agent="orchestrator", kind="scope_confirmed", message=msg))
+            await session.commit()
+        await bus.publish(task_id, {"agent": "orchestrator", "kind": "scope_confirmed", "message": msg})
+        await manager.ensure_running(task_id)
+        res["started"] = True
+    return res
+
+
+@router.post("/tasks/{task_id}/scope-candidates/re-scout")
+async def rescout_task_scope_candidates_api(
+    task_id: str,
+    body: CyberspaceCandidateQueryBody,
+    request: Request,
+) -> dict[str, Any]:
+    """在任务详情内调整测绘语句或补充 Key 后重新触发空间测绘智能体检索候选设备。"""
+    _require_non_observer(request)
+    cy = await asyncio.to_thread(
+        query_cyberspace_candidates_sync,
+        body.query,
+        engine_name=body.engine,
+        max_results=body.max_results,
+    )
+    if not cy.get("ok"):
+        return cy
+    cands = list(cy.get("candidates") or [])
+    if cands:
+        await asyncio.to_thread(
+            save_task_scope_candidates,
+            task_id,
+            cands,
+            engine=body.engine,
+            query=body.query,
+        )
+    async with SessionLocal() as session:
+        t = await session.get(Task, task_id)
+        if t is not None:
+            prof = dict(t.program_profile or {})
+            meta = dict(prof.get("category_meta") or {})
+            meta["cyberspace_engine"] = body.engine
+            meta["cyberspace_query"] = body.query
+            meta["cyberspace_matched_total"] = int(cy.get("total_matched_in_engine") or 0)
+            meta["cyberspace_candidates_count"] = len(cands)
+            meta["cyberspace_error"] = ""
+            prof["category_meta"] = meta
+            t.program_profile = prof
+            t.engine = body.engine
+            t.fofa_query = body.query
+            await session.commit()
+    return cy

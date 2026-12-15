@@ -128,6 +128,8 @@ export interface RiddleTaskStats {
 
 export type TrackMode = "src_sweep" | "deep_pentest" | "hybrid";
 
+export type TaskCategory = "web_src" | "mobile_app" | "miniprogram" | "firmware_device";
+
 export interface ProgramProfile {
   platform?: string;
   handle?: string;
@@ -141,7 +143,13 @@ export interface ProgramProfile {
   dry_run?: boolean;
   allow_race?: boolean;
   use_proxy_pool?: boolean | null;
+  subprocess_proxy?: boolean;
   evidence_verify_mode?: "block_high" | "warn" | "off" | string;
+  task_category?: TaskCategory | string;
+  category_meta?: Record<string, unknown>;
+  custom_tools?: string[];
+  task_brief?: string;
+  budget?: Partial<BudgetPolicyConfig>;
 }
 
 export interface TaskCredentialItem {
@@ -367,13 +375,18 @@ export interface WhiteboxAuditResult {
 export interface MCPServerItem {
   id: string;
   name: string;
-  transport: "http" | "stdio" | string;
+  transport: "http" | "sse" | "stdio" | string;
   endpoint: string;
   args: string[];
   header_keys: string[];
+  env_keys?: string[];
+  insecure_tls?: boolean;
   enabled: boolean;
   tools_count: number;
   tools: Array<{ name: string; description?: string; inputSchema?: Record<string, unknown> }>;
+  tools_hash?: string;
+  tools_changed?: boolean;
+  last_latency_ms?: number;
   last_status: string;
   last_error: string;
   last_checked_at: string;
@@ -1948,7 +1961,7 @@ export const riddleApi = {
     id?: string;
     name: string;
     description: string;
-    exec_kind: "http_template" | "command_template";
+    exec_kind: "http_template" | "command_template" | "python_script" | string;
     parameters_schema?: Record<string, unknown>;
     template_spec: Record<string, unknown>;
     enabled?: boolean;
@@ -2002,7 +2015,605 @@ export const riddleApi = {
       restored_counts: Record<string, number>;
     }>("/p4/tasks/archive/import", { method: "POST", body: form });
   },
+  listStoredTaskArchives: () =>
+    riddleFetch<{ ok: boolean; items: StoredTaskArchiveItem[]; count: number }>("/p4/task-archives"),
+  archiveTaskToStore: (taskId: string, removeActive = false) =>
+    riddleFetch<{ ok: boolean; archive: StoredTaskArchiveItem }>(
+      `/p4/tasks/${encodeURIComponent(taskId)}/archive`,
+      { method: "POST", body: JSON.stringify({ remove_active: removeActive }) },
+    ),
+  downloadStoredTaskArchive: (archiveId: string) =>
+    downloadWithAuth(`/p4/task-archives/${encodeURIComponent(archiveId)}/download`, `riddle_archive_${archiveId}.zip`),
+  restoreStoredTaskArchive: (archiveId: string, deleteArchiveAfter = false) =>
+    riddleFetch<{
+      ok: boolean;
+      restored_task_id: string;
+      task_name: string;
+      restored_counts: Record<string, number>;
+    }>(`/p4/task-archives/${encodeURIComponent(archiveId)}/restore`, {
+      method: "POST",
+      body: JSON.stringify({ delete_archive_after: deleteArchiveAfter }),
+    }),
+  deleteStoredTaskArchive: (archiveId: string) =>
+    riddleFetch<{ ok: boolean; deleted: string }>(`/p4/task-archives/${encodeURIComponent(archiveId)}`, {
+      method: "DELETE",
+    }),
+  listTaskTemplates: () =>
+    riddleFetch<{ ok: boolean; items: TaskTemplateItem[]; count: number }>("/p4/task-templates"),
+  saveTaskTemplate: (body: { id?: string; name: string; description?: string; config: Record<string, unknown> }) =>
+    riddleFetch<{ ok: boolean; template: TaskTemplateItem }>("/p4/task-templates", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteTaskTemplate: (templateId: string) =>
+    riddleFetch<{ ok: boolean; deleted: string }>(`/p4/task-templates/${encodeURIComponent(templateId)}`, {
+      method: "DELETE",
+    }),
+  stageTaskAttachment: (
+    file: File,
+    opts: {
+      draftId?: string;
+      baseUrlHint?: string;
+      categoryHint?: string;
+      vendorHint?: string;
+      modelHint?: string;
+      deferReverse?: boolean;
+      runVision?: boolean;
+      visionQuestion?: string;
+    } = {},
+  ) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (opts.draftId) form.append("draft_id", opts.draftId);
+    if (opts.baseUrlHint) form.append("base_url_hint", opts.baseUrlHint);
+    if (opts.categoryHint) form.append("category_hint", opts.categoryHint);
+    if (opts.vendorHint) form.append("vendor_hint", opts.vendorHint);
+    if (opts.modelHint) form.append("model_hint", opts.modelHint);
+    if (opts.deferReverse) form.append("defer_reverse", "true");
+    if (opts.runVision) form.append("run_vision", "true");
+    if (opts.visionQuestion) form.append("vision_question", opts.visionQuestion);
+    return riddleFetch<StagedTaskAttachmentItem>("/p4/tasks/stage-attachment", {
+      method: "POST",
+      body: form,
+    });
+  },
+  bindDraftToTask: (
+    taskId: string,
+    body: {
+      draft_id?: string;
+      company_ids?: string[];
+      source_task_ids?: string[];
+      seed_first_intent?: boolean;
+      first_intent_goal?: string;
+      task_category?: string;
+      confirmed_cyberspace_urls?: string[];
+      stage_cyberspace_candidates?: boolean;
+      cyberspace_engine?: string;
+      cyberspace_query?: string;
+      verify_paths?: string[];
+    },
+  ) =>
+    riddleFetch<{
+      ok: boolean;
+      task_id: string;
+      bound_attachments: number;
+      added_scope_targets: number;
+      confirmed_cyberspace_count?: number;
+      pending_scope_candidates?: number;
+      total_manual_targets: number;
+      assets_written: number;
+      seeded_intents: number;
+    }>(`/p4/tasks/${encodeURIComponent(taskId)}/bind-draft`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getNetDeviceCatalog: () =>
+    riddleFetch<{
+      ok: boolean;
+      items: Array<{
+        id: string;
+        name: string;
+        default_fofa: string;
+        check_paths: string[];
+        description: string;
+      }>;
+    }>("/p4/net-device/catalog"),
+  synthesizeNetDeviceFingerprint: (body: {
+    preset_id?: string;
+    vendor?: string;
+    model?: string;
+    title?: string;
+    body?: string;
+    header?: string;
+    port?: string;
+    check_paths?: string[];
+  }) =>
+    riddleFetch<{
+      ok: boolean;
+      preset_id: string;
+      preset_name: string;
+      vendor: string;
+      model: string;
+      fofa_query: string;
+      queries_by_engine: Record<string, string>;
+      verify_paths: string[];
+    }>("/p4/net-device/synthesize", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  queryCyberspaceCandidates: (body: {
+    query: string;
+    engine?: string;
+    max_results?: number;
+  }) =>
+    riddleFetch<CyberspaceCandidateQueryResponse>("/p4/cyberspace/query-candidates", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getScopeCandidatesSummary: () =>
+    riddleFetch<{ ok: boolean; pending_by_task: Record<string, number> }>("/p4/tasks/scope-candidates/summary"),
+  listTaskScopeCandidates: (taskId: string) =>
+    riddleFetch<{
+      ok: boolean;
+      task_id: string;
+      items: ScopeCandidateItem[];
+      count: number;
+      pending_count: number;
+    }>(`/p4/tasks/${encodeURIComponent(taskId)}/scope-candidates`),
+  confirmTaskScopeCandidates: (
+    taskId: string,
+    body: { selected_urls: string[]; verify_paths?: string[]; start_task?: boolean },
+  ) =>
+    riddleFetch<{
+      ok: boolean;
+      task_id: string;
+      confirmed_count: number;
+      queued_targets: number;
+      seeded_intents: number;
+      assets_written: number;
+      started?: boolean;
+    }>(`/p4/tasks/${encodeURIComponent(taskId)}/scope-candidates/confirm`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  rescoutTaskScopeCandidates: (
+    taskId: string,
+    body: { query: string; engine?: string; max_results?: number },
+  ) =>
+    riddleFetch<CyberspaceCandidateQueryResponse>(
+      `/p4/tasks/${encodeURIComponent(taskId)}/scope-candidates/re-scout`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  // ── Skill Packages IDE & Agent 4D Assembly Hub (/api/hub) ──────
+  listSkillPackages: () =>
+    riddleFetch<{
+      items: SkillPackageItem[];
+      missing: Array<{ skill_name: string; calls: number; last_seen: string }>;
+      total_calls: number;
+    }>("/hub/skills"),
+  createSkillPackage: (body: {
+    name: string;
+    title?: string;
+    description?: string;
+    tags?: string[];
+    content?: string;
+  }) =>
+    riddleFetch<{ ok: boolean; skill: SkillPackageDetail }>("/hub/skills", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  importSkillPackageZip: (file: File, overwrite = true) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return riddleFetch<{ ok: boolean; imported: string[]; count: number }>(
+      `/hub/skills/import-zip?overwrite=${overwrite ? "true" : "false"}`,
+      { method: "POST", body: fd },
+    );
+  },
+  getSkillPackageDetail: (skillName: string) =>
+    riddleFetch<SkillPackageDetail>(`/hub/skills/${encodeURIComponent(skillName)}`),
+  readSkillPackageFile: (skillName: string, path = "SKILL.md") =>
+    riddleFetch<{ ok: boolean; skill_name: string; path: string; size_bytes: number; content: string; entries: string[] }>(
+      `/hub/skills/${encodeURIComponent(skillName)}/file?path=${encodeURIComponent(path)}`,
+    ),
+  writeSkillPackageFile: (skillName: string, path: string, content: string) =>
+    riddleFetch<{ ok: boolean; skill_name: string; path: string; size_bytes: number; entries: string[] }>(
+      `/hub/skills/${encodeURIComponent(skillName)}/file`,
+      { method: "PUT", body: JSON.stringify({ path, content }) },
+    ),
+  mkdirSkillPackageDir: (skillName: string, path: string) =>
+    riddleFetch<{ ok: boolean; skill_name: string; entries: string[] }>(
+      `/hub/skills/${encodeURIComponent(skillName)}/mkdir`,
+      { method: "POST", body: JSON.stringify({ path }) },
+    ),
+  deleteSkillPackageOrPath: (skillName: string, path = "") =>
+    riddleFetch<{ ok: boolean; entries?: string[]; deleted_skill?: string }>(
+      `/hub/skills/${encodeURIComponent(skillName)}${path ? `?path=${encodeURIComponent(path)}` : ""}`,
+      { method: "DELETE" },
+    ),
+  exportSkillPackageZip: (skillName: string) =>
+    downloadWithAuth(`/hub/skills/${encodeURIComponent(skillName)}/export-zip`, `skill_${skillName}.zip`),
+
+  listAgentProfiles: () =>
+    riddleFetch<{ items: AgentProfileItem[] }>("/hub/agents"),
+  createCustomAgent: (body: {
+    key: string;
+    name: string;
+    description?: string;
+    custom_prompt?: string;
+    reasoning_effort?: string;
+    bound_skills?: string[];
+  }) =>
+    riddleFetch<{ ok: boolean; agent: AgentProfileDetail }>("/hub/agents", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getAgentProfileDetail: (agentKey: string) =>
+    riddleFetch<AgentProfileDetail>(`/hub/agents/${encodeURIComponent(agentKey)}`),
+  updateAgentProfile: (agentKey: string, patch: Record<string, unknown>) =>
+    riddleFetch<{ ok: boolean; agent: AgentProfileDetail }>(`/hub/agents/${encodeURIComponent(agentKey)}`, {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }),
+  rollbackAgentPromptVersion: (agentKey: string, versionId: number) =>
+    riddleFetch<{ ok: boolean; agent: AgentProfileDetail }>(
+      `/hub/agents/${encodeURIComponent(agentKey)}/rollback/${versionId}`,
+      { method: "POST" },
+    ),
+  deleteCustomAgent: (agentKey: string) =>
+    riddleFetch<{ ok: boolean; deleted: string }>(`/hub/agents/${encodeURIComponent(agentKey)}`, {
+      method: "DELETE",
+    }),
+  getAgentAssemblyChain: (agentKey: string) =>
+    riddleFetch<AgentAssemblyChainResponse>(`/hub/agents/${encodeURIComponent(agentKey)}/chain`),
+
+  listMcpPresets: () =>
+    riddleFetch<{ items: MCPPresetItem[] }>("/hub/mcp/presets"),
+  createMcpServerFull: (body: {
+    id?: string;
+    name: string;
+    transport: string;
+    endpoint: string;
+    args?: string[];
+    headers?: Record<string, string>;
+    env?: Record<string, string>;
+    insecure_tls?: boolean;
+  }) =>
+    riddleFetch<{ ok: boolean; server: MCPServerItem }>("/hub/mcp/servers", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  toggleMcpServer: (serverId: string) =>
+    riddleFetch<{ ok: boolean; server: MCPServerItem }>(`/hub/mcp/servers/${encodeURIComponent(serverId)}/toggle`, {
+      method: "POST",
+    }),
+
+  getUnifiedToolCatalog: () =>
+    riddleFetch<{ items: UnifiedToolCatalogItem[]; builtin_count: number; custom_count: number }>("/hub/tools/catalog"),
+  saveBuiltinToolOverride: (
+    toolName: string,
+    body: {
+      enabled?: boolean;
+      custom_description?: string;
+      param_defaults?: Record<string, unknown>;
+      reset?: boolean;
+    },
+  ) =>
+    riddleFetch<{ ok: boolean }>(`/hub/tools/builtin/${encodeURIComponent(toolName)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  testRunCustomTool: (body: {
+    tool_id_or_name?: string;
+    exec_kind?: string;
+    template_spec?: Record<string, unknown>;
+    arguments?: Record<string, unknown>;
+  }) =>
+    riddleFetch<Record<string, unknown>>("/hub/tools/test-run", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  importProxySubscriptionUrl: (subscription_url: string, label_prefix = "clash") =>
+    riddleFetch<{ ok: boolean; added: number; skipped: number; parsed_total: number }>(
+      "/hub/proxies/import-subscription",
+      { method: "POST", body: JSON.stringify({ subscription_url, label_prefix }) },
+    ),
+  probeAllProxies: () =>
+    riddleFetch<{ ok: boolean; tested: number; alive: number; results: Array<Record<string, unknown>> }>(
+      "/hub/proxies/probe-all",
+      { method: "POST" },
+    ),
+
+  getOobRelaySettings: () =>
+    riddleFetch<OOBRelaySettings>("/hub/oob/relay"),
+  saveOobRelaySettings: (body: Partial<OOBRelaySettings>) =>
+    riddleFetch<{ ok: boolean; settings: OOBRelaySettings }>("/hub/oob/relay", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  manageOobTunnel: (action: "start" | "stop") =>
+    riddleFetch<{ ok: boolean; tunnel_running?: boolean; pid?: number; error?: string }>("/hub/oob/relay/tunnel", {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    }),
+  selfTestOobCallback: () =>
+    riddleFetch<{ ok: boolean; callback_url: string; http_status?: number; hit_recorded?: boolean; error?: string }>(
+      "/hub/oob/relay/self-test",
+      { method: "POST" },
+    ),
+
+  // ── Upgrade 3 & 4: Sessions, Workspace, Live Model Switch, Cooldown Reset & Lineage ──
+  resetProviderHealth: (health_ref = "") =>
+    riddleFetch<{ ok: boolean; cleared: number }>("/settings/provider-health-reset", {
+      method: "POST",
+      body: JSON.stringify({ health_ref }),
+    }),
+  listTaskSessions: (taskId: string) =>
+    riddleFetch<TaskSessionsOverviewResponse>(`/hub/tasks/${encodeURIComponent(taskId)}/sessions`),
+  getTaskSessionDetail: (taskId: string, sessionKey: string, limit = 180) =>
+    riddleFetch<TaskSessionDetailResponse>(
+      `/hub/tasks/${encodeURIComponent(taskId)}/sessions/${encodeURIComponent(sessionKey)}/detail?limit=${limit}`,
+    ),
+  steerTaskSession: (
+    taskId: string,
+    body: { session_key: string; message: string; dimension?: string },
+  ) =>
+    riddleFetch<{ ok: boolean; mode: string; message: string }>(
+      `/hub/tasks/${encodeURIComponent(taskId)}/sessions/steer`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  switchTaskModel: (
+    taskId: string,
+    body: {
+      inherit_global?: boolean;
+      model?: string;
+      base_url?: string;
+      protocol?: string;
+      key_ref?: string;
+    },
+  ) =>
+    riddleFetch<{ ok: boolean; task_id: string; model_info: TaskModelSwitchInfo }>(
+      `/hub/tasks/${encodeURIComponent(taskId)}/model`,
+      { method: "PUT", body: JSON.stringify(body) },
+    ),
+  listTaskWorkspace: (taskId: string) =>
+    riddleFetch<{ ok: boolean; task_id: string; total_files: number; entries: TaskWorkspaceEntry[] }>(
+      `/hub/tasks/${encodeURIComponent(taskId)}/workspace`,
+    ),
+  readTaskWorkspaceFile: (taskId: string, path: string) =>
+    riddleFetch<TaskWorkspaceFileResponse>(
+      `/hub/tasks/${encodeURIComponent(taskId)}/workspace/file?path=${encodeURIComponent(path)}`,
+    ),
+  downloadTaskWorkspaceFile: (taskId: string, path: string, filename?: string) =>
+    downloadWithAuth(
+      `/hub/tasks/${encodeURIComponent(taskId)}/workspace/file?path=${encodeURIComponent(path)}&raw=1`,
+      filename || path.split("/").pop() || "workspace_file",
+    ),
+  getFindingLineage: (findingId: string) =>
+    riddleFetch<FindingLineageResponse>(`/hub/findings/${encodeURIComponent(findingId)}/lineage`),
+  replayFindingLineage: (findingId: string) =>
+    riddleFetch<{ ok: boolean; replay: Record<string, unknown>; regression: FindingRegressionItem | null }>(
+      `/hub/findings/${encodeURIComponent(findingId)}/replay`,
+      { method: "POST" },
+    ),
 };
+
+export interface SkillPackageItem {
+  name: string;
+  title: string;
+  description: string;
+  tags: string[];
+  builtin: boolean;
+  files_count: number;
+  has_scripts: boolean;
+  has_references: boolean;
+  entries: string[];
+  calls: number;
+  last_used: string;
+  bound_agents: string[];
+}
+
+export interface SkillPackageDetail {
+  name: string;
+  title: string;
+  description: string;
+  tags: string[];
+  builtin: boolean;
+  entries: string[];
+  skill_md: string;
+  recent_calls: Array<{ rel_path: string; agent_key: string; task_id: string; created_at: string }>;
+}
+
+export interface AgentProfileItem {
+  key: string;
+  name: string;
+  stage: string;
+  description: string;
+  builtin: boolean;
+  enabled: boolean;
+  prompt_mode: "append" | "prepend" | "replace" | string;
+  custom_prompt: string;
+  has_custom_prompt: boolean;
+  base_prompt_summary: string;
+  llm_model_override: string;
+  reasoning_effort: "" | "low" | "medium" | "high" | string;
+  max_turns: number;
+  timeout_sec: number;
+  wrapup_prompt: string;
+  bound_skills: string[];
+  bound_mcps: string[];
+  effective_mcp_ids: string[];
+  disabled_tools: string[];
+  custom_tools: string[];
+  skill_count: number;
+  mcp_count: number;
+  tool_count: number;
+  updated_at: string;
+}
+
+export interface AgentPromptVersionItem {
+  id: number;
+  version_num: number;
+  prompt_mode: string;
+  custom_prompt: string;
+  note: string;
+  created_at: string;
+}
+
+export interface AgentProfileDetail extends AgentProfileItem {
+  versions: AgentPromptVersionItem[];
+}
+
+export interface AgentAssemblyChainResponse {
+  agent: AgentProfileDetail;
+  llm_resolution: {
+    model_override: string;
+    reasoning_effort: string;
+    max_turns: number | string;
+    timeout_sec: number;
+  };
+  segments: Array<{
+    id: string;
+    title: string;
+    source: string;
+    editable: boolean;
+    gated: boolean;
+    status: string;
+    chars: number;
+    preview: string;
+  }>;
+  estimated_prompt_chars: number;
+  estimated_prompt_tokens: number;
+  active_skills: Array<{ name: string; title: string; calls: number }>;
+  active_mcps: Array<{ id: string; name: string; transport: string; tools_count: number }>;
+  active_tools: Array<{ name: string; category: string; source: string }>;
+  excluded: {
+    skills: string[];
+    mcps: string[];
+    tools: string[];
+  };
+}
+
+export interface MCPPresetItem {
+  id: string;
+  name: string;
+  title: string;
+  description: string;
+  transport: "stdio" | "http" | "sse" | string;
+  endpoint: string;
+  args: string[];
+  env_keys: string[];
+  requires: string;
+}
+
+export interface UnifiedToolCatalogItem {
+  id?: string;
+  name: string;
+  raw_name?: string;
+  source: "builtin" | "custom";
+  exec_kind?: string;
+  category: string;
+  description: string;
+  default_description: string;
+  has_override: boolean;
+  enabled: boolean;
+  locked_core: boolean;
+  template_spec?: Record<string, unknown>;
+  parameters: Array<{
+    name: string;
+    type: string;
+    required: boolean;
+    description: string;
+    default_value: unknown;
+  }>;
+}
+
+export interface OOBRelaySettings {
+  mode: "local" | "public_url" | "ssh_tunnel" | string;
+  public_base_url: string;
+  ssh_host: string;
+  ssh_port: number;
+  ssh_user: string;
+  ssh_key_path: string;
+  remote_bind_port: number;
+  effective_base_url: string;
+  tunnel_running: boolean;
+  tunnel_pid?: number | null;
+  tunnel_started_at?: string;
+  tunnel_last_error?: string;
+}
+
+export interface ScopeCandidateItem {
+  id?: string;
+  task_id?: string;
+  url: string;
+  host?: string;
+  ip: string;
+  port: string;
+  protocol?: string;
+  title: string;
+  domain: string;
+  org: string;
+  engine?: string;
+  source_query?: string;
+  status?: "pending" | "confirmed" | "rejected" | string;
+}
+
+export interface CyberspaceCandidateQueryResponse {
+  ok: boolean;
+  engine: string;
+  engine_display?: string;
+  query: string;
+  key_missing?: boolean;
+  error?: string;
+  total_matched_in_engine?: number;
+  count?: number;
+  candidates?: ScopeCandidateItem[];
+}
+
+export interface StoredTaskArchiveItem {
+  id: string;
+  origin_task_id: string;
+  task_name: string;
+  src_type: string;
+  track_mode: string;
+  orig_status: string;
+  size_bytes: number;
+  bundle_sha256: string;
+  counts: Record<string, number>;
+  removed_active?: boolean;
+  created_at: string;
+}
+
+export interface TaskTemplateItem {
+  id: string;
+  name: string;
+  builtin: boolean;
+  description: string;
+  config: Record<string, unknown>;
+  updated_at?: string;
+}
+
+export interface StagedTaskAttachmentItem {
+  ok: boolean;
+  attachment_id: string;
+  draft_id: string;
+  filename: string;
+  size_bytes: number;
+  kind: "apk" | "wxapkg" | "firmware" | "source_zip" | "openapi" | "sourcemap" | "image" | "file" | string;
+  staged_path: string;
+  extract_dir: string;
+  extracted_targets: string[];
+  synthesized_queries?: Record<string, string>;
+  verify_paths?: string[];
+  routes_count: number;
+  risks_count: number;
+  summary: string;
+  markdown_bullet: string;
+  audit_detail: Record<string, unknown>;
+}
 
 export interface FindingVerificationBundleResponse {
   ok: boolean;
@@ -2227,4 +2838,164 @@ export interface BenchmarkCompareResponse {
     change: "improved" | "regressed" | "unchanged";
     elapsed_ms_delta: number;
   }>;
+}
+
+export interface TaskModelSwitchOption {
+  id: string;
+  label: string;
+  model: string;
+  base_url: string;
+  protocol: string;
+  key_ref?: string;
+  inherit_global: boolean;
+}
+
+export interface TaskModelSwitchInfo {
+  current_model: string;
+  current_protocol: string;
+  current_base_url: string;
+  inherit_global: boolean;
+  options: TaskModelSwitchOption[];
+}
+
+export interface TaskSessionNavItem {
+  key: string;
+  group: "lead" | "planner" | "audit" | "workers" | string;
+  index?: number;
+  target_id?: string;
+  title: string;
+  subtitle?: string;
+  status: "running" | "done" | "blocked" | "queued" | "idle" | string;
+  conversation_id?: string;
+  findings_count?: number;
+  event_count: number;
+}
+
+export interface TaskSessionsOverviewResponse {
+  ok: boolean;
+  task_id: string;
+  task_name: string;
+  task_status: string;
+  task_brief: string;
+  lead_conversation_id: string;
+  model_info: TaskModelSwitchInfo;
+  token_usage: {
+    prompt_tokens: number;
+    cache_hit_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+    cost_usd: number;
+  };
+  pending_intercepts: InterceptItem[];
+  sessions: TaskSessionNavItem[];
+  workers: TaskSessionNavItem[];
+}
+
+export interface TaskSessionStepItem {
+  id: string;
+  step_type: "thought" | "tool_use" | "finding" | "directive" | "milestone" | "error" | string;
+  kind: string;
+  agent: string;
+  level: string;
+  title: string;
+  summary: string;
+  detail: string;
+  tool_name: string;
+  finding_id: string;
+  round?: number | null;
+  ts: string;
+}
+
+export interface TaskSessionDetailResponse {
+  ok: boolean;
+  session_key: string;
+  target_id?: string;
+  title: string;
+  subtitle?: string;
+  target_status?: string;
+  mode: "chat" | "stream";
+  conversation_id?: string;
+  steps: TaskSessionStepItem[];
+}
+
+export interface TaskWorkspaceEntry {
+  path: string;
+  name: string;
+  size_bytes: number;
+  kind: "code" | "image" | "binary" | string;
+  group: "manifest" | "attachments" | "targets" | string;
+}
+
+export interface TaskWorkspaceFileResponse {
+  ok: boolean;
+  path: string;
+  kind: "code" | "image" | "binary" | string;
+  mime: string;
+  size_bytes: number;
+  raw_url: string;
+  content: string;
+  truncated: boolean;
+}
+
+export interface FindingLineageTrafficPacket {
+  id: string;
+  role: string;
+  method: string;
+  url: string;
+  status_code: number;
+  request_head: string;
+  response_head: string;
+  body_excerpt: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface FindingLineageResponse {
+  ok: boolean;
+  finding: {
+    id: string;
+    task_id: string;
+    target_id: string;
+    title: string;
+    vuln_type: string;
+    severity: string;
+    target_url: string;
+    created_at: string;
+  };
+  asset: {
+    host: string;
+    root_domain: string;
+    url: string;
+    ip: string;
+    title: string;
+    org: string;
+    fingerprints: string[];
+  };
+  intent_session: {
+    task_id: string;
+    task_name: string;
+    target_id: string;
+    session_key: string;
+    intent_id: string;
+    dimension: string;
+    intent_title: string;
+    hypothesis: string;
+    intent_status: string;
+    llm_model: string;
+    worker_rounds: number;
+    thought_summary: string;
+  };
+  tool_calls: Array<{
+    kind: string;
+    tool_name: string;
+    summary: string;
+    command_or_url: string;
+    ts: string;
+  }>;
+  traffic: {
+    baseline: FindingLineageTrafficPacket | null;
+    proof: FindingLineageTrafficPacket | null;
+    supporting_count: number;
+  };
+  regression: FindingRegressionItem | null;
 }

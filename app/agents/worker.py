@@ -545,8 +545,24 @@ class Worker:
                 + "只挖此目标；自主侦察取证，结束调用 finish。"
             )
             self._emit("worker_start", target=self.target, prompt_version=self.prompt_version)
+        base_sys = worker_system_prompt(
+            self.src_type,
+            self.prompt_version,
+            src_rules=self.src_rules,
+            fusion_block=fusion_worker_block(),
+        )
+        try:
+            from app.fusion.agent_assembly import apply_agent_prompt_assembly
+
+            base_sys = apply_agent_prompt_assembly(
+                "worker",
+                base_sys,
+                db_path=getattr(self.executor, "db_path_override", None),
+            )
+        except Exception:
+            pass
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": worker_system_prompt(self.src_type, self.prompt_version, src_rules=self.src_rules, fusion_block=fusion_worker_block()) + _shell_env_hint()},
+            {"role": "system", "content": base_sys + _shell_env_hint()},
             {"role": "user", "content": _WORKER_STATIC_PREFIX},
             {"role": "user", "content": user_content},
         ]
@@ -646,10 +662,37 @@ class Worker:
                 try:
                     from app.tools.custom_tools import build_custom_tool_schemas
 
-                    tools += build_custom_tool_schemas(db_path=getattr(self.executor, "db_path_override", None))
+                    prof_obj = getattr(self.executor, "program_profile", None) or {}
+                    only_custom = prof_obj.get("custom_tools") if isinstance(prof_obj, dict) else None
+                    tools += build_custom_tool_schemas(
+                        only_names=only_custom if isinstance(only_custom, list) else None,
+                        db_path=getattr(self.executor, "db_path_override", None),
+                    )
+                except Exception:
+                    pass
+                try:
+                    from app.fusion.agent_assembly import filter_and_override_tools_for_agent
+
+                    tools = filter_and_override_tools_for_agent(
+                        "worker",
+                        tools,
+                        db_path=getattr(self.executor, "db_path_override", None),
+                    )
                 except Exception:
                     pass
                 send_messages = compact_messages(messages, rounds)
+                prof_brief = ""
+                try:
+                    prof_obj = getattr(self.executor, "program_profile", None) or {}
+                    if isinstance(prof_obj, dict):
+                        prof_brief = str(prof_obj.get("task_brief") or "").strip()
+                except Exception:
+                    prof_brief = ""
+                if prof_brief:
+                    send_messages.append({
+                        "role": "user",
+                        "content": f"[任务背景与挂载附件摘要]\n{prof_brief[:2500]}",
+                    })
                 # 每轮注入当前状态块（会话态 + 认知卡 + 工作笔记）——临时消息，不存入 messages 历史，
                 # 避免累积膨胀；每轮新鲜生成，始终反映最新的 cookie/token/notes/认知卡。
                 # 这是连续性的核心：即使旧历史被压缩成摘要，worker 仍能看到自己当前
@@ -2128,6 +2171,47 @@ class Worker:
             q_txt = (args.get("question") or "").strip()
             self._emit("tool_vision_inspect", round=rnd, image_path=ipath[:120])
             return self.executor.inspect_visual_evidence(image_path=ipath, question=q_txt, llm_client=self.llm)
+
+        if name == "audit_whitebox_source":
+            self._mark_tool_used(name, rnd)
+            sdir = (args.get("source_dir") or "").strip()
+            if not sdir:
+                return self._tool_arg_error("audit_whitebox_source", "source_dir", "必须传入源码目录 source_dir。")
+            self._emit("tool_whitebox_audit", round=rnd, source_dir=sdir[:120])
+            return self.executor.audit_whitebox_source(
+                source_dir=sdir,
+                base_url=str(args.get("base_url") or ""),
+            )
+
+        if name == "audit_firmware_image":
+            self._mark_tool_used(name, rnd)
+            fpath = (args.get("firmware_path") or "").strip()
+            if not fpath:
+                return self._tool_arg_error("audit_firmware_image", "firmware_path", "必须传入固件文件路径 firmware_path。")
+            self._emit("tool_firmware_audit", round=rnd, firmware_path=fpath[:120])
+            return self.executor.audit_firmware_image(
+                firmware_path=fpath,
+                vendor=str(args.get("vendor") or ""),
+                model=str(args.get("model") or ""),
+            )
+
+        if name == "propose_cyberspace_candidates":
+            self._mark_tool_used(name, rnd)
+            q_str = (args.get("query") or "").strip()
+            if not q_str:
+                return self._tool_arg_error("propose_cyberspace_candidates", "query", "必须传入测绘查询语句 query。")
+            max_res = int(args.get("max_results") or 20)
+            self._emit("tool_cyberspace_candidates", round=rnd, query=q_str[:120])
+            return self.executor.propose_cyberspace_candidates(query=q_str, max_results=max_res)
+
+        if name == "read_skill":
+            self._mark_tool_used(name, rnd)
+            s_name = (args.get("skill_name") or "").strip()
+            if not s_name:
+                return self._tool_arg_error("read_skill", "skill_name", "必须传入技能包名称 skill_name。")
+            f_path = (args.get("file_path") or "SKILL.md").strip()
+            self._emit("tool_read_skill", round=rnd, skill=s_name[:60], file_path=f_path[:120])
+            return self.executor.read_skill(skill_name=s_name, file_path=f_path)
 
         if name.startswith("custom_"):
             self._mark_tool_used(name, rnd)

@@ -72,7 +72,9 @@ import {
   type ChatConversationItem,
   type ChatMentionItem,
   type ChatModelOption,
+  type InterceptItem,
 } from "@/lib/riddle-api";
+import { InlineInterceptBar } from "@/components/inline-intercept-bar";
 import { cn } from "@/lib/utils";
 import { ChatTranscript, RichMarkdown } from "./_components/chat-transcript";
 
@@ -188,6 +190,20 @@ export default function ChatPage() {
   const [sideInput, setSideInput] = React.useState("");
   const [sideBusy, setSideBusy] = React.useState(false);
   const [sideHistoryByConv, setSideHistoryByConv] = React.useState<Record<string, SideQuestionEntry[]>>({});
+  const [pendingIntercepts, setPendingIntercepts] = React.useState<InterceptItem[]>([]);
+
+  const reloadPendingIntercepts = React.useCallback(async () => {
+    try {
+      const res = await riddleApi.listIntercepts({ status: "pending" });
+      setPendingIntercepts(res.items ?? []);
+    } catch {}
+  }, []);
+
+  React.useEffect(() => {
+    void reloadPendingIntercepts();
+    const t = setInterval(() => void reloadPendingIntercepts(), 4000);
+    return () => clearInterval(t);
+  }, [reloadPendingIntercepts]);
 
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -1218,6 +1234,13 @@ export default function ChatPage() {
               </div>
             ) : null}
 
+            {/* Inline High-Risk Command Approval Bar */}
+            {pendingIntercepts.length > 0 ? (
+              <div className="mb-2.5">
+                <InlineInterceptBar items={pendingIntercepts} onDecided={reloadPendingIntercepts} />
+              </div>
+            ) : null}
+
             {/* Pending Attachments */}
             {attachments.length > 0 ? (
               <div className="mb-2 flex flex-wrap gap-1.5">
@@ -1292,6 +1315,58 @@ export default function ChatPage() {
                   >
                     @ 引用
                   </Button>
+
+                  {models.length > 0 ? (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 gap-1 px-2 font-mono text-muted-foreground text-xs"
+                        >
+                          <Zap className="size-3 text-amber-500" />
+                          <span className="max-w-[140px] truncate">
+                            {selectedConv?.model_override || draftModel || models[0]?.model || "默认模型"}
+                          </span>
+                          <ChevronDown className="size-3" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="w-64">
+                        <DropdownMenuItem
+                          onClick={async () => {
+                            if (selectedConv) {
+                              await riddleApi.updateChatConversation(selectedConv.id, { model_override: "" });
+                              await reloadConvs();
+                            } else {
+                              setDraftModel("");
+                            }
+                            toast.success("已切换为跟随全局默认模型");
+                          }}
+                        >
+                          跟随全局默认模型
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        {models.map((m) => (
+                          <DropdownMenuItem
+                            key={m.model}
+                            className="font-mono text-xs"
+                            onClick={async () => {
+                              if (selectedConv) {
+                                await riddleApi.updateChatConversation(selectedConv.id, { model_override: m.model });
+                                await reloadConvs();
+                              } else {
+                                setDraftModel(m.model);
+                              }
+                              toast.success(`当前会话模型已切换为：${m.model}`);
+                            }}
+                          >
+                            {m.label || m.model}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  ) : null}
                 </div>
 
                 <div className="flex items-center gap-2">

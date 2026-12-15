@@ -104,6 +104,7 @@ _STREAM_IMPORTANT_KINDS = frozenset({
     "escalate_error", "escalate_abandon",
     "worker_directive_queued", "worker_directive",
     "planner_round", "intent_completed", "finding_unverified_hallucination", "prompt_injection_alert",
+    "reverse_start", "reverse_done", "awaiting_scope_confirm", "scope_confirmed",
 })
 # Verbose / Worker Trace：细粒度事件（默认活动流不回放，verbose 或 trace API 才返回）。
 _STREAM_TRACE_KINDS = frozenset({

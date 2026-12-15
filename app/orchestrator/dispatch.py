@@ -223,7 +223,11 @@ class DispatchMixin:
                     task.fofa_config = fc0
                     await session.commit()
 
+            from app.orchestrator.category_pipeline import run_autonomous_category_stage
             from app.tools.program_profile import normalize_track_mode
+
+            if await run_autonomous_category_stage(self, session, task):
+                return
             track_mode = normalize_track_mode(task.track_mode)
 
             # 1. 先派发已有队列，再跑搜集。

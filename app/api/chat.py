@@ -197,6 +197,21 @@ CHAT_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_skill",
+            "description": "按需读取平台技能包（Skill Package）的 SKILL.md 或 references/、scripts/ 子文件。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "skill_name": {"type": "string", "description": "技能包名称"},
+                    "file_path": {"type": "string", "default": "SKILL.md", "description": "相对路径，默认 SKILL.md"},
+                },
+                "required": ["skill_name"],
+            },
+        },
+    },
 ]
 
 # ── Pydantic 请求模型 ─────────────────────────────────────────
@@ -470,6 +485,17 @@ async def _execute_chat_tool(conv_id: str, tool_name: str, args: dict[str, Any])
     if tool_name == "read_chat_attachment":
         return _safe_read_attachment(conv_id, str(args.get("filename") or ""))
 
+    if tool_name == "read_skill":
+        from app.fusion.skill_packages import read_skill_file
+
+        res = read_skill_file(
+            str(args.get("skill_name") or ""),
+            str(args.get("file_path") or "SKILL.md"),
+            record_telemetry=True,
+            agent_key="assistant",
+        )
+        return str(res.get("content") or res.get("error") or "")
+
     async with SessionLocal() as session:
         if tool_name == "search_riddle_findings":
             stmt = (
@@ -626,13 +652,36 @@ async def _execute_chat_tool(conv_id: str, tool_name: str, args: dict[str, Any])
 
 
 # ── 构建历史对话消息窗口 ──────────────────────────────────────
+def _resolve_chat_agent_meta(agent_key: str) -> dict[str, str]:
+    if agent_key in _CHAT_AGENTS_MAP:
+        base = _CHAT_AGENTS_MAP[agent_key]
+        try:
+            from app.fusion.agent_assembly import apply_agent_prompt_assembly
+
+            sys_p = apply_agent_prompt_assembly("assistant" if agent_key == "assistant" else agent_key, base["system_prompt"])
+        except Exception:
+            sys_p = base["system_prompt"]
+        return {"key": base["key"], "name": base["name"], "description": base["description"], "system_prompt": sys_p}
+
+    try:
+        from app.fusion.agent_assembly import apply_agent_prompt_assembly, get_agent_profile_detail
+
+        prof = get_agent_profile_detail(agent_key)
+        raw_base = prof.get("custom_prompt") or f"你是 {prof.get('name', agent_key)}。{prof.get('description', '')}"
+        sys_p = apply_agent_prompt_assembly(agent_key, raw_base)
+        return {"key": prof["key"], "name": prof["name"], "description": prof["description"], "system_prompt": sys_p}
+    except Exception:
+        fallback = CHAT_AGENTS[0]
+        return fallback
+
+
 async def _load_conversation_history_messages(
     session: AsyncSession,
     conv: ChatConversation,
     *,
     max_turns: int = 24,
 ) -> list[dict[str, Any]]:
-    agent_info = _CHAT_AGENTS_MAP.get(conv.agent_key) or CHAT_AGENTS[0]
+    agent_info = _resolve_chat_agent_meta(conv.agent_key)
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": agent_info["system_prompt"]},
     ]
@@ -840,14 +889,29 @@ async def _run_conversation_turn(
 # ── API 路由 ──────────────────────────────────────────────────
 @router.get("/agents")
 async def list_chat_agents(session: AsyncSession = Depends(get_session)):
-    """返回可用的对话 Agent 角色与模型选项。"""
+    """返回可用的对话 Agent 角色（含 Agent 装配中心新建的自定义角色）与模型选项。"""
     await refresh_cache(session)
     models = _available_model_options()
+    base_list = [
+        {"key": a["key"], "name": a["name"], "description": a["description"]}
+        for a in CHAT_AGENTS
+    ]
+    seen_keys = {a["key"] for a in base_list}
+    try:
+        from app.fusion.agent_assembly import list_agent_profiles
+
+        for ag in list_agent_profiles():
+            if not ag.get("builtin") and ag.get("enabled", True) and ag["key"] not in seen_keys:
+                seen_keys.add(ag["key"])
+                base_list.append({
+                    "key": ag["key"],
+                    "name": ag["name"],
+                    "description": ag.get("description") or "自定义装配智能体",
+                })
+    except Exception:
+        pass
     return {
-        "agents": [
-            {"key": a["key"], "name": a["name"], "description": a["description"]}
-            for a in CHAT_AGENTS
-        ],
+        "agents": base_list,
         "models": models,
         "llm_ready": bool(resolve_llm_providers(None)),
     }
@@ -977,7 +1041,12 @@ async def create_conversation(
 ):
     agent_key = (req.agent_key or "assistant").strip()
     if agent_key not in _CHAT_AGENTS_MAP:
-        raise HTTPException(status_code=400, detail=f"未知对话角色：{agent_key}")
+        try:
+            from app.fusion.agent_assembly import get_agent_profile_detail
+
+            get_agent_profile_detail(agent_key)
+        except Exception:
+            raise HTTPException(status_code=400, detail=f"未知对话角色：{agent_key}")
     title = (req.title or "").strip() or "新对话"
     if len(title) > _MAX_TITLE_LEN:
         raise HTTPException(status_code=400, detail=f"标题最多 {_MAX_TITLE_LEN} 个字符")

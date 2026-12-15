@@ -1008,6 +1008,67 @@ SESSION_TOOL_SCHEMAS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "audit_whitebox_source",
+            "description": "对任务挂载的白盒源码目录执行静态路由与高危代码汇点（SQL拼接/SSRF/命令执行/反序列化/文件读写）扫描，自动写入双图并派发复现意图。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "source_dir": {"type": "string", "description": "源码目录路径"},
+                    "base_url": {"type": "string", "description": "对应测试环境或目标基础 URL"},
+                },
+                "required": ["source_dir"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "audit_firmware_image",
+            "description": "对本地固件或网络设备包执行逆向解包与分析：识别容器头、Web 服务、管理面标题、CGI/管理接口与代码风险汇点，并生成 6 大空间测绘指纹查询语句。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "firmware_path": {"type": "string", "description": "固件或设备包文件路径"},
+                    "vendor": {"type": "string", "description": "可选厂商提示"},
+                    "model": {"type": "string", "description": "可选型号提示"},
+                },
+                "required": ["firmware_path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "propose_cyberspace_candidates",
+            "description": "根据逆向提取的固件或网络设备指纹查询空间测绘引擎，将命中资产提交至任务的「待人工确认范围池」（须经用户确认授权范围后才可对公网设备开展复现验证）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "空间测绘指纹查询语句"},
+                    "max_results": {"type": "integer", "description": "拉取候选设备上限（1-50，默认 20）"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_skill",
+            "description": "按需渐进加载已挂载技能包（Skill Package）的主文档 SKILL.md 或 references/、scripts/ 下的专项子手册，获取具体场景的检查清单与利用方法论。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "skill_name": {"type": "string", "description": "技能包名称（如 web-api-hunting、firmware-device-audit）"},
+                    "file_path": {"type": "string", "default": "SKILL.md", "description": "包内相对路径，默认 SKILL.md，也可填 references/xxx.md"},
+                },
+                "required": ["skill_name"],
+            },
+        },
+    },
 ]
 
 

@@ -2,32 +2,48 @@
 
 import * as React from "react";
 import {
-  Activity,
   Brain,
-  CheckCircle2,
-  Layers,
   Loader2,
+  PlugZap,
   Plus,
-  RefreshCw,
+  RotateCcw,
   Save,
-  Server,
   Sparkles,
+  Star,
   Trash2,
-  Wifi,
-  XCircle,
+  Zap,
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { PageHeader } from "@/components/page-header";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { riddleApi, type FusionConfigState, type RiddleSettingsResponse } from "@/lib/riddle-api";
+import { type FusionConfigState, type RiddleSettingsResponse, riddleApi } from "@/lib/riddle-api";
 import { cn } from "@/lib/utils";
 
 interface PoolProviderItem {
@@ -42,21 +58,33 @@ interface PoolProviderItem {
   enabled: boolean;
 }
 
+const PROTOCOL_BADGE_CLS: Record<string, string> = {
+  anthropic_messages: "border-orange-500/40 text-orange-600 dark:text-orange-400",
+  openai_chat: "border-emerald-500/40 text-emerald-600 dark:text-emerald-400",
+  auto: "border-sky-500/40 text-sky-600 dark:text-sky-400",
+};
+
+const PROTOCOL_SHORT: Record<string, string> = {
+  anthropic_messages: "ANTHROPIC",
+  openai_chat: "OPENAI",
+  auto: "AUTO",
+};
+
 const ROLE_CARDS = [
   {
     id: "planner",
     title: "Planner · 战略规划",
-    desc: "负责目标拆解、攻击面优先级调度与任务级多轮探索路线规划，推荐推理能力强的模型。",
+    desc: "负责目标拆解、攻击面优先级调度与多轮探索路线规划，推荐高推理能力模型。",
   },
   {
     id: "worker",
     title: "Worker · 自主渗透执行",
-    desc: "高频调用工具（HTTP / Shell / 浏览器）执行侦察、验证与深挖，推荐工具调用稳定且响应快的模型。",
+    desc: "高频调用工具（HTTP / Shell / 浏览器）执行侦察、验证与深挖，推荐工具调用稳定的模型。",
   },
   {
     id: "reviewer",
-    title: "Reviewer · AI 初审验证",
-    desc: "负责漏洞复现确认、危害评级、去重与打回深挖指令，推荐严谨、低幻觉模型。",
+    title: "Reviewer · AI 复核验证",
+    desc: "负责漏洞复现确认、危害定级、去重与打回深挖指令，推荐严谨、低幻觉模型。",
   },
   {
     id: "judge",
@@ -65,31 +93,61 @@ const ROLE_CARDS = [
   },
 ];
 
+function inferPrimaryTitle(model: string, baseUrl: string): string {
+  const m = model.toLowerCase();
+  if (m.includes("claude")) return "Claude 主力配置";
+  if (m.includes("deepseek")) return "DeepSeek 主力配置";
+  if (m.includes("gpt") || m.includes("o1") || m.includes("o3")) return "OpenAI 主力配置";
+  if (m.includes("qwen")) return "Qwen 主力配置";
+  if (m.includes("gemini")) return "Gemini 主力配置";
+  if (baseUrl) {
+    try {
+      return new URL(baseUrl).hostname;
+    } catch {}
+  }
+  return "默认激活配置";
+}
+
 export default function LlmAndRoutingPage() {
   const [settings, setSettings] = React.useState<RiddleSettingsResponse | null>(null);
   const [fusionCfg, setFusionCfg] = React.useState<FusionConfigState | null>(null);
   const [presets, setPresets] = React.useState<Array<Record<string, unknown>>>([]);
   const [healthSnap, setHealthSnap] = React.useState<Record<string, unknown> | null>(null);
-  const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
 
-  // LLM Single & Pool State
+  // Core LLM State
   const [mode, setMode] = React.useState<"single" | "pool">("single");
   const [baseUrl, setBaseUrl] = React.useState("");
-  const [apiKey, setApiKey] = React.useState("");
   const [model, setModel] = React.useState("");
   const [fallbackModels, setFallbackModels] = React.useState("");
   const [protocol, setProtocol] = React.useState("auto");
   const [temperature, setTemperature] = React.useState(0.2);
   const [providers, setProviders] = React.useState<PoolProviderItem[]>([]);
 
-  // Probing & Testing State
+  // Quick Test State on Cards
+  const [testingTarget, setTestingTarget] = React.useState<string | null>(null);
+
+  // Profile Drawer State ("primary" | number index in providers | "new" | null)
+  const [drawerTarget, setDrawerTarget] = React.useState<"primary" | "new" | number | null>(null);
+  const [formName, setFormName] = React.useState("");
+  const [formBaseUrl, setFormBaseUrl] = React.useState("");
+  const [formProtocol, setFormProtocol] = React.useState("auto");
+  const [formApiKey, setFormApiKey] = React.useState("");
+  const [formModel, setFormModel] = React.useState("");
+  const [formFallbacks, setFormFallbacks] = React.useState("");
+  const [formTemp, setFormTemp] = React.useState(0.2);
+  const [formWeight, setFormWeight] = React.useState(1);
+  const [formEnabled, setFormEnabled] = React.useState(true);
   const [probedModels, setProbedModels] = React.useState<string[]>([]);
   const [probingModels, setProbingModels] = React.useState(false);
-  const [testingLlm, setTestingLlm] = React.useState(false);
-  const [testResult, setTestResult] = React.useState<Record<string, unknown> | null>(null);
 
-  // Role Routing State
+  // Pool Failover Drawer State
+  const [poolDrawerOpen, setPoolDrawerOpen] = React.useState(false);
+
+  // Delete Pool Provider Alert
+  const [deleteProviderIdx, setDeleteProviderIdx] = React.useState<number | null>(null);
+
+  // Role Routing State + Edit Dialog
   const [roleRoutingEnabled, setRoleRoutingEnabled] = React.useState(true);
   const [roleModels, setRoleModels] = React.useState<Record<string, string>>({
     planner: "",
@@ -97,177 +155,139 @@ export default function LlmAndRoutingPage() {
     reviewer: "",
     judge: "",
   });
+  const [editingRoleId, setEditingRoleId] = React.useState<string | null>(null);
+  const [roleDraftModel, setRoleDraftModel] = React.useState("");
 
   const loadAll = React.useCallback(async () => {
-    setLoading(true);
-    try {
-      const [sRes, fRes, pRes, hRes] = await Promise.allSettled([
-        riddleApi.getSettings(),
-        riddleApi.getFusionConfig(),
-        riddleApi.getLlmPresets(),
-        riddleApi.getProviderHealth(),
-      ]);
-      if (sRes.status === "fulfilled") {
-        const s = sRes.value;
-        setSettings(s);
-        setMode(s.llm.mode === "pool" ? "pool" : "single");
-        setBaseUrl(s.llm.base_url || "");
-        setApiKey("");
-        setModel(s.llm.model || "");
-        const extras = (s.llm.models || []).filter((m) => m && m !== s.llm.model);
-        setFallbackModels(extras.join(", "));
-        setProtocol(s.llm.protocol || "auto");
-        setTemperature(typeof s.llm.temperature === "number" ? s.llm.temperature : 0.2);
-        const rawProviders = (s.llm.providers || []) as Array<Record<string, unknown>>;
-        setProviders(
-          rawProviders.map((item, idx) => ({
-            name: String(item.name ?? `端点 ${idx + 1}`),
-            base_url: String(item.base_url ?? ""),
-            api_key: "",
-            api_key_set: Boolean(item.api_key_set ?? item.api_key),
-            key_ref: String(item.key_ref ?? ""),
-            model: String(item.model ?? ""),
-            protocol: String(item.protocol ?? "auto"),
-            weight: Number(item.weight ?? 1),
-            enabled: item.enabled !== false,
-          })),
-        );
-      }
-      if (fRes.status === "fulfilled") {
-        const cfg = fRes.value.config;
-        setFusionCfg(cfg);
-        setRoleRoutingEnabled(Boolean(cfg.role_routing_enabled));
-        setRoleModels({
-          planner: cfg.role_models?.planner ?? "",
-          worker: cfg.role_models?.worker ?? "",
-          reviewer: cfg.role_models?.reviewer ?? "",
-          judge: cfg.role_models?.judge ?? "",
-        });
-      }
-      if (pRes.status === "fulfilled") {
-        setPresets(pRes.value.presets ?? []);
-      }
-      if (hRes.status === "fulfilled") {
-        setHealthSnap(hRes.value);
-      }
-    } catch (err) {
-      toast.error(`加载模型配置失败：${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setLoading(false);
+    const [sRes, fRes, pRes, hRes] = await Promise.allSettled([
+      riddleApi.getSettings(),
+      riddleApi.getFusionConfig(),
+      riddleApi.getLlmPresets(),
+      riddleApi.getProviderHealth(),
+    ]);
+    if (sRes.status === "fulfilled") {
+      const s = sRes.value;
+      setSettings(s);
+      setMode(s.llm.mode === "pool" ? "pool" : "single");
+      setBaseUrl(s.llm.base_url || "");
+      setModel(s.llm.model || "");
+      const extras = (s.llm.models || []).filter((m) => m && m !== s.llm.model);
+      setFallbackModels(extras.join(", "));
+      setProtocol(s.llm.protocol || "auto");
+      setTemperature(typeof s.llm.temperature === "number" ? s.llm.temperature : 0.2);
+      const rawProviders = (s.llm.providers || []) as Array<Record<string, unknown>>;
+      setProviders(
+        rawProviders.map((item, idx) => ({
+          name: String(item.name ?? `备用端点 ${idx + 1}`),
+          base_url: String(item.base_url ?? ""),
+          api_key: "",
+          api_key_set: Boolean(item.api_key_set ?? item.api_key),
+          key_ref: String(item.key_ref ?? ""),
+          model: String(item.model ?? ""),
+          protocol: String(item.protocol ?? "auto"),
+          weight: Number(item.weight ?? 1),
+          enabled: item.enabled !== false,
+        })),
+      );
     }
+    if (fRes.status === "fulfilled") {
+      const cfg = fRes.value.config;
+      setFusionCfg(cfg);
+      setRoleRoutingEnabled(Boolean(cfg.role_routing_enabled));
+      setRoleModels({
+        planner: cfg.role_models?.planner ?? "",
+        worker: cfg.role_models?.worker ?? "",
+        reviewer: cfg.role_models?.reviewer ?? "",
+        judge: cfg.role_models?.judge ?? "",
+      });
+    }
+    if (pRes.status === "fulfilled") setPresets(pRes.value.presets ?? []);
+    if (hRes.status === "fulfilled") setHealthSnap(hRes.value);
   }, []);
 
   React.useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
-  const applyPreset = (preset: Record<string, unknown>) => {
-    if (typeof preset.base_url === "string" && preset.base_url) setBaseUrl(preset.base_url);
-    if (typeof preset.protocol === "string" && preset.protocol) setProtocol(preset.protocol);
-    const recModels = Array.isArray(preset.models) ? (preset.models as string[]) : [];
-    if (typeof preset.default_model === "string" && preset.default_model) {
-      setModel(preset.default_model);
-    } else if (recModels[0]) {
-      setModel(recModels[0]);
+  const openProfileDrawer = (target: "primary" | "new" | number) => {
+    setDrawerTarget(target);
+    setProbedModels([]);
+    if (target === "primary") {
+      setFormName(inferPrimaryTitle(model, baseUrl));
+      setFormBaseUrl(baseUrl);
+      setFormProtocol(protocol);
+      setFormApiKey("");
+      setFormModel(model);
+      setFormFallbacks(fallbackModels);
+      setFormTemp(temperature);
+      setFormWeight(1);
+      setFormEnabled(true);
+    } else if (target === "new") {
+      setFormName(`备用配置 ${providers.length + 1}`);
+      setFormBaseUrl(baseUrl || "https://api.openai.com/v1");
+      setFormProtocol("auto");
+      setFormApiKey("");
+      setFormModel("");
+      setFormFallbacks("");
+      setFormTemp(0.2);
+      setFormWeight(1);
+      setFormEnabled(true);
+    } else {
+      const p = providers[target];
+      if (!p) return;
+      setFormName(p.name);
+      setFormBaseUrl(p.base_url);
+      setFormProtocol(p.protocol || "auto");
+      setFormApiKey("");
+      setFormModel(p.model);
+      setFormFallbacks("");
+      setFormTemp(temperature);
+      setFormWeight(p.weight || 1);
+      setFormEnabled(p.enabled);
     }
-    if (recModels.length > 0) setProbedModels(recModels);
-    toast.success(`已填充预设：${String(preset.name ?? preset.label ?? preset.id ?? "预设")}`);
   };
 
-  const handleProbeModels = async () => {
+  const applyPresetInDrawer = (p: Record<string, unknown>) => {
+    if (typeof p.name === "string" && drawerTarget === "new") setFormName(p.name);
+    if (typeof p.base_url === "string" && p.base_url) setFormBaseUrl(p.base_url);
+    if (typeof p.protocol === "string" && p.protocol) setFormProtocol(p.protocol);
+    const recModels = Array.isArray(p.models) ? (p.models as string[]) : [];
+    if (typeof p.default_model === "string" && p.default_model) setFormModel(p.default_model);
+    else if (recModels[0]) setFormModel(recModels[0]);
+    if (recModels.length > 0) setProbedModels(recModels);
+    toast.success(`已填入预设：${String(p.name ?? p.label ?? p.id)}`);
+  };
+
+  const handleProbeModelsInDrawer = async () => {
     setProbingModels(true);
     try {
       const res = await riddleApi.probeLlmModels({
-        base_url: baseUrl.trim() || undefined,
-        api_key: apiKey.trim() || undefined,
-        protocol,
-        model: model.trim() || undefined,
+        base_url: formBaseUrl.trim() || undefined,
+        api_key: formApiKey.trim() || undefined,
+        protocol: formProtocol,
+        model: formModel.trim() || undefined,
       });
       const list = res.models ?? [];
       if (list.length > 0) {
         setProbedModels(list);
-        toast.success(`拉取成功：共发现 ${list.length} 个可用模型`);
+        toast.success(`发现 ${list.length} 个可用模型`);
       } else {
-        toast.error(res.error || "未能从该端点拉取到模型列表，请手动填写模型名");
+        toast.error(res.error || "未能拉取模型列表，请手动输入模型名");
       }
-    } catch (err) {
-      toast.error(`拉取模型列表失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setProbingModels(false);
     }
   };
 
-  const handleRecommendTemp = async () => {
-    try {
-      const res = await riddleApi.recommendTemperature(model.trim(), "hunt");
-      if (typeof res.temperature === "number") {
-        setTemperature(res.temperature);
-        toast.success(`推荐温度 ${res.temperature}${res.reason ? `：${res.reason}` : ""}`);
-      }
-    } catch (err) {
-      toast.error(`获取推荐温度失败：${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-
-  const handleTestLlm = async () => {
-    setTestingLlm(true);
-    setTestResult(null);
-    try {
-      const payload =
-        mode === "pool"
-          ? {
-              providers: providers.map((p) => ({
-                name: p.name,
-                base_url: p.base_url,
-                api_key: p.api_key.trim() || undefined,
-                key_ref: p.key_ref || undefined,
-                model: p.model,
-                protocol: p.protocol,
-                weight: p.weight,
-                enabled: p.enabled,
-              })),
-            }
-          : {
-              base_url: baseUrl.trim() || undefined,
-              api_key: apiKey.trim() || undefined,
-              model: model.trim() || undefined,
-              protocol,
-              temperature,
-            };
-      const res = await riddleApi.testLlm(payload);
-      setTestResult(res);
-      if (res.ok) {
-        toast.success("LLM 连通性与工具调用探测通过");
-      } else {
-        toast.error(String(res.error ?? "连通测试未通过，请查看详情"));
-      }
-    } catch (err) {
-      toast.error(`连通测试失败：${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setTestingLlm(false);
-    }
-  };
-
-  const handleSaveLlm = async () => {
-    setSaving(true);
-    try {
-      const fallbackList = fallbackModels
-        .split(/[\r\n,，]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const mergedModels = [model.trim(), ...fallbackList.filter((m) => m !== model.trim())].filter(Boolean);
-
-      const llmPayload: Record<string, unknown> = {
-        mode,
-        base_url: baseUrl.trim(),
-        model: model.trim(),
-        models: mergedModels,
+  const persistProvidersList = async (nextProviders: PoolProviderItem[], nextMode = mode) => {
+    await riddleApi.putSettings({
+      llm: {
+        mode: nextMode,
+        base_url: baseUrl,
+        model,
         protocol,
         temperature,
-      };
-      if (apiKey.trim()) llmPayload.api_key = apiKey.trim();
-      if (mode === "pool") {
-        llmPayload.providers = providers.map((p) => ({
+        providers: nextProviders.map((p) => ({
           name: p.name.trim() || "端点",
           base_url: p.base_url.trim(),
           ...(p.api_key.trim() ? { api_key: p.api_key.trim() } : {}),
@@ -276,11 +296,69 @@ export default function LlmAndRoutingPage() {
           protocol: p.protocol,
           weight: p.weight,
           enabled: p.enabled,
-        }));
-      }
+        })),
+      },
+    });
+  };
 
-      await riddleApi.putSettings({ llm: llmPayload });
-      toast.success("主力模型与调度配置已保存并热生效");
+  const handleSaveDrawer = async () => {
+    if (!formModel.trim()) {
+      toast.error("请填写模型名");
+      return;
+    }
+    setSaving(true);
+    try {
+      if (drawerTarget === "primary") {
+        const fbList = formFallbacks
+          .split(/[\r\n,，]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const mergedModels = [formModel.trim(), ...fbList.filter((m) => m !== formModel.trim())];
+        const llmPayload: Record<string, unknown> = {
+          mode,
+          base_url: formBaseUrl.trim(),
+          model: formModel.trim(),
+          models: mergedModels,
+          protocol: formProtocol,
+          temperature: formTemp,
+        };
+        if (formApiKey.trim()) llmPayload.api_key = formApiKey.trim();
+        await riddleApi.putSettings({ llm: llmPayload });
+        toast.success("已保存主力模型配置");
+      } else if (drawerTarget === "new") {
+        const nextList: PoolProviderItem[] = [
+          ...providers,
+          {
+            name: formName.trim() || `配置 ${providers.length + 1}`,
+            base_url: formBaseUrl.trim(),
+            api_key: formApiKey.trim(),
+            model: formModel.trim(),
+            protocol: formProtocol,
+            weight: formWeight || 1,
+            enabled: formEnabled,
+          },
+        ];
+        await persistProvidersList(nextList, mode);
+        toast.success("已添加模型配置");
+      } else if (typeof drawerTarget === "number") {
+        const nextList = providers.map((p, idx) =>
+          idx === drawerTarget
+            ? {
+                ...p,
+                name: formName.trim() || p.name,
+                base_url: formBaseUrl.trim(),
+                api_key: formApiKey.trim(),
+                model: formModel.trim(),
+                protocol: formProtocol,
+                weight: formWeight || 1,
+                enabled: formEnabled,
+              }
+            : p,
+        );
+        await persistProvidersList(nextList, mode);
+        toast.success("已更新模型配置");
+      }
+      setDrawerTarget(null);
       await loadAll();
     } catch (err) {
       toast.error(`保存失败：${err instanceof Error ? err.message : String(err)}`);
@@ -289,17 +367,79 @@ export default function LlmAndRoutingPage() {
     }
   };
 
-  const handleSaveRouting = async () => {
+  const handleActivateProvider = async (idx: number) => {
+    const p = providers[idx];
+    if (!p) return;
     setSaving(true);
     try {
-      await riddleApi.putFusionConfig({
-        role_routing_enabled: roleRoutingEnabled,
-        role_models: roleModels,
+      await riddleApi.putSettings({
+        llm: {
+          mode,
+          base_url: p.base_url,
+          model: p.model,
+          protocol: p.protocol,
+          temperature,
+        },
       });
-      toast.success("融合四角色分层路由已保存");
+      toast.success(`已切换激活模型：${p.name} (${p.model})`);
       await loadAll();
     } catch (err) {
-      toast.error(`保存角色路由失败：${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`切换失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleQuickTest = async (id: string, payload: Record<string, unknown>, label: string) => {
+    if (testingTarget) return;
+    setTestingTarget(id);
+    try {
+      const res = await riddleApi.testLlm(payload);
+      if (res.ok) {
+        toast.success(`「${label}」连通与工具调用探测通过`);
+      } else {
+        toast.error(`「${label}」测试失败：${String(res.error ?? "连接或认证异常")}`);
+      }
+    } catch (err) {
+      toast.error(`测试出错：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setTestingTarget(null);
+    }
+  };
+
+  const togglePoolMode = async (enablePool: boolean) => {
+    const nextMode = enablePool ? "pool" : "single";
+    setMode(nextMode);
+    try {
+      await persistProvidersList(providers, nextMode);
+      toast.success(enablePool ? "已开启多配置轮询与故障转移" : "已关闭轮询（仅使用星标激活配置）");
+      await loadAll();
+    } catch (err) {
+      toast.error(`切换失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const toggleRoleRouting = async (v: boolean) => {
+    setRoleRoutingEnabled(v);
+    try {
+      await riddleApi.putFusionConfig({ role_routing_enabled: v, role_models: roleModels });
+      toast.success(v ? "已启用四角色分层路由" : "已关闭分层路由（全部继承主力配置）");
+    } catch (err) {
+      setRoleRoutingEnabled(!v);
+      toast.error(`保存失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const saveSingleRoleOverride = async () => {
+    if (!editingRoleId) return;
+    const nextRoles = { ...roleModels, [editingRoleId]: roleDraftModel.trim() };
+    setRoleModels(nextRoles);
+    setSaving(true);
+    try {
+      await riddleApi.putFusionConfig({ role_routing_enabled: roleRoutingEnabled, role_models: nextRoles });
+      toast.success("已更新角色模型路由");
+      setEditingRoleId(null);
+      await loadAll();
     } finally {
       setSaving(false);
     }
@@ -308,443 +448,735 @@ export default function LlmAndRoutingPage() {
   const healthProviders = Array.isArray(healthSnap?.providers)
     ? (healthSnap.providers as Array<Record<string, unknown>>)
     : [];
+  const singleHealthObj =
+    ((healthSnap?.single as Record<string, unknown> | undefined)?.health as Record<string, unknown> | undefined) || {};
+  const singleHealthRef = String((healthSnap?.single as Record<string, unknown> | undefined)?.health_ref ?? "");
+
+  // Live 1s countdown ticker when any endpoint has an active cooldown_remaining_sec
+  const [snapLoadedAt, setSnapLoadedAt] = React.useState(() => Date.now());
+  const [nowMs, setNowMs] = React.useState(() => Date.now());
+
+  React.useEffect(() => {
+    setSnapLoadedAt(Date.now());
+    setNowMs(Date.now());
+  }, [healthSnap]);
+
+  const anyCooldown = React.useMemo(() => {
+    if (Number(singleHealthObj.cooldown_remaining_sec ?? 0) > 0) return true;
+    return healthProviders.some((hp) => {
+      const h = (hp.health as Record<string, unknown>) || {};
+      return Number(h.cooldown_remaining_sec ?? 0) > 0;
+    });
+  }, [singleHealthObj, healthProviders]);
+
+  React.useEffect(() => {
+    if (!anyCooldown) return;
+    const t = setInterval(() => {
+      const cur = Date.now();
+      setNowMs(cur);
+      if (cur - snapLoadedAt > 15_000) void loadAll();
+    }, 1000);
+    return () => clearInterval(t);
+  }, [anyCooldown, snapLoadedAt, loadAll]);
+
+  const remainLabel = (rawSec: unknown): string => {
+    const base = Number(rawSec ?? 0);
+    const elapsed = Math.max(0, Math.floor((nowMs - snapLoadedAt) / 1000));
+    const rem = Math.max(0, base - elapsed);
+    if (rem <= 0) return "";
+    return rem < 60 ? `${rem}s` : `${Math.ceil(rem / 60)}min`;
+  };
+
+  const primaryTripped =
+    singleHealthObj.status === "cooldown" || singleHealthObj.status === "failed";
+  const primaryCooldownStr = remainLabel(singleHealthObj.cooldown_remaining_sec);
+
+  const primaryKeySet = Boolean(settings?.llm?.api_key_set);
+  const candidateModelPills = React.useMemo(() => {
+    const s = new Set<string>();
+    if (model) s.add(model);
+    for (const m of settings?.llm?.models ?? []) if (m) s.add(m);
+    for (const p of providers) if (p.model) s.add(p.model);
+    return Array.from(s);
+  }, [model, settings, providers]);
 
   return (
     <div className="flex flex-1 flex-col gap-5">
-      <PageHeader
-        title="模型与多角色路由"
-        description="配置知蠹全局主力 LLM、单端点多模型灾备或端点池轮询，并按 Planner / Worker / Reviewer / Judge 独立分派模型。"
-        actions={
-          <Button variant="outline" size="sm" onClick={() => void loadAll()} disabled={loading}>
-            <RefreshCw className={`mr-1.5 size-3.5 ${loading ? "animate-spin" : ""}`} />
-            刷新状态
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-semibold text-xl tracking-tight">LLM</h1>
+          <p className="text-muted-foreground text-sm">
+            全 Agent 共享的格式 / 模型 / 轮询配置。点击卡片编辑，星标为当前激活配置。
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="outline" onClick={() => setPoolDrawerOpen(true)}>
+            <Zap className="mr-1 size-3.5" /> 轮询配置
+            {mode === "pool" ? (
+              <Badge
+                variant="outline"
+                className="ml-1 border-emerald-500/50 text-emerald-600 dark:text-emerald-400"
+              >
+                已开启
+              </Badge>
+            ) : null}
           </Button>
-        }
-      />
+          <Button size="sm" variant="outline" onClick={() => openProfileDrawer("new")}>
+            <Plus className="mr-1 size-3.5" /> 新建
+          </Button>
+        </div>
+      </div>
 
-      <Tabs defaultValue="primary" className="space-y-4">
+      <Tabs defaultValue="profiles" className="flex-1 space-y-4">
         <TabsList>
-          <TabsTrigger value="primary">
-            <Server className="mr-1.5 size-3.5" /> 主力模型与端点池
-          </TabsTrigger>
+          <TabsTrigger value="profiles">模型配置</TabsTrigger>
           <TabsTrigger value="routing">
             <Brain className="mr-1.5 size-3.5" /> 四角色分层路由
           </TabsTrigger>
-          <TabsTrigger value="health">
-            <Activity className="mr-1.5 size-3.5" /> 端点健康与熔断
-          </TabsTrigger>
         </TabsList>
 
-        {/* Tab 1: Primary LLM & Pool */}
-        <TabsContent value="primary" className="space-y-4">
-          {/* Mode Switch Cards */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {[
-              {
-                id: "single" as const,
-                title: "单端点模式（含多模型灾备）",
-                desc: "配置单个供应商端点与主模型，可附带多个同商灾备模型在限流时自动顶替。",
-                icon: Server,
-              },
-              {
-                id: "pool" as const,
-                title: "多端点池模式（加权轮询 + 熔断）",
-                desc: "同时挂载多个供应商 API Key / 中转站，按权重均衡分流并在异常时自动冷却摘除。",
-                icon: Layers,
-              },
-            ].map((opt) => {
-              const active = mode === opt.id;
-              const Icon = opt.icon;
+        {/* Tab 1: Clean Profile Cards Grid (Zero Raw Inputs on Page) */}
+        <TabsContent value="profiles">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {/* Primary Active Card */}
+            <Card
+              role="button"
+              tabIndex={0}
+              onClick={() => openProfileDrawer("primary")}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  openProfileDrawer("primary");
+                }
+              }}
+              className="cursor-pointer gap-0 border-amber-400/50 bg-amber-400/5 py-4 outline-none transition-colors hover:border-foreground/30"
+            >
+              <CardContent className="grid gap-2.5 px-4">
+                <div className="flex items-start gap-2">
+                  <Star className="mt-0.5 size-4 shrink-0 fill-amber-400 text-amber-400" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate font-medium text-sm">{inferPrimaryTitle(model, baseUrl)}</span>
+                      <Badge
+                        variant="outline"
+                        className={cn("uppercase text-[10px]", PROTOCOL_BADGE_CLS[protocol] ?? PROTOCOL_BADGE_CLS.auto)}
+                      >
+                        {PROTOCOL_SHORT[protocol] ?? protocol}
+                      </Badge>
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "ml-auto text-[11px]",
+                          !primaryKeySet
+                            ? "border-muted-foreground/40 text-muted-foreground"
+                            : primaryTripped
+                              ? "border-destructive/50 text-destructive"
+                              : "border-emerald-500/50 text-emerald-600 dark:text-emerald-400",
+                        )}
+                      >
+                        {!primaryKeySet
+                          ? "未配置 Key"
+                          : primaryTripped
+                            ? primaryCooldownStr
+                              ? `已熔断 · ${primaryCooldownStr}`
+                              : "已熔断"
+                            : "正常"}
+                      </Badge>
+                    </div>
+                    <code className="mt-1 block truncate font-mono text-muted-foreground text-xs">
+                      {model || "点击配置主力模型"}
+                    </code>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-6 text-muted-foreground text-xs">
+                  {primaryKeySet && settings?.llm?.api_key ? <span>{settings.llm.api_key}</span> : null}
+                  <span>温度 {temperature}</span>
+                  {fallbackModels ? <span>含灾备模型</span> : null}
+                </div>
+
+                <div className="mt-1 flex gap-2" onClick={(e) => e.stopPropagation()}>
+                  <Button size="sm" variant="outline" className="flex-1" disabled>
+                    已激活
+                  </Button>
+                  {primaryTripped ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={async () => {
+                        await riddleApi.resetProviderHealth(singleHealthRef);
+                        toast.success("已解除主配置熔断冷却");
+                        await loadAll();
+                      }}
+                    >
+                      <RotateCcw className="mr-1 size-3.5" /> 恢复
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={testingTarget === "primary"}
+                    onClick={() =>
+                      void handleQuickTest(
+                        "primary",
+                        { base_url: baseUrl || undefined, model: model || undefined, protocol, temperature },
+                        inferPrimaryTitle(model, baseUrl),
+                      )
+                    }
+                  >
+                    {testingTarget === "primary" ? (
+                      <Loader2 className="mr-1 size-3.5 animate-spin" />
+                    ) : (
+                      <PlugZap className="mr-1 size-3.5" />
+                    )}
+                    测试
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Additional Pool Member Cards */}
+            {providers.map((p, idx) => {
+              const hp = healthProviders[idx];
+              const hObj = (hp?.health as Record<string, unknown>) || {};
+              const hRef = String(hp?.health_ref ?? "");
+              const tripped = hObj.status === "cooldown" || hObj.status === "failed" || hObj.status === "unhealthy";
+              const cdStr = remainLabel(hObj.cooldown_remaining_sec);
               return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setMode(opt.id)}
+                <Card
+                  key={`${p.name}-${idx}`}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openProfileDrawer(idx)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      openProfileDrawer(idx);
+                    }
+                  }}
                   className={cn(
-                    "flex items-start gap-3 rounded-xl border p-4 text-left transition-all",
-                    active
-                      ? "border-primary bg-primary/5 ring-1 ring-primary/30"
-                      : "border-border bg-card hover:border-foreground/30",
+                    "cursor-pointer gap-0 py-4 outline-none transition-colors hover:border-foreground/30",
+                    !p.enabled && "opacity-60",
                   )}
                 >
-                  <div
-                    className={cn(
-                      "flex size-9 shrink-0 items-center justify-center rounded-lg",
-                      active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
-                    )}
-                  >
-                    <Icon className="size-4" />
-                  </div>
-                  <div className="space-y-1">
-                    <div className="font-medium text-sm">{opt.title}</div>
-                    <p className="text-xs text-muted-foreground leading-relaxed">{opt.desc}</p>
-                  </div>
-                </button>
+                  <CardContent className="grid gap-2.5 px-4">
+                    <div className="flex items-start gap-2">
+                      <Star className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate font-medium text-sm">{p.name}</span>
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              "uppercase text-[10px]",
+                              PROTOCOL_BADGE_CLS[p.protocol] ?? PROTOCOL_BADGE_CLS.auto,
+                            )}
+                          >
+                            {PROTOCOL_SHORT[p.protocol] ?? p.protocol}
+                          </Badge>
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              "ml-auto text-[11px]",
+                              !p.api_key_set
+                                ? "border-muted-foreground/40 text-muted-foreground"
+                                : tripped
+                                  ? "border-destructive/50 text-destructive"
+                                  : "border-emerald-500/50 text-emerald-600 dark:text-emerald-400",
+                            )}
+                          >
+                            {!p.api_key_set
+                              ? "未配置 Key"
+                              : tripped
+                                ? cdStr
+                                  ? `已熔断 · ${cdStr}`
+                                  : "已熔断"
+                                : "正常"}
+                          </Badge>
+                        </div>
+                        <code className="mt-1 block truncate font-mono text-muted-foreground text-xs">
+                          {p.model || "未填模型"}
+                        </code>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-6 text-muted-foreground text-xs">
+                      <span>{p.api_key_set ? "••••••" : "待填密钥"}</span>
+                      <span>权重 {p.weight}</span>
+                      {!p.enabled ? <span>不参与轮询</span> : null}
+                    </div>
+
+                    <div className="mt-1 flex gap-2" onClick={(e) => e.stopPropagation()}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="flex-1"
+                        onClick={() => void handleActivateProvider(idx)}
+                      >
+                        设为激活
+                      </Button>
+                      {tripped ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={async () => {
+                            await riddleApi.resetProviderHealth(hRef);
+                            toast.success(`已恢复「${p.name}」熔断状态`);
+                            await loadAll();
+                          }}
+                        >
+                          <RotateCcw className="mr-1 size-3.5" /> 恢复
+                        </Button>
+                      ) : null}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={testingTarget === `p_${idx}`}
+                        onClick={() =>
+                          void handleQuickTest(
+                            `p_${idx}`,
+                            {
+                              base_url: p.base_url,
+                              key_ref: p.key_ref || undefined,
+                              model: p.model,
+                              protocol: p.protocol,
+                            },
+                            p.name,
+                          )
+                        }
+                      >
+                        {testingTarget === `p_${idx}` ? (
+                          <Loader2 className="mr-1 size-3.5 animate-spin" />
+                        ) : (
+                          <PlugZap className="mr-1 size-3.5" />
+                        )}
+                        测试
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="outline"
+                        aria-label="删除配置"
+                        onClick={() => setDeleteProviderIdx(idx)}
+                      >
+                        <Trash2 className="size-4 text-destructive" />
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
               );
             })}
           </div>
-
-          {mode === "single" ? (
-            <Card>
-              <CardHeader className="pb-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <CardTitle className="text-base">主力 LLM 端点配置</CardTitle>
-                    <CardDescription className="text-xs">
-                      API Key 加密落库且仅脱敏回显；留空保存则保留当前密钥。
-                    </CardDescription>
-                  </div>
-                  <Badge variant={settings?.llm?.api_key_set ? "default" : "secondary"}>
-                    {settings?.llm?.api_key_set ? `Key 已配置 (${settings.llm.api_key})` : "未配置 Key"}
-                  </Badge>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {/* Provider Presets */}
-                {presets.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs text-muted-foreground">快捷填充供应商：</span>
-                    {presets.map((p, idx) => (
-                      <Button
-                        key={String(p.id ?? idx)}
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-7 text-xs"
-                        onClick={() => applyPreset(p)}
-                      >
-                        {String(p.name ?? p.label ?? p.id)}
-                      </Button>
-                    ))}
-                  </div>
-                ) : null}
-
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                  <div className="md:col-span-2 space-y-1.5">
-                    <Label className="text-xs">API Base URL</Label>
-                    <Input
-                      className="font-mono text-xs"
-                      placeholder="https://api.openai.com/v1"
-                      value={baseUrl}
-                      onChange={(e) => setBaseUrl(e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label className="text-xs">接口协议</Label>
-                    <Select value={protocol} onValueChange={setProtocol}>
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="auto">自动探测 (auto)</SelectItem>
-                        <SelectItem value="openai_chat">OpenAI Compatible</SelectItem>
-                        <SelectItem value="anthropic_messages">Anthropic Messages</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label className="text-xs">API Key</Label>
-                    <Input
-                      type="password"
-                      placeholder={settings?.llm?.api_key_set ? "留空保持现有密钥不变" : "sk-..."}
-                      value={apiKey}
-                      onChange={(e) => setApiKey(e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <Label className="text-xs">主力模型名</Label>
-                      <Button
-                        type="button"
-                        variant="link"
-                        size="sm"
-                        className="h-auto p-0 text-xs"
-                        disabled={probingModels}
-                        onClick={() => void handleProbeModels()}
-                      >
-                        {probingModels ? "拉取中…" : "在线拉取可用模型"}
-                      </Button>
-                    </div>
-                    <Input
-                      className="font-mono text-xs"
-                      placeholder="例如：deepseek-chat / claude-sonnet-4-5 / gpt-4o"
-                      value={model}
-                      onChange={(e) => setModel(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                {probedModels.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5 rounded-lg border bg-muted/25 p-2.5">
-                    {probedModels.slice(0, 24).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setModel(m)}
-                        className={cn(
-                          "rounded border px-2 py-0.5 font-mono text-[11px] transition-colors",
-                          model === m
-                            ? "border-primary bg-primary text-primary-foreground"
-                            : "bg-background hover:border-primary/40",
-                        )}
-                      >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                  <div className="md:col-span-2 space-y-1.5">
-                    <Label className="text-xs">同商灾备模型列表（可选，逗号分隔）</Label>
-                    <Input
-                      className="font-mono text-xs"
-                      placeholder="主模型限流或 5xx 时按序切换，如：deepseek-reasoner, gpt-4o-mini"
-                      value={fallbackModels}
-                      onChange={(e) => setFallbackModels(e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <Label className="text-xs">采样温度 (Temperature)</Label>
-                      <Button
-                        type="button"
-                        variant="link"
-                        size="sm"
-                        className="h-auto p-0 text-xs"
-                        onClick={() => void handleRecommendTemp()}
-                      >
-                        <Sparkles className="mr-1 size-3" /> 智能推荐
-                      </Button>
-                    </div>
-                    <Input
-                      type="number"
-                      step="0.1"
-                      min={0}
-                      max={2}
-                      value={temperature}
-                      onChange={(e) => setTemperature(Number(e.target.value))}
-                    />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          ) : (
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between pb-3">
-                <div>
-                  <CardTitle className="text-base">多端点池列表 ({providers.length})</CardTitle>
-                  <CardDescription className="text-xs">按权重分配并发流量，单个端点连续异常时自动熔断冷却。</CardDescription>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    setProviders((prev) => [
-                      ...prev,
-                      {
-                        name: `端点 ${prev.length + 1}`,
-                        base_url: baseUrl || "https://api.openai.com/v1",
-                        api_key: "",
-                        model: model || "",
-                        protocol: "auto",
-                        weight: 1,
-                        enabled: true,
-                      },
-                    ])
-                  }
-                >
-                  <Plus className="mr-1.5 size-3.5" /> 添加端点
-                </Button>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {providers.length === 0 ? (
-                  <div className="rounded-lg border border-dashed py-8 text-center text-xs text-muted-foreground">
-                    端点池暂无配置，点击右上角「添加端点」创建第一个池成员。
-                  </div>
-                ) : (
-                  providers.map((p, idx) => (
-                    <div key={idx} className="space-y-3 rounded-lg border p-3.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <Switch
-                            checked={p.enabled}
-                            onCheckedChange={(v) =>
-                              setProviders((prev) => prev.map((x, i) => (i === idx ? { ...x, enabled: v } : x)))
-                            }
-                          />
-                          <Input
-                            className="h-8 w-40 text-xs font-medium"
-                            value={p.name}
-                            onChange={(e) =>
-                              setProviders((prev) => prev.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))
-                            }
-                          />
-                          {p.api_key_set ? <Badge variant="outline" className="text-[11px]">Key 已存</Badge> : null}
-                        </div>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-8"
-                          onClick={() => setProviders((prev) => prev.filter((_, i) => i !== idx))}
-                        >
-                          <Trash2 className="size-4 text-destructive" />
-                        </Button>
-                      </div>
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
-                        <Input
-                          className="sm:col-span-2 font-mono text-xs"
-                          placeholder="Base URL"
-                          value={p.base_url}
-                          onChange={(e) =>
-                            setProviders((prev) => prev.map((x, i) => (i === idx ? { ...x, base_url: e.target.value } : x)))
-                          }
-                        />
-                        <Input
-                          className="font-mono text-xs"
-                          placeholder="Model"
-                          value={p.model}
-                          onChange={(e) =>
-                            setProviders((prev) => prev.map((x, i) => (i === idx ? { ...x, model: e.target.value } : x)))
-                          }
-                        />
-                        <Input
-                          type="password"
-                          className="text-xs"
-                          placeholder={p.api_key_set ? "留空不变" : "API Key"}
-                          value={p.api_key}
-                          onChange={(e) =>
-                            setProviders((prev) => prev.map((x, i) => (i === idx ? { ...x, api_key: e.target.value } : x)))
-                          }
-                        />
-                      </div>
-                    </div>
-                  ))
-                )}
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Action Bar & Test Result */}
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button variant="outline" disabled={testingLlm} onClick={() => void handleTestLlm()}>
-              {testingLlm ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Wifi className="mr-1.5 size-4" />}
-              测试连通与工具调用
-            </Button>
-            <Button disabled={saving} onClick={() => void handleSaveLlm()}>
-              <Save className="mr-1.5 size-4" /> 保存 LLM 配置
-            </Button>
-          </div>
-
-          {testResult ? (
-            <Card className={testResult.ok ? "border-emerald-500/40 bg-emerald-500/5" : "border-destructive/40 bg-destructive/5"}>
-              <CardContent className="p-4 text-xs space-y-2">
-                <div className="flex items-center gap-2 font-medium">
-                  {testResult.ok ? (
-                    <CheckCircle2 className="size-4 text-emerald-600" />
-                  ) : (
-                    <XCircle className="size-4 text-destructive" />
-                  )}
-                  <span>{testResult.ok ? "连通测试成功" : "连通测试异常"}</span>
-                </div>
-                <pre className="max-h-52 overflow-auto rounded border bg-background/80 p-2.5 font-mono text-[11px]">
-                  {JSON.stringify(testResult, null, 2)}
-                </pre>
-              </CardContent>
-            </Card>
-          ) : null}
         </TabsContent>
 
-        {/* Tab 2: 4-Role Routing */}
+        {/* Tab 2: 4-Role Stratified Routing (Clickable Cards + Clean Dialog) */}
         <TabsContent value="routing" className="space-y-4">
           <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0">
               <div>
-                <CardTitle className="text-base">融合四角色分层模型路由 (role_routing_enabled)</CardTitle>
-                <CardDescription className="text-xs">
-                  按 Agent 职责覆写具体模型名；留空的角色自动继承主力模型配置，无需额外维护多份 Key。
+                <CardTitle className="text-base">融合四角色分层模型路由</CardTitle>
+                <CardDescription>
+                  点击任意角色卡片单独指定模型名；留空的角色自动继承上方星标激活模型。
                 </CardDescription>
               </div>
-              <Switch checked={roleRoutingEnabled} onCheckedChange={setRoleRoutingEnabled} />
+              <Switch
+                checked={roleRoutingEnabled}
+                disabled={!fusionCfg}
+                onCheckedChange={(v) => void toggleRoleRouting(v)}
+              />
             </CardHeader>
           </Card>
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {ROLE_CARDS.map((rc) => (
-              <Card key={rc.id}>
-                <CardHeader className="pb-2">
-                  <div className="flex items-center justify-between">
-                    <CardTitle className="text-sm">{rc.title}</CardTitle>
-                    <Badge variant={roleModels[rc.id]?.trim() ? "default" : "secondary"} className="text-[11px]">
-                      {roleModels[rc.id]?.trim() ? "独立覆写" : "继承全局"}
-                    </Badge>
-                  </div>
-                  <CardDescription className="text-xs leading-relaxed">{rc.desc}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-1.5">
-                  <Label className="text-xs">指定模型名（留空 = {model || "全局主力模型"}）</Label>
-                  <Input
-                    className="font-mono text-xs"
-                    placeholder={`留空继承：${model || "全局默认模型"}`}
-                    value={roleModels[rc.id] ?? ""}
-                    onChange={(e) => setRoleModels((prev) => ({ ...prev, [rc.id]: e.target.value }))}
-                  />
-                </CardContent>
-              </Card>
-            ))}
+            {ROLE_CARDS.map((rc) => {
+              const overridden = Boolean(roleModels[rc.id]?.trim());
+              return (
+                <Card
+                  key={rc.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    setEditingRoleId(rc.id);
+                    setRoleDraftModel(roleModels[rc.id] ?? "");
+                  }}
+                  className="cursor-pointer transition-colors hover:border-primary/50"
+                >
+                  <CardHeader className="pb-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <CardTitle className="text-sm">{rc.title}</CardTitle>
+                      <Badge variant={overridden ? "default" : "secondary"} className="text-[10px]">
+                        {overridden ? "独立指定" : "继承激活配置"}
+                      </Badge>
+                    </div>
+                    <CardDescription className="text-xs leading-relaxed">{rc.desc}</CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="flex items-center justify-between rounded-md border bg-muted/20 px-3 py-1.5 text-xs">
+                      <span className="text-muted-foreground">当前模型</span>
+                      <code className="font-mono font-medium">
+                        {roleModels[rc.id]?.trim() || model || "跟随默认"}
+                      </code>
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            })}
           </div>
-
-          <div className="flex justify-end">
-            <Button disabled={saving || !fusionCfg} onClick={() => void handleSaveRouting()}>
-              <Save className="mr-1.5 size-4" /> 保存四角色路由
-            </Button>
-          </div>
-        </TabsContent>
-
-        {/* Tab 3: Runtime Health */}
-        <TabsContent value="health" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">运行时端点健康与熔断快照</CardTitle>
-              <CardDescription className="text-xs">
-                当前模式：{String(healthSnap?.mode ?? mode)} · 展示运行期实时健康状态与冷却记录。
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {healthProviders.length > 0 ? (
-                <div className="space-y-2">
-                  {healthProviders.map((hp, i) => {
-                    const h = (hp.health as Record<string, unknown>) || {};
-                    return (
-                      <div key={i} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-xs">
-                        <div>
-                          <div className="font-medium">{String(hp.name || hp.model || `端点 ${i + 1}`)}</div>
-                          <div className="font-mono text-muted-foreground">
-                            {String(hp.base_url || "")} · {String(hp.model || "")}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Badge variant={h.status === "healthy" ? "default" : "secondary"}>
-                            {String(h.status ?? "unknown")}
-                          </Badge>
-                          <span className="text-muted-foreground">连续失败：{Number(h.consecutive_failures ?? 0)}</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <pre className="rounded-lg border bg-muted/30 p-3 font-mono text-xs">
-                  {JSON.stringify(healthSnap ?? { status: "暂无健康采样记录" }, null, 2)}
-                </pre>
-              )}
-            </CardContent>
-          </Card>
         </TabsContent>
       </Tabs>
+
+      {/* Sheet 1: Create / Edit LLM Profile Drawer */}
+      <Sheet open={drawerTarget !== null} onOpenChange={(o) => !o && setDrawerTarget(null)}>
+        <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-lg">
+          <SheetHeader className="border-b px-5 py-4">
+            <SheetTitle>
+              {drawerTarget === "new"
+                ? "新建模型配置"
+                : drawerTarget === "primary"
+                  ? "编辑当前激活模型配置"
+                  : `编辑 ${formName}`}
+            </SheetTitle>
+            <SheetDescription>点选厂商预设一键填充地址与协议，粘贴 API Key 即可完成配置。</SheetDescription>
+          </SheetHeader>
+
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+            {presets.length > 0 ? (
+              <div className="grid gap-1.5">
+                <Label className="text-muted-foreground text-xs">厂商预设（点击填入）</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {presets.map((p, idx) => (
+                    <Button
+                      key={String(p.id ?? idx)}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-xs"
+                      onClick={() => applyPresetInDrawer(p)}
+                    >
+                      {String(p.name ?? p.label ?? p.id)}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {drawerTarget !== "primary" ? (
+              <div className="grid gap-1.5">
+                <Label className="text-xs">配置名称</Label>
+                <Input
+                  className="text-xs"
+                  placeholder="如 DeepSeek 备用 / Claude Sonnet"
+                  value={formName}
+                  onChange={(e) => setFormName(e.target.value)}
+                />
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-3 gap-3">
+              <div className="col-span-2 grid gap-1.5">
+                <Label className="text-xs">API Base URL</Label>
+                <Input
+                  className="font-mono text-xs"
+                  placeholder="https://api.openai.com/v1"
+                  value={formBaseUrl}
+                  onChange={(e) => setFormBaseUrl(e.target.value)}
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label className="text-xs">协议格式</Label>
+                <Select value={formProtocol} onValueChange={setFormProtocol}>
+                  <SelectTrigger className="text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">自动探测</SelectItem>
+                    <SelectItem value="openai_chat">OpenAI</SelectItem>
+                    <SelectItem value="anthropic_messages">Anthropic</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid gap-1.5">
+              <Label className="text-xs">API Key</Label>
+              <Input
+                type="password"
+                placeholder={
+                  drawerTarget === "primary" && primaryKeySet
+                    ? "留空保持现有密钥不变"
+                    : typeof drawerTarget === "number" && providers[drawerTarget]?.api_key_set
+                      ? "留空保持现有密钥不变"
+                      : "sk-..."
+                }
+                value={formApiKey}
+                onChange={(e) => setFormApiKey(e.target.value)}
+              />
+            </div>
+
+            <div className="grid gap-1.5">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs">模型名</Label>
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0 text-xs"
+                  disabled={probingModels}
+                  onClick={() => void handleProbeModelsInDrawer()}
+                >
+                  {probingModels ? "拉取中…" : "在线拉取可用模型"}
+                </Button>
+              </div>
+              <Input
+                className="font-mono text-xs"
+                placeholder="如 deepseek-chat / claude-sonnet-4-5 / gpt-4o"
+                value={formModel}
+                onChange={(e) => setFormModel(e.target.value)}
+              />
+              {probedModels.length > 0 ? (
+                <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto rounded-lg border bg-muted/20 p-2">
+                  {probedModels.slice(0, 30).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setFormModel(m)}
+                      className={cn(
+                        "rounded border px-2 py-0.5 font-mono text-[11px]",
+                        formModel === m
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "bg-background hover:border-primary/40",
+                      )}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            {drawerTarget === "primary" ? (
+              <div className="grid grid-cols-3 gap-3">
+                <div className="col-span-2 grid gap-1.5">
+                  <Label className="text-xs">同商灾备模型（逗号分隔，可选）</Label>
+                  <Input
+                    className="font-mono text-xs"
+                    placeholder="如 deepseek-reasoner"
+                    value={formFallbacks}
+                    onChange={(e) => setFormFallbacks(e.target.value)}
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs">温度</Label>
+                    <button
+                      type="button"
+                      className="text-primary text-[11px] hover:underline"
+                      onClick={async () => {
+                        const r = await riddleApi.recommendTemperature(formModel.trim(), "hunt");
+                        if (typeof r.temperature === "number") {
+                          setFormTemp(r.temperature);
+                          toast.success(`已设推荐温度 ${r.temperature}`);
+                        }
+                      }}
+                    >
+                      <Sparkles className="mr-0.5 inline size-3" />
+                      推荐
+                    </button>
+                  </div>
+                  <Input
+                    type="number"
+                    step="0.1"
+                    min={0}
+                    max={2}
+                    value={formTemp}
+                    onChange={(e) => setFormTemp(Number(e.target.value))}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-4">
+                <div className="grid w-32 gap-1.5">
+                  <Label className="text-xs">轮询权重</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={formWeight}
+                    onChange={(e) => setFormWeight(Number(e.target.value) || 1)}
+                  />
+                </div>
+                <label className="mt-4 flex items-center gap-2 text-xs">
+                  <Switch checked={formEnabled} onCheckedChange={setFormEnabled} />
+                  <span>参与轮询分流</span>
+                </label>
+              </div>
+            )}
+          </div>
+
+          <Separator />
+          <div className="flex items-center gap-2 p-4">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={testingTarget === "drawer"}
+              onClick={() =>
+                void handleQuickTest(
+                  "drawer",
+                  {
+                    base_url: formBaseUrl.trim() || undefined,
+                    api_key: formApiKey.trim() || undefined,
+                    model: formModel.trim() || undefined,
+                    protocol: formProtocol,
+                    temperature: formTemp,
+                  },
+                  formName || formModel || "当前草稿",
+                )
+              }
+            >
+              <PlugZap className="mr-1.5 size-3.5" /> 测试
+            </Button>
+            <Button size="sm" disabled={saving} onClick={() => void handleSaveDrawer()}>
+              <Save className="mr-1.5 size-3.5" /> 保存
+            </Button>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* Sheet 2: LLM Pool & Failover Drawer */}
+      <Sheet open={poolDrawerOpen} onOpenChange={setPoolDrawerOpen}>
+        <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-lg">
+          <SheetHeader className="border-b px-5 py-4">
+            <SheetTitle className="flex items-center gap-2">
+              <Zap className="size-4" /> LLM 轮询 · 故障转移
+            </SheetTitle>
+            <SheetDescription>
+              开启后，并发请求按权重在多个可用配置间分流，单端点异常或限流时自动熔断冷却。
+            </SheetDescription>
+          </SheetHeader>
+
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+            <div className="flex items-center justify-between gap-4 rounded-lg border p-3.5">
+              <div className="space-y-0.5">
+                <Label className="text-sm">启用多端点轮询</Label>
+                <p className="text-muted-foreground text-xs">关闭时始终只使用星标激活配置。</p>
+              </div>
+              <Switch checked={mode === "pool"} onCheckedChange={(v) => void togglePoolMode(v)} />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs">轮询链成员（{providers.length + 1}）</Label>
+                <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => void loadAll()}>
+                  <RotateCcw className="mr-1 size-3" /> 刷新健康度
+                </Button>
+              </div>
+
+              <div className="rounded-lg border p-2.5 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="w-5 font-mono text-muted-foreground">1</span>
+                  <span className="font-medium">{inferPrimaryTitle(model, baseUrl)}</span>
+                  <Badge variant="outline" className="border-amber-400/50 text-amber-500 text-[10px]">
+                    激活主配置
+                  </Badge>
+                </div>
+                <code className="mt-1 block pl-7 font-mono text-muted-foreground">{model || "—"}</code>
+              </div>
+
+              {providers.map((p, idx) => (
+                <div key={idx} className={cn("rounded-lg border p-2.5 text-xs", !p.enabled && "opacity-55")}>
+                  <div className="flex items-center gap-2">
+                    <span className="w-5 font-mono text-muted-foreground">{p.enabled ? idx + 2 : "—"}</span>
+                    <span className="font-medium">{p.name}</span>
+                    {!p.enabled ? <Badge variant="outline">不参与轮询</Badge> : null}
+                    <span className="ml-auto text-muted-foreground">权重 {p.weight}</span>
+                  </div>
+                  <code className="mt-1 block pl-7 font-mono text-muted-foreground">{p.model}</code>
+                </div>
+              ))}
+            </div>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* Dialog: Edit Role Model Override */}
+      <Dialog open={Boolean(editingRoleId)} onOpenChange={(o) => !o && setEditingRoleId(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              指定角色模型 — {ROLE_CARDS.find((r) => r.id === editingRoleId)?.title}
+            </DialogTitle>
+            <DialogDescription>留空并保存即恢复继承全局激活模型（{model || "默认"}）。</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3 py-2">
+            {candidateModelPills.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {candidateModelPills.map((m) => (
+                  <Button
+                    key={m}
+                    type="button"
+                    size="sm"
+                    variant={roleDraftModel === m ? "default" : "outline"}
+                    className="h-7 font-mono text-xs"
+                    onClick={() => setRoleDraftModel(m)}
+                  >
+                    {m}
+                  </Button>
+                ))}
+              </div>
+            ) : null}
+            <Input
+              className="font-mono text-xs"
+              placeholder={`留空继承：${model || "全局主力模型"}`}
+              value={roleDraftModel}
+              onChange={(e) => setRoleDraftModel(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setRoleDraftModel("");
+              }}
+            >
+              清空（继承全局）
+            </Button>
+            <Button disabled={saving} onClick={() => void saveSingleRoleOverride()}>
+              保存
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* AlertDialog: Delete Pool Provider */}
+      <AlertDialog
+        open={deleteProviderIdx !== null}
+        onOpenChange={(o) => {
+          if (!o) setDeleteProviderIdx(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              删除配置「{deleteProviderIdx !== null ? providers[deleteProviderIdx]?.name : ""}」？
+            </AlertDialogTitle>
+            <AlertDialogDescription>将该配置从端点池中移除，此操作不可撤销。</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={async () => {
+                if (deleteProviderIdx === null) return;
+                const nextList = providers.filter((_, i) => i !== deleteProviderIdx);
+                await persistProvidersList(nextList, mode);
+                setDeleteProviderIdx(null);
+                toast.success("已删除模型配置");
+                await loadAll();
+              }}
+            >
+              删除
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

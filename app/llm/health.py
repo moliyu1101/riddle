@@ -434,9 +434,39 @@ def mark_provider_failed(
         return {**row, "transition": transition}
 
 
+def _row_cooldown_remaining_sec(row: dict[str, Any], now_ts: float) -> int:
+    candidates = [
+        float(row.get("cooldown_until_ts") or 0) - now_ts,
+        float(row.get("behavior_cooldown_until_ts") or 0) - now_ts,
+        float(row.get("failed_retry_at_ts") or 0) - now_ts,
+        float(row.get("behavior_retry_at_ts") or 0) - now_ts,
+    ]
+    pos = [c for c in candidates if c > 0]
+    return int(math.ceil(max(pos))) if pos else 0
+
+
+def reset_provider_health(ref: str = "") -> int:
+    """手动清除指定 ref（或全部端点）的熔断冷却与连续失败计数。"""
+    target = (ref or "").strip()
+    cleared = 0
+    with _LOCK:
+        if target:
+            if _HEALTH.pop(target, None) is not None:
+                cleared = 1
+        else:
+            cleared = len(_HEALTH)
+            _HEALTH.clear()
+    return cleared
+
+
 def snapshot() -> dict[str, dict[str, Any]]:
     with _LOCK:
         now = _now()
-        for row in _HEALTH.values():
+        now_ts = now.timestamp()
+        out: dict[str, dict[str, Any]] = {}
+        for ref, row in _HEALTH.items():
             _refresh_expired_probes(row, now)
-        return {ref: dict(row) for ref, row in _HEALTH.items()}
+            copied = dict(row)
+            copied["cooldown_remaining_sec"] = _row_cooldown_remaining_sec(row, now_ts)
+            out[ref] = copied
+        return out

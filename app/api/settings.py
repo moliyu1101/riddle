@@ -176,6 +176,20 @@ async def get_provider_health(session: AsyncSession = Depends(get_session)):
     }
 
 
+class ProviderHealthResetRequest(BaseModel):
+    health_ref: str = ""
+
+
+@router.post("/provider-health-reset")
+async def reset_provider_health_endpoint(body: ProviderHealthResetRequest, request: Request):
+    if auth_enabled() and resolve_role(token_from_headers(request.headers)) != "full":
+        raise HTTPException(403, "需要全权限令牌才能重置端点熔断状态")
+    from app.llm.health import reset_provider_health
+
+    cleared = reset_provider_health(body.health_ref)
+    return {"ok": True, "cleared": cleared}
+
+
 @router.get("/health-overview")
 async def health_overview(session: AsyncSession = Depends(get_session)):
     """全局健康总览：LLM / 测绘引擎 / 磁盘，供设置侧栏与概览展示。"""

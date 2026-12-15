@@ -93,6 +93,25 @@ def normalize_program_profile(raw: dict[str, Any] | None) -> dict[str, Any]:
 
         budget_cfg = normalize_budget_policy(raw.get("budget"))
 
+    custom_tools_list: list[str] | None = None
+    if isinstance(raw.get("custom_tools"), list):
+        cleaned_tools: list[str] = []
+        for item in raw.get("custom_tools") or []:
+            t_name = str(item or "").strip().lower()
+            if t_name.startswith("custom_"):
+                t_name = t_name[len("custom_") :]
+            if t_name and t_name not in cleaned_tools:
+                cleaned_tools.append(t_name[:48])
+        custom_tools_list = cleaned_tools[:30]
+
+    task_brief = str(raw.get("task_brief") or "").strip()[:4000]
+    raw_cat = str(raw.get("task_category") or "").strip().lower()
+    if raw_cat in ("firmware", "net_device"):
+        raw_cat = "firmware_device"
+    valid_categories = ("web_src", "mobile_app", "miniprogram", "firmware_device")
+    task_category = raw_cat if raw_cat in valid_categories else ""
+    cat_meta = raw.get("category_meta") if isinstance(raw.get("category_meta"), dict) else {}
+
     return {
         "platform": str(raw.get("platform") or "").strip()[:60],
         "handle": str(raw.get("handle") or "").strip()[:80],
@@ -108,6 +127,10 @@ def normalize_program_profile(raw: dict[str, Any] | None) -> dict[str, Any]:
         "use_proxy_pool": raw.get("use_proxy_pool") if isinstance(raw.get("use_proxy_pool"), bool) else None,
         "subprocess_proxy": bool(raw.get("subprocess_proxy", False)),
         "evidence_verify_mode": ev_mode,
+        **({"task_category": task_category} if task_category else {}),
+        **({"category_meta": cat_meta} if cat_meta else {}),
+        **({"custom_tools": custom_tools_list} if custom_tools_list is not None else {}),
+        **({"task_brief": task_brief} if task_brief else {}),
         **({"budget": budget_cfg} if budget_cfg else {}),
     }
 

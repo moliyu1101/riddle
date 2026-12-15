@@ -1999,6 +1999,51 @@ class ToolExecutor:
             llm_client=llm_client,
         )
 
+    def audit_whitebox_source(self, source_dir: str, base_url: str = "") -> dict[str, Any]:
+        from app.tools.whitebox_auditor import audit_whitebox_and_seed_intents
+
+        return audit_whitebox_and_seed_intents(
+            source_dir,
+            base_url=base_url or self.target,
+            task_id=self.task_id,
+            seed_intents=True,
+            db_path=self.db_path_override,
+        )
+
+    def audit_firmware_image(self, firmware_path: str, vendor: str = "", model: str = "") -> dict[str, Any]:
+        from app.tools.firmware_auditor import audit_firmware_file
+
+        return audit_firmware_file(firmware_path, vendor_hint=vendor, model_hint=model)
+
+    def propose_cyberspace_candidates(self, query: str, max_results: int = 20) -> dict[str, Any]:
+        from app.tools.firmware_auditor import query_cyberspace_candidates_sync, save_task_scope_candidates
+
+        res = query_cyberspace_candidates_sync(
+            query,
+            engine_name=self.engine or "fofa",
+            max_results=max_results,
+            api_key_override=self.fofa_key,
+            base_url_override=self.fofa_base_url,
+        )
+        if not res.get("ok"):
+            return res
+        saved = save_task_scope_candidates(
+            self.task_id,
+            res.get("candidates") or [],
+            engine=self.engine or "fofa",
+            query=query,
+            db_path=self.db_path_override,
+        )
+        return {
+            "ok": True,
+            "pending_user_confirmation": True,
+            "engine": res.get("engine"),
+            "total_matched_in_engine": res.get("total_matched_in_engine", 0),
+            "staged_candidates_count": saved.get("added", 0),
+            "sample_candidates": (res.get("candidates") or [])[:10],
+            "guidance": "测绘候选资产已写入任务待确认列表，须等待人工确认测试范围入队后再对目标执行漏洞复现。",
+        }
+
     def execute_custom_tool(self, tool_name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         from app.tools.custom_tools import execute_custom_tool_sync
 
@@ -2781,3 +2826,16 @@ class ToolExecutor:
             )
         except Exception as e:
             return {"ok": False, "error": f"WAF 建议生成异常: {type(e).__name__}: {e}"}
+
+    def read_skill(self, skill_name: str, file_path: str = "SKILL.md", agent_key: str = "worker") -> dict[str, Any]:
+        """按需渐进加载多文件技能包内容并记录真实调用遥测。"""
+        from app.fusion.skill_packages import read_skill_file
+
+        return read_skill_file(
+            skill_name,
+            file_path or "SKILL.md",
+            record_telemetry=True,
+            agent_key=agent_key,
+            task_id=self.task_id,
+            db_path=self.db_path_override,
+        )

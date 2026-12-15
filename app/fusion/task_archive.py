@@ -315,3 +315,235 @@ def import_task_archive_zip(
             "fusion_traffic": len(bundle.get("fusion_traffic") or []),
         },
     }
+
+
+def _archives_dir(db_path: str | Path | None = None) -> Path:
+    base = Path(_resolve_db_path(db_path)).resolve().parent / "task_archives"
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def ensure_task_archives_schema(db_path: str | Path | None = None) -> str:
+    target_db = _resolve_db_path(db_path)
+    Path(target_db).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(target_db, timeout=8.0)
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS task_archives (
+                id TEXT PRIMARY KEY,
+                origin_task_id TEXT NOT NULL,
+                task_name TEXT NOT NULL DEFAULT '',
+                src_type TEXT NOT NULL DEFAULT 'edusrc',
+                track_mode TEXT NOT NULL DEFAULT 'src_sweep',
+                orig_status TEXT NOT NULL DEFAULT 'stopped',
+                zip_filename TEXT NOT NULL DEFAULT '',
+                size_bytes INTEGER NOT NULL DEFAULT 0,
+                bundle_sha256 TEXT NOT NULL DEFAULT '',
+                counts_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS ix_task_archives_created
+                ON task_archives(created_at DESC);
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return target_db
+
+
+def archive_task_to_store(
+    task_id: str,
+    *,
+    remove_active: bool = False,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """将指定任务打包落盘至服务端归档仓，可选将原任务从活跃任务列表移出（运行中任务禁止移出）。"""
+    target_db = ensure_task_archives_schema(db_path)
+    conn = sqlite3.connect(target_db, timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"任务不存在：{task_id}")
+        orig_status = str(row["status"] or "created")
+        if remove_active and orig_status == "running":
+            raise ValueError("运行中的任务不可直接移出归档，请先暂停或停止任务")
+        task_name = str(row["name"] or "未命名任务")
+        src_type = str(row["src_type"] or "edusrc") if "src_type" in row.keys() else "edusrc"
+        track_mode = str(row["track_mode"] or "src_sweep") if "track_mode" in row.keys() else "src_sweep"
+    finally:
+        conn.close()
+
+    zip_bytes = export_task_archive_zip(task_id, db_path=target_db)
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+        manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+
+    archive_id = uuid.uuid4().hex[:16]
+    zip_filename = f"riddle_archive_{archive_id}.zip"
+    zip_path = _archives_dir(target_db) / zip_filename
+    zip_path.write_bytes(zip_bytes)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    counts = manifest.get("counts") if isinstance(manifest.get("counts"), dict) else {}
+
+    conn = sqlite3.connect(target_db, timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute(
+            """
+            INSERT INTO task_archives (
+                id, origin_task_id, task_name, src_type, track_mode, orig_status,
+                zip_filename, size_bytes, bundle_sha256, counts_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                archive_id,
+                task_id,
+                task_name,
+                src_type,
+                track_mode,
+                orig_status,
+                zip_filename,
+                len(zip_bytes),
+                str(manifest.get("bundle_sha256") or ""),
+                json.dumps(counts, ensure_ascii=False),
+                now_iso,
+            ),
+        )
+        if remove_active:
+            tables = {
+                r["name"]
+                for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            for child_tbl in (
+                "targets",
+                "exploration_intents",
+                "reviews",
+                "findings",
+                "fusion_graph_edges",
+                "fusion_graph_nodes",
+                "context_digests",
+                "finding_regressions",
+                "fusion_traffic",
+                "task_credentials",
+            ):
+                if child_tbl in tables:
+                    cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({child_tbl})").fetchall()}
+                    if "task_id" in cols:
+                        conn.execute(f"DELETE FROM {child_tbl} WHERE task_id = ?", (task_id,))
+            conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {
+        "ok": True,
+        "archive": {
+            "id": archive_id,
+            "origin_task_id": task_id,
+            "task_name": task_name,
+            "src_type": src_type,
+            "track_mode": track_mode,
+            "orig_status": orig_status,
+            "size_bytes": len(zip_bytes),
+            "bundle_sha256": str(manifest.get("bundle_sha256") or ""),
+            "counts": counts,
+            "removed_active": remove_active,
+            "created_at": now_iso,
+        },
+    }
+
+
+def list_stored_task_archives(*, db_path: str | Path | None = None) -> list[dict[str, Any]]:
+    target_db = ensure_task_archives_schema(db_path)
+    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute("SELECT * FROM task_archives ORDER BY created_at DESC LIMIT 300").fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                counts = json.loads(r["counts_json"] or "{}")
+            except Exception:
+                counts = {}
+            out.append({
+                "id": str(r["id"]),
+                "origin_task_id": str(r["origin_task_id"]),
+                "task_name": str(r["task_name"]),
+                "src_type": str(r["src_type"]),
+                "track_mode": str(r["track_mode"]),
+                "orig_status": str(r["orig_status"]),
+                "size_bytes": int(r["size_bytes"] or 0),
+                "bundle_sha256": str(r["bundle_sha256"] or ""),
+                "counts": counts if isinstance(counts, dict) else {},
+                "created_at": str(r["created_at"]),
+            })
+        return out
+    finally:
+        conn.close()
+
+
+def get_stored_task_archive_bytes(
+    archive_id: str,
+    *,
+    db_path: str | Path | None = None,
+) -> tuple[str, bytes]:
+    target_db = ensure_task_archives_schema(db_path)
+    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute("SELECT * FROM task_archives WHERE id = ?", (archive_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"归档记录不存在：{archive_id}")
+        zip_filename = str(row["zip_filename"] or "")
+    finally:
+        conn.close()
+
+    zip_path = (_archives_dir(target_db) / Path(zip_filename).name).resolve()
+    if not zip_path.exists():
+        raise ValueError("归档 ZIP 文件在磁盘上不存在")
+    return zip_filename, zip_path.read_bytes()
+
+
+def restore_stored_task_archive(
+    archive_id: str,
+    *,
+    delete_archive_after: bool = False,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    target_db = ensure_task_archives_schema(db_path)
+    _, zip_bytes = get_stored_task_archive_bytes(archive_id, db_path=target_db)
+    res = import_task_archive_zip(zip_bytes, name_suffix=" [归档还原]", db_path=target_db)
+    if res.get("ok") and delete_archive_after:
+        delete_stored_task_archive(archive_id, db_path=target_db)
+    return res
+
+
+def delete_stored_task_archive(
+    archive_id: str,
+    *,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    target_db = ensure_task_archives_schema(db_path)
+    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute("SELECT * FROM task_archives WHERE id = ?", (archive_id,)).fetchone()
+        if row is None:
+            return {"ok": False, "error": f"归档记录不存在：{archive_id}"}
+        zip_filename = str(row["zip_filename"] or "")
+        conn.execute("DELETE FROM task_archives WHERE id = ?", (archive_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    if zip_filename:
+        zip_path = (_archives_dir(target_db) / Path(zip_filename).name).resolve()
+        try:
+            if zip_path.exists():
+                zip_path.unlink()
+        except Exception:
+            pass
+    return {"ok": True, "deleted": archive_id}

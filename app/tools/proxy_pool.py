@@ -119,11 +119,79 @@ def normalize_proxy_line(line: str, default_scheme: str = "http") -> str:
     return ""
 
 
+def _parse_clash_yaml_proxies(blob: str) -> list[tuple[str, str]]:
+    """零强依赖解析 Clash / Mihomo YAML 订阅中的 HTTP / HTTPS / SOCKS5 节点条目。"""
+    if "proxies:" not in blob:
+        return []
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+
+    # 1) 优先尝试标准 PyYAML（若环境已装）
+    try:
+        import yaml  # type: ignore
+
+        doc = yaml.safe_load(blob)
+        if isinstance(doc, dict) and isinstance(doc.get("proxies"), list):
+            for p in doc["proxies"]:
+                if not isinstance(p, dict):
+                    continue
+                ptype = str(p.get("type") or "").strip().lower()
+                server = str(p.get("server") or "").strip()
+                port = p.get("port")
+                if not server or not port:
+                    continue
+                if ptype in ("socks5", "socks"):
+                    scheme = "socks5"
+                elif ptype == "http":
+                    scheme = "https" if p.get("tls") else "http"
+                else:
+                    continue
+                user = str(p.get("username") or "").strip()
+                pwd = str(p.get("password") or "").strip()
+                auth = f"{user}:{pwd}@" if user else ""
+                uri = f"{scheme}://{auth}{server}:{int(port)}"
+                lbl = str(p.get("name") or f"{server}:{port}").strip()[:80]
+                if uri not in seen:
+                    seen.add(uri)
+                    out.append((uri, lbl))
+            if out:
+                return out[:200]
+    except Exception:
+        pass
+
+    # 2) 纯正则行内字典兜底（如 `- {name: HK-01, type: socks5, server: 1.2.3.4, port: 1080}`）
+    import re
+
+    for m in re.finditer(r"\{([^{}\n]+)\}", blob):
+        kv: dict[str, str] = {}
+        for pair in m.group(1).split(","):
+            if ":" not in pair:
+                continue
+            k, v = pair.split(":", 1)
+            kv[k.strip().lower()] = v.strip().strip("'\"")
+        ptype = kv.get("type", "").lower()
+        server = kv.get("server", "")
+        port = kv.get("port", "")
+        if ptype in ("http", "socks5", "socks") and server and port.isdigit():
+            sch = "socks5" if ptype.startswith("socks") else ("https" if kv.get("tls") == "true" else "http")
+            user, pwd = kv.get("username", ""), kv.get("password", "")
+            auth = f"{user}:{pwd}@" if user else ""
+            uri = f"{sch}://{auth}{server}:{port}"
+            if uri not in seen:
+                seen.add(uri)
+                out.append((uri, kv.get("name", f"{server}:{port}")[:80]))
+    return out[:200]
+
+
 def parse_subscription_or_lines(raw_text: str, default_scheme: str = "http") -> list[tuple[str, str]]:
-    """支持明文多行或 Base64 订阅体解析，返回 `[(proxy_url, label), ...]`。"""
+    """支持 Clash YAML 订阅、Base64 订阅体或明文多行解析，返回 `[(proxy_url, label), ...]`。"""
     blob = (raw_text or "").strip()
     if not blob:
         return []
+
+    clash_nodes = _parse_clash_yaml_proxies(blob)
+    if clash_nodes:
+        return clash_nodes
 
     # 若无换行且无冒号，尝试 Base64 订阅解码
     if "\n" not in blob and "://" not in blob and ":" not in blob:
@@ -132,6 +200,9 @@ def parse_subscription_or_lines(raw_text: str, default_scheme: str = "http") -> 
             decoded = base64.b64decode(blob + ("=" * pad)).decode("utf-8", errors="ignore")
             if decoded.strip():
                 blob = decoded
+                clash_after = _parse_clash_yaml_proxies(blob)
+                if clash_after:
+                    return clash_after
         except Exception:
             pass
 
@@ -503,3 +574,52 @@ def list_task_egress_receipts(task_id: str, *, db_path: str | Path | None = None
         return [dict(r) for r in rows]
     finally:
         conn.close()
+
+
+def import_proxies_from_subscription_url(
+    subscription_url: str,
+    *,
+    label_prefix: str = "sub",
+    timeout: float = 12.0,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """从远程 Clash / Base64 / URI 订阅链接拉取并导入可用代理节点。"""
+    sub_url = (subscription_url or "").strip()
+    if not sub_url.startswith(("http://", "https://")):
+        return {"ok": False, "error": "订阅地址必须以 http:// 或 https:// 开头"}
+    try:
+        from app.tools.netguard import assert_safe_outbound_url
+
+        sub_url = assert_safe_outbound_url(sub_url)
+        with httpx.Client(timeout=timeout, verify=False, follow_redirects=True, headers={"User-Agent": "ClashForWindows/0.20.39"}) as client:
+            resp = client.get(sub_url)
+            if resp.status_code >= 400:
+                return {"ok": False, "error": f"拉取订阅返回 HTTP {resp.status_code}"}
+            text = resp.text
+    except Exception as exc:
+        return {"ok": False, "error": f"拉取订阅失败：{exc}"}
+
+    return import_proxies(text, label_prefix=label_prefix, db_path=db_path)
+
+
+def probe_all_proxies(
+    *,
+    probe_url: str = "https://httpbin.org/ip",
+    timeout: float = 6.0,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """并发批量检测池中所有启用代理的延迟与出口 IP。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    nodes = [n for n in list_proxies(db_path=db_path) if n.get("enabled")]
+    if not nodes:
+        return {"ok": True, "tested": 0, "alive": 0, "results": []}
+
+    def _one(nid: str) -> dict[str, Any]:
+        return probe_proxy_health(nid, probe_url=probe_url, timeout=timeout, db_path=db_path)
+
+    with ThreadPoolExecutor(max_workers=min(8, len(nodes))) as pool:
+        results = list(pool.map(lambda n: _one(n["id"]), nodes[:40]))
+
+    alive_cnt = sum(1 for r in results if r.get("ok"))
+    return {"ok": True, "tested": len(results), "alive": alive_cnt, "results": results}
