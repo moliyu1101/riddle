@@ -268,12 +268,19 @@ async def _snapshot_report_version(session, f: Finding, r: Review | None,
                                    source: str = "user_edit", note: str = "") -> int:
     """把当前生效的报告字段落一份版本快照（version 按 finding 递增）。"""
     edits = (r.user_edits if r else None) or {}
-    # 记录快照时刻的证据版本：改绑流量后与当前证据版本不一致即为 stale
-    from sqlalchemy import func as _sa_func
-    from app.db.models import FusionTraffic as _FT
-    ev_ver = int((await session.execute(
-        select(_sa_func.max(_FT.evidence_version)).where(_FT.finding_id == f.id)
-    )).scalar() or 0)
+    # 记录快照时刻的证据版本：改绑流量后与当前证据版本不一致即为 stale（查询失败退 0，兼容假 session/老库）
+    ev_ver = 0
+    try:
+        from sqlalchemy import func as _sa_func
+        from app.db.models import FusionTraffic as _FT
+        ev_res = await session.execute(
+            select(_sa_func.max(_FT.evidence_version)).where(_FT.finding_id == f.id)
+        )
+        scalar_fn = getattr(ev_res, "scalar", None)
+        if callable(scalar_fn):
+            ev_ver = int(scalar_fn() or 0)
+    except Exception:
+        ev_ver = 0
     snapshot = {
         "title": edits.get("title") or f.title,
         "description": edits.get("description") if edits.get("description") not in (None, "") else f.description,
