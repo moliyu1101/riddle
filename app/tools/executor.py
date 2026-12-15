@@ -2027,6 +2027,36 @@ class ToolExecutor:
 
         return audit_firmware_file(firmware_path, vendor_hint=vendor, model_hint=model)
 
+    def audit_k8s_cluster(self, api_url: str, token: str = "") -> dict[str, Any]:
+        from app.tools.cloud_ad_audit import audit_k8s_cluster as _audit
+
+        try:
+            from app.tools.program_profile import enforce_http_profile
+
+            allowed, reason, _ = enforce_http_profile(
+                self.program_profile, task_id=self.task_id, method="GET", url=api_url, apply_throttle=True,
+            )
+            if not allowed:
+                return {"ok": False, "blocked": True, "program_profile_blocked": True, "error": reason}
+        except Exception:
+            pass
+        return _audit(api_url, token=token)
+
+    def audit_ad_domain(self, host: str) -> dict[str, Any]:
+        from app.tools.cloud_ad_audit import audit_ad_domain as _audit
+
+        try:
+            from app.tools.program_profile import enforce_http_profile
+
+            allowed, reason, _ = enforce_http_profile(
+                self.program_profile, task_id=self.task_id, method="GET", url=f"http://{host}:389/", apply_throttle=True,
+            )
+            if not allowed:
+                return {"ok": False, "blocked": True, "program_profile_blocked": True, "error": reason}
+        except Exception:
+            pass
+        return _audit(host)
+
     def propose_cyberspace_candidates(self, query: str, max_results: int = 20) -> dict[str, Any]:
         from app.tools.firmware_auditor import query_cyberspace_candidates_sync, save_task_scope_candidates
 

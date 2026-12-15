@@ -37,6 +37,8 @@ _EXTERNAL_TOOLS = frozenset({
     "sqli_probe",
     "injection_probe",
     "access_boundary",
+    "audit_k8s_cluster",
+    "audit_ad_domain",
 })
 
 _OBSERVATION_TOOLS = _EXTERNAL_TOOLS | frozenset({

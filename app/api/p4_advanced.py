@@ -642,3 +642,78 @@ async def rescout_task_scope_candidates_api(
             t.fofa_query = body.query
             await session.commit()
     return cy
+
+
+# ---------------------------------------------------------------------------
+# 6. 回连监听（三形态）与 Payload Lab（仅授权目标；start 必须 confirm=true）
+# ---------------------------------------------------------------------------
+
+class C2ListenerStartBody(BaseModel):
+    task_id: str = ""
+    mode: str = "direct"          # direct / ssh / manual
+    port: int = 0
+    bind_host: str = "127.0.0.1"
+    manual_endpoint: str = ""
+    advertise_host: str = ""
+    confirm: bool = False
+
+
+class C2PayloadBody(BaseModel):
+    kind: str = "bash"
+    host: str
+    port: int
+    encode: str = "raw"           # raw / base64 / url
+
+
+@router.post("/c2/listener/start")
+async def c2_listener_start(body: C2ListenerStartBody, request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_lab
+
+    return await asyncio.to_thread(
+        c2_lab.start_listener,
+        task_id=body.task_id, mode=body.mode, port=body.port, bind_host=body.bind_host,
+        manual_endpoint=body.manual_endpoint, advertise_host=body.advertise_host, confirm=body.confirm,
+    )
+
+
+@router.post("/c2/listener/stop")
+async def c2_listener_stop(body: dict[str, Any], request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_lab
+
+    lid = str((body or {}).get("listener_id") or "").strip()
+    if not lid:
+        raise HTTPException(status_code=400, detail="缺少 listener_id")
+    return await asyncio.to_thread(c2_lab.stop_listener, lid)
+
+
+@router.get("/c2/listener/status")
+async def c2_listener_status(request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_lab
+
+    items = c2_lab.listener_status()
+    return {"ok": True, "items": items, "count": len(items)}
+
+
+@router.get("/c2/sessions")
+async def c2_list_sessions(
+    request: Request,
+    listener_id: str = "",
+    task_id: str = "",
+    limit: int = Query(default=30, ge=1, le=200),
+):
+    _require_non_observer(request)
+    from app.tools import c2_lab
+
+    items = await asyncio.to_thread(c2_lab.list_sessions, listener_id=listener_id, task_id=task_id, limit=limit)
+    return {"ok": True, "items": items, "count": len(items)}
+
+
+@router.post("/c2/payload")
+async def c2_payload_lab(body: C2PayloadBody, request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_lab
+
+    return c2_lab.generate_payload(kind=body.kind, host=body.host, port=body.port, encode=body.encode)

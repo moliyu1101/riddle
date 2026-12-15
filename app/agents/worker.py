@@ -2185,6 +2185,22 @@ class Worker:
             self._emit("tool_apk_audit", round=rnd, apk_path=apath[:120])
             return self.executor.audit_apk_package(apk_path=apath)
 
+        if name == "audit_k8s_cluster":
+            self._mark_tool_used(name, rnd)
+            api_url = (args.get("api_url") or "").strip()
+            if not api_url:
+                return self._tool_arg_error("audit_k8s_cluster", "api_url", "必须传入 K8s API 地址 api_url。")
+            self._emit("tool_k8s_audit", round=rnd, api_url=api_url[:160])
+            return self.executor.audit_k8s_cluster(api_url=api_url, token=(args.get("token") or "").strip())
+
+        if name == "audit_ad_domain":
+            self._mark_tool_used(name, rnd)
+            host = (args.get("host") or "").strip()
+            if not host:
+                return self._tool_arg_error("audit_ad_domain", "host", "必须传入域控主机 host。")
+            self._emit("tool_ad_audit", round=rnd, host=host[:120])
+            return self.executor.audit_ad_domain(host=host)
+
         if name == "inspect_visual_evidence":
             self._mark_tool_used(name, rnd)
             ipath = (args.get("image_path") or "").strip()

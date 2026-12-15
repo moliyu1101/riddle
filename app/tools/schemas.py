@@ -982,6 +982,35 @@ SESSION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "audit_k8s_cluster",
+            "description": "对 Kubernetes API 执行只读审计：检查 /version 与 /api/v1/namespaces 是否匿名（或给定 Token）可读，返回版本与命名空间清单。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "api_url": {"type": "string", "description": "K8s API 地址，如 https://k8s.example.com:6443"},
+                    "token": {"type": "string", "description": "可选 Bearer Token（匿名测试留空）"},
+                },
+                "required": ["api_url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "audit_ad_domain",
+            "description": "对 Windows AD 域控主机执行只读探测：常见 AD 端口连通性、LDAP 匿名绑定是否成功、是否疑似域控。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "host": {"type": "string", "description": "域控主机名或 IP"},
+                },
+                "required": ["host"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "audit_apk_package",
             "description": "对本地 Android .apk 安装包执行自动化静态安全与服务端接口审计（解析 AXML/DEX 提取 API 入双图并检测密钥与风险配置）。",
             "parameters": {
