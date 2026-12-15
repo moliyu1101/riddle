@@ -695,7 +695,7 @@ def confirm_task_scope_candidates(
         # 1. 更新候选表状态
         sel_set = set(clean_urls)
         cand_rows = conn.execute(
-            "SELECT id, url, ip, org, title FROM task_scope_candidates WHERE task_id = ?",
+            "SELECT id, url, ip, org, title, status FROM task_scope_candidates WHERE task_id = ?",
             (task_id,),
         ).fetchall()
         cand_meta_by_url: dict[str, dict[str, str]] = {}
@@ -706,8 +706,15 @@ def confirm_task_scope_candidates(
                 "org": str(cr["org"] or ""),
                 "title": str(cr["title"] or ""),
             }
-            next_st = "confirmed" if c_url in sel_set else "rejected"
-            conn.execute("UPDATE task_scope_candidates SET status = ? WHERE id = ?", (next_st, cr["id"]))
+            cur_st = str(cr["status"] or "")
+            if c_url in sel_set:
+                next_st = "confirmed"
+            elif cur_st in ("confirmed", "rejected"):
+                next_st = cur_st  # 保留既有结论：分批自动批准不得把已确认资产改回 rejected
+            else:
+                next_st = "rejected"
+            if next_st != cur_st:
+                conn.execute("UPDATE task_scope_candidates SET status = ? WHERE id = ?", (next_st, cr["id"]))
 
         # 2. 更新 tasks.manual_targets 与 program_profile.allowed_hosts（锁定测试范围，切换为已确认手动列表，不再无确认外扩）
         try:

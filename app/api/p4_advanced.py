@@ -854,3 +854,27 @@ async def c2_approve_implant(implant_id: str, body: dict[str, Any], request: Req
 
     approved = bool((body or {}).get("approved", True))
     return await asyncio.to_thread(c2_protocol.approve_implant, implant_id, approved)
+
+
+# ---------------------------------------------------------------------------
+# 9. 范围自主扩面三档策略（off / covered / all，危险范围一律拒绝）
+# ---------------------------------------------------------------------------
+
+class ScopeAutoApproveBody(BaseModel):
+    mode: str = ""
+
+
+@router.get("/scope/auto-approve/policy")
+async def get_scope_auto_approve_policy(request: Request):
+    _require_non_observer(request)
+    from app.fusion.scope_auto_approve import scope_auto_approve_policy
+
+    return {"ok": True, **scope_auto_approve_policy()}
+
+
+@router.post("/tasks/{task_id}/scope-candidates/auto-approve")
+async def auto_approve_scope_candidates_api(task_id: str, body: ScopeAutoApproveBody, request: Request):
+    _require_non_observer(request)
+    from app.fusion.scope_auto_approve import auto_approve_scope_candidates
+
+    return await asyncio.to_thread(auto_approve_scope_candidates, task_id, mode=body.mode or None)
