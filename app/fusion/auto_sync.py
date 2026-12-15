@@ -24,6 +24,22 @@ def _host_of(url: str) -> str:
         return ""
 
 
+def _path_of(url: str) -> str:
+    try:
+        return (urlparse(url or "").path or "/").rstrip("/") or "/"
+    except Exception:
+        return "/"
+
+
+def _path_related(row_path: str, target_path: str) -> bool:
+    """同路径或目录前缀关系才视为同一证据上下文，避免仅凭 host 把无关流量猜绑到漏洞。"""
+    if row_path == target_path:
+        return True
+    if row_path == "/" or target_path == "/":
+        return False
+    return row_path.startswith(target_path + "/") or target_path.startswith(row_path + "/")
+
+
 def _candidate_traffic_dirs(work_dir: str = "") -> list[str]:
     dirs: list[str] = []
     if work_dir and Path(work_dir).exists():
@@ -51,8 +67,13 @@ async def auto_bind_traffic_for_finding(
     *,
     work_dir: str = "",
 ) -> dict[str, Any]:
-    """扫描工作区 fusion_traffic.jsonl，将同主机流量幂等入库并自动绑定至该漏洞。"""
+    """扫描工作区 fusion_traffic.jsonl，将同主机且路径相关的流量幂等入库并绑定至该漏洞。
+
+    绑定归属不再仅凭 host 猜测：要求同主机 + 同路径/目录前缀关系；自动绑定的流量
+    角色统一为 ``supporting``（proof/baseline/verification 等由人工显式绑定指定）。
+    """
     target_host = _host_of(target_url)
+    target_path = _path_of(target_url)
     if not target_host:
         return {"imported": 0, "bound": 0}
 
@@ -62,7 +83,11 @@ async def auto_bind_traffic_for_finding(
     if not rows:
         return {"imported": 0, "bound": 0}
 
-    matched_rows = [r for r in rows if _host_of(str(r.get("url") or "")) == target_host]
+    matched_rows = [
+        r for r in rows
+        if _host_of(str(r.get("url") or "")) == target_host
+        and _path_related(_path_of(str(r.get("url") or "")), target_path)
+    ]
     if not matched_rows:
         return {"imported": 0, "bound": 0}
 
@@ -81,8 +106,7 @@ async def auto_bind_traffic_for_finding(
         ).scalar_one_or_none()
         if existing is None:
             row["finding_id"] = finding_id
-            if row.get("role") not in traffic_ledger.ROLES:
-                row["role"] = "proof"
+            row["role"] = "supporting"
             row["evidence_version"] = 1
             session.add(FusionTraffic(**row))
             imported += 1
