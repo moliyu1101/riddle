@@ -741,3 +741,68 @@ async def c2_payload_lab(body: C2PayloadBody, request: Request):
     from app.tools import c2_lab
 
     return c2_lab.generate_payload(kind=body.kind, host=body.host, port=body.port, encode=body.encode)
+
+
+# ---------------------------------------------------------------------------
+# 7. Webshell 台账与受控执行（口令加密落库；执行需 confirm=true）
+# ---------------------------------------------------------------------------
+
+class WebshellRegisterBody(BaseModel):
+    url: str
+    task_id: str = ""
+    kind: str = "php"
+    method: str = "POST"
+    param_name: str = "cmd"
+    password: str = ""
+    password_param: str = ""
+    extra_params: dict[str, Any] = Field(default_factory=dict)
+    headers: dict[str, str] = Field(default_factory=dict)
+    note: str = ""
+
+
+@router.post("/webshell")
+async def register_webshell_api(body: WebshellRegisterBody, request: Request):
+    _require_non_observer(request)
+    from app.tools import webshell_manager as wm
+
+    return await asyncio.to_thread(
+        wm.register_webshell, body.url, task_id=body.task_id, kind=body.kind, method=body.method,
+        param_name=body.param_name, password=body.password, password_param=body.password_param,
+        extra_params=body.extra_params, headers=body.headers, note=body.note,
+    )
+
+
+@router.get("/webshell")
+async def list_webshell_api(request: Request, task_id: str = "", limit: int = Query(default=50, ge=1, le=200)):
+    _require_non_observer(request)
+    from app.tools import webshell_manager as wm
+
+    items = await asyncio.to_thread(wm.list_webshells, task_id=task_id, limit=limit)
+    return {"ok": True, "items": items, "count": len(items)}
+
+
+@router.delete("/webshell/{ws_id}")
+async def delete_webshell_api(ws_id: str, request: Request):
+    _require_non_observer(request)
+    from app.tools import webshell_manager as wm
+
+    ok = await asyncio.to_thread(wm.delete_webshell, ws_id)
+    return {"ok": ok}
+
+
+@router.post("/webshell/{ws_id}/test")
+async def test_webshell_api(ws_id: str, request: Request):
+    _require_non_observer(request)
+    from app.tools import webshell_manager as wm
+
+    return await asyncio.to_thread(wm.test_webshell, ws_id)
+
+
+@router.post("/webshell/{ws_id}/exec")
+async def exec_webshell_api(ws_id: str, body: dict[str, Any], request: Request):
+    _require_non_observer(request)
+    from app.tools import webshell_manager as wm
+
+    command = str((body or {}).get("command") or "")
+    confirm = bool((body or {}).get("confirm"))
+    return await asyncio.to_thread(wm.exec_webshell_command, ws_id, command, confirm=confirm)
