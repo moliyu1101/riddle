@@ -651,7 +651,8 @@ async def plan_next_intents(
         '      "title": "简明专攻标题",\n'
         '      "hypothesis": "可证伪的安全假设",\n'
         '      "directive": "给执行 Worker 的清晰核查指令（严守只读/无害与任务合规边界）",\n'
-        '      "priority": 160\n'
+        '      "priority": 160,\n'
+        '      "depends_on": ["前置意图 id（可选；仅在依赖意图终态后才可派发）"]\n'
         "    }\n"
         "  ]\n"
         "}"
@@ -740,6 +741,8 @@ async def plan_next_intents(
                 prio = max(10.0, min(float(item.get("priority") or 140.0), 200.0))
             except (TypeError, ValueError):
                 prio = 140.0
+            raw_deps = item.get("depends_on")
+            deps = [str(d).strip()[:32] for d in (raw_deps if isinstance(raw_deps, list) else []) if str(d).strip()]
             it = ExplorationIntent(
                 task_id=task.id,
                 target_url=t_url[:500],
@@ -749,6 +752,7 @@ async def plan_next_intents(
                 hypothesis=str(item.get("hypothesis") or "").strip()[:1000],
                 directive=str(item.get("directive") or title).strip()[:1500],
                 priority=prio,
+                depends_on=deps[:8],
                 state="open",
             )
             session.add(it)

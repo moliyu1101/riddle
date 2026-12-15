@@ -708,6 +708,13 @@ class Worker:
                 if _is_reflect_round(rounds):
                     self._emit("worker_reflect", round=rounds)
                     send_messages.append({"role": "user", "content": _REFLECT_PROMPT})
+                # 三层上下文预算：超 12KB 时从旧到新折叠历史消息（纪律/人工指令/system 永不折叠）
+                try:
+                    from app.agents.context_budget import enforce_worker_context_budget
+
+                    send_messages = enforce_worker_context_budget(send_messages)
+                except Exception:
+                    pass
                 msg = self.llm.chat(send_messages, tools=tools, tool_choice="auto")
                 consecutive_llm_failures = 0
             except Exception as e:

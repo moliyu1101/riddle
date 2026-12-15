@@ -41,6 +41,41 @@ from app.vault import render_credentials_prompt_block
 logger = logging.getLogger(__name__)
 
 MAX_AUTO_PLANNER_ROUNDS = 5
+_TERMINAL_INTENT_STATES = ("done", "blocked", "exhausted", "stopped")
+
+
+async def claim_intent_atomic(session: AsyncSession, intent_id: str, worker_label: str) -> bool:
+    """原子领取意图（CAS：仅当 state='open' 时改为 running），抢占失败返回 False。"""
+    from sqlalchemy import update as _sa_update
+
+    res = await session.execute(
+        _sa_update(ExplorationIntent)
+        .where(ExplorationIntent.id == intent_id, ExplorationIntent.state == "open")
+        .values(
+            state="running",
+            attempt_count=ExplorationIntent.attempt_count + 1,
+            assigned_worker=worker_label,
+        )
+    )
+    await session.commit()
+    return int(getattr(res, "rowcount", 0) or 0) == 1
+
+
+async def intent_dependencies_satisfied(
+    session: AsyncSession, task_id: str, depends_on: list[Any] | None
+) -> bool:
+    """依赖意图全部进入终态才允许领取；不存在的依赖按满足处理，避免永久卡死。"""
+    deps = [str(d).strip() for d in (depends_on or []) if str(d).strip()]
+    if not deps:
+        return True
+    states = (
+        await session.execute(
+            select(ExplorationIntent.state).where(
+                ExplorationIntent.task_id == task_id, ExplorationIntent.id.in_(deps)
+            )
+        )
+    ).scalars().all()
+    return all(str(st) in _TERMINAL_INTENT_STATES for st in states)
 
 
 class DeepTrackMixin:
@@ -239,16 +274,49 @@ class DeepTrackMixin:
                 select(ExplorationIntent)
                 .where(ExplorationIntent.task_id == self.task_id, ExplorationIntent.state == "open")
                 .order_by(ExplorationIntent.priority.desc(), ExplorationIntent.created_at)
-                .limit(free_slots)
+                .limit(max(free_slots * 3, free_slots))
             )
         ).scalars().all()
 
+        claimed = 0
         for intent in candidates:
-            intent.state = "running"
-            intent.attempt_count = int(intent.attempt_count or 0) + 1
-            intent.assigned_worker = f"intent-{intent.id[:8]}"
-            await session.commit()
+            if claimed >= free_slots:
+                break
+            # 依赖未全部终态的意图暂缓派发（保持 open，后续拍次再试）
+            if not await intent_dependencies_satisfied(session, self.task_id, intent.depends_on):
+                continue
+            # CAS 原子领取：并发/重入时只有一个执行者能把 open 改成 running
+            if not await claim_intent_atomic(session, intent.id, f"intent-{intent.id[:8]}"):
+                continue
+            claimed += 1
             self._spawn_intent_worker(task.id, intent.id)
+
+    async def _apply_goal_terminal_state(self, session: AsyncSession, task: Task) -> None:
+        """完成判定接线：任务收尾时用目标闸门复核，有未达成目标则把 idle 收敛为 incomplete。"""
+        try:
+            from app.fusion import goal_gate
+            from app.fusion.config import load_config
+
+            if not load_config().goal_gate_enabled:
+                return
+            ev_all = await goal_gate.evaluate_task_goals(session, [task.id])
+            ev = ev_all.get(task.id) or {}
+            if not ev.get("configured"):
+                return
+            honest = goal_gate.terminal_state(ev, proposed="idle")
+            if honest != "idle":
+                task.status = honest
+                await session.commit()
+                await self._log(
+                    session,
+                    "planner",
+                    "goal_gate_terminal",
+                    f"目标闸门复核：{ev.get('summary')}，未全部达成，任务终态记为 {honest}（未完成）",
+                    level="warn",
+                    unmet_ids=ev.get("unmet_ids") or [],
+                )
+        except Exception:
+            logger.debug("goal terminal state skipped task=%s", str(getattr(task, "id", ""))[:8], exc_info=True)
 
     def _spawn_intent_worker(self, task_id: str, intent_id: str) -> None:
         if intent_id in self._active_intent_workers:

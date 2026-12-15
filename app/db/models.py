@@ -554,6 +554,7 @@ class ExplorationIntent(Base):
     attempt_count: Mapped[int] = mapped_column(Integer, default=0)
     result_summary: Mapped[str] = mapped_column(Text, default="")
     facts: Mapped[list] = mapped_column(JSON, default=list)
+    depends_on: Mapped[list] = mapped_column(JSON, default=list, server_default=text("'[]'"))  # 前置依赖意图 id 列表：全部终态后才可领取
     reflection: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now, index=True)

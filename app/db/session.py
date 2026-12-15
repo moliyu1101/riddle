@@ -105,6 +105,7 @@ _MIGRATIONS = [
     ("fusion_traffic", "body", "TEXT DEFAULT ''"),
     ("fusion_traffic", "body_len", "INTEGER DEFAULT 0"),
     ("fusion_traffic", "evidence_version", "INTEGER DEFAULT 0"),
+    ("exploration_intents", "depends_on", "JSON DEFAULT '[]'"),
 ]
 
 # 唯一索引：目标库(host)/漏洞库(dedup_key)的 DB 级查重兜底。

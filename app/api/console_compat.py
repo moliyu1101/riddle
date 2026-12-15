@@ -121,6 +121,8 @@ def _unix(dt: datetime | None) -> int:
 
 def _map_task_status(status: str | None) -> str:
     st = str(status or "created").strip().lower()
+    if st == "incomplete":
+        return "incomplete"
     if st in {"stopped", "idle"}:
         return "done"
     if st in {"running", "paused", "created"}:

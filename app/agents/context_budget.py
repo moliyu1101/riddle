@@ -90,6 +90,51 @@ def truncate_utf8_bytes(text: str, max_bytes: int, suffix: str = "\n…[已按�
     return clipped + suffix, True
 
 
+# 纪律/人工指令类消息永不折叠（与 Planner 的 Discipline 层同一原则）
+_WORKER_DISCIPLINE_MARKERS = (
+    "# 人工实时指令", "Program Profile", "任务禁止", "授权范围", "纪律", "安全告警",
+)
+
+
+def enforce_worker_context_budget(
+    messages: list[dict[str, Any]],
+    *,
+    summary_max_bytes: int = SUMMARY_MAX_BYTES,
+    keep_recent: int = 6,
+    min_keep_bytes: int = 600,
+) -> list[dict[str, Any]]:
+    """worker 每轮发送视图的三层字节预算（不原地修改入参）。
+
+    - system 消息与含纪律/人工指令标记的消息永不折叠；
+    - 最近 ``keep_recent`` 条消息原样保留（当前轮上下文）；
+    - 其余历史消息从旧到新截断到 ``min_keep_bytes``，直到总字节 <= ``summary_max_bytes``。
+    """
+    if not messages:
+        return []
+    out: list[dict[str, Any]] = [dict(m) for m in messages]
+    total = sum(utf8_byte_len(str(m.get("content") or "")) for m in out)
+    if total <= summary_max_bytes:
+        return out
+    n = len(out)
+    for i, msg in enumerate(out):
+        if total <= summary_max_bytes:
+            break
+        if i >= n - max(1, keep_recent):
+            continue
+        if str(msg.get("role") or "") == "system":
+            continue
+        content = str(msg.get("content") or "")
+        if any(marker in content for marker in _WORKER_DISCIPLINE_MARKERS):
+            continue
+        before = utf8_byte_len(content)
+        if before <= min_keep_bytes:
+            continue
+        clipped, _ = truncate_utf8_bytes(content, min_keep_bytes, suffix="\n…[旧消息已按上下文预算折叠]")
+        msg["content"] = clipped
+        total -= before - utf8_byte_len(clipped)
+    return out
+
+
 def _normalize_reflection_text(raw_ref: Any) -> str:
     if isinstance(raw_ref, dict):
         return str(raw_ref.get("summary") or raw_ref.get("text") or json.dumps(raw_ref, ensure_ascii=False))

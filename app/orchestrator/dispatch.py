@@ -361,7 +361,8 @@ class DispatchMixin:
                 if task.status != "idle":
                     task.status = "idle"
                     await session.commit()
-            elif task.status == "idle" and (has_pending_work or busy):
+                    await self._apply_goal_terminal_state(session, task)
+            elif task.status in ("idle", "incomplete") and (has_pending_work or busy):
                 task.status = "running"
                 await session.commit()
 
