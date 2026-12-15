@@ -724,4 +724,26 @@ class Reviewer:
             review.confidence = Confidence.confirmed
         elif review.confidence == Confidence.confirmed:
             review.confidence = Confidence.likely
+        if reproduced:
+            # 对抗式自检：换参数顺序 / 换客户端 / 匿名身份变体重放，确认复现不依赖单一请求特征
+            try:
+                from app.agents.adversarial_check import run_adversarial_checks
+
+                adv = run_adversarial_checks(
+                    poc,
+                    lambda cmd: (executor.run_shell(cmd, timeout=60).get("output") or ""),
+                    vuln_type=finding.vuln_type or "",
+                    description=finding.description or "",
+                )
+                if adv.get("checked"):
+                    review.reviewer_notes += f"\n[对抗式自检] {adv.get('summary')}"
+                    if adv.get("verdict") == "divergent":
+                        if review.confidence == Confidence.confirmed:
+                            review.confidence = Confidence.likely
+                        review.reviewer_notes += "；存在分歧变体，已从 confirmed 降级为 likely 待复核。"
+                        self._emit("adversarial_divergent", title=finding.title, summary=adv.get("summary"))
+                    else:
+                        self._emit("adversarial_consistent", title=finding.title, summary=adv.get("summary"))
+            except Exception:
+                pass
         self._emit("reproduce_done", title=finding.title, reproduced=reproduced)
