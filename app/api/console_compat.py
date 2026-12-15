@@ -360,7 +360,7 @@ async def console_version():
 
 @router.get("/auth/status")
 async def console_auth_status():
-    return {"initialized": True}
+    return {"initialized": bool(auth_enabled())}
 
 
 class LoginReq(BaseModel):
@@ -368,25 +368,60 @@ class LoginReq(BaseModel):
     password: str = ""
 
 
+# 登录失败限流：同一客户端 60 秒内失败 >= 5 次后短暂锁定（进程内轻量计数）
+_LOGIN_FAIL_WINDOW_SEC = 60.0
+_LOGIN_FAIL_MAX = 5
+_login_failures: dict[str, list[float]] = {}
+
+
+def _client_key(request: Request | None) -> str:
+    if request is None:
+        return "local"
+    try:
+        return (request.client.host if request.client else "local") or "local"
+    except Exception:
+        return "local"
+
+
+def _login_locked(key: str) -> bool:
+    now = time.time()
+    rows = [t for t in _login_failures.get(key, []) if now - t < _LOGIN_FAIL_WINDOW_SEC]
+    _login_failures[key] = rows
+    return len(rows) >= _LOGIN_FAIL_MAX
+
+
+def _login_record_failure(key: str) -> None:
+    _login_failures.setdefault(key, []).append(time.time())
+
+
 @router.post("/auth/login")
-async def console_login(body: LoginReq):
+async def console_login(body: LoginReq, request: Request):
     if not auth_enabled():
         return {"token": _LOCAL_JWT_FALLBACK}
+    key = _client_key(request)
+    if _login_locked(key):
+        raise HTTPException(status_code=429, detail="登录失败次数过多，请稍后再试")
     pw = str(body.password or "").strip()
     valid = {
         tok for tok in (configured_full_token(), configured_read_token(), configured_observer_token()) if tok
     }
     if not pw or pw not in valid:
+        _login_record_failure(key)
         raise HTTPException(status_code=401, detail="访问令牌错误")
+    _login_failures.pop(key, None)
     return {"token": pw}
 
 
 @router.post("/auth/init")
-async def console_auth_init(body: dict[str, Any]):
+async def console_auth_init(body: dict[str, Any], session: AsyncSession = Depends(get_session)):
+    """首次初始化：无任何令牌时设置管理员口令（>=8 位）并持久化为 full 令牌。"""
     if auth_enabled():
-        return {"token": configured_full_token() or _LOCAL_JWT_FALLBACK}
+        raise HTTPException(status_code=409, detail="系统已初始化，请直接登录")
     pw = str((body or {}).get("password") or "").strip()
-    return {"token": pw or _LOCAL_JWT_FALLBACK}
+    if len(pw) < 8:
+        raise HTTPException(status_code=400, detail="管理员口令长度至少 8 位")
+    await update_settings(session, {"auth": {"full_token": pw}})
+    return {"token": pw, "initialized": True}
 
 
 class ChangePwReq(BaseModel):
@@ -400,6 +435,8 @@ async def console_change_pw(body: ChangePwReq, session: AsyncSession = Depends(g
     if full and str(body.old_password or "").strip() != full:
         raise HTTPException(status_code=401, detail="原访问令牌不匹配")
     new_tok = str(body.new_password or "").strip()
+    if len(new_tok) < 8:
+        raise HTTPException(status_code=400, detail="新口令长度至少 8 位")
     await update_settings(session, {"auth": {"full_token": new_tok}})
     return {"ok": True}
 
