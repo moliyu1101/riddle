@@ -14,6 +14,7 @@ check 需任意有效读令牌，run（POST 写操作）需全权令牌，未认
 - `git pull --ff-only` + 脏工作树预检：只快进、绝不产生合并提交/冲突，本地分叉则干净失败。
 - 依赖安装失败则不重启：新代码已落盘但不重启，避免重启进新代码却缺依赖导致崩溃循环。
 """
+import json
 import logging
 import os
 import signal
@@ -34,6 +35,96 @@ REBUILD_PATTERNS = ("frontend/", "Dockerfile", "docker-compose", ".github/")
 
 # 串行化 /run：同一时刻只允许一个更新在跑，避免并发 git pull 与双重重启线程。
 _update_lock = threading.Lock()
+
+# 更新两阶段标记：pending（已写入、待重启）→ booting（新进程启动中）→ healthy 清除；
+# 若下一次启动时仍为 booting，说明上次更新后启动未完成，自动回滚到 prev 提交。
+def _marker_path() -> Path:
+    try:
+        from app.db import session as _session
+
+        base = Path(str(getattr(_session, "DB_PATH", "") or (REPO_ROOT / "data" / "riddle.db"))).parent
+    except Exception:
+        base = REPO_ROOT / "data"
+    return base / "update_pending.json"
+
+
+def _read_marker() -> dict | None:
+    try:
+        p = _marker_path()
+        if not p.is_file():
+            return None
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _write_marker(data: dict) -> None:
+    try:
+        p = _marker_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        logger.debug("update marker write failed", exc_info=True)
+
+
+def _clear_marker() -> None:
+    try:
+        _marker_path().unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def _rollback_worktree(prev_head: str) -> bool:
+    if not prev_head:
+        return False
+    rc, _, err = _git("reset", "--hard", prev_head, timeout=60)
+    if rc != 0:
+        logger.error("update rollback failed: %s", err)
+        return False
+    return True
+
+
+def startup_update_guard() -> dict | None:
+    """启动时检查更新标记：pending→booting；仍为 booting（上次启动未完成）→ 回滚到 prev。"""
+    marker = _read_marker()
+    if not marker:
+        return None
+    state = str(marker.get("state") or "")
+    if state == "pending":
+        marker["state"] = "booting"
+        _write_marker(marker)
+        return {"action": "booting", "prev": marker.get("prev", ""), "new": marker.get("new", "")}
+    if state == "booting":
+        prev = str(marker.get("prev") or "")
+        ok = _rollback_worktree(prev) if _is_git_deploy() else False
+        _clear_marker()
+        logger.warning("检测到上次更新后启动未完成，已%s回滚到 %s", "成功" if ok else "尝试失败", prev[:8])
+        return {"action": "rolled_back", "ok": ok, "prev": prev}
+    return None
+
+
+def confirm_startup_healthy() -> None:
+    """启动完成后调用：确认更新健康，清除 booting 标记。"""
+    marker = _read_marker()
+    if marker and str(marker.get("state") or "") == "booting":
+        _clear_marker()
+
+
+@router.post("/rollback")
+def rollback_update():
+    """手动回滚到上一次自动更新前的提交（仅 git 部署可用）。"""
+    marker = _read_marker()
+    if not marker or not marker.get("prev"):
+        return {"ok": False, "error": "没有可回滚的更新记录"}
+    if not _is_git_deploy():
+        return {"ok": False, "error": "非 git 部署，无法回滚"}
+    ok = _rollback_worktree(str(marker["prev"]))
+    if ok:
+        _clear_marker()
+    return {"ok": ok, "prev": str(marker["prev"])[:8], "restart_required": ok}
+
+
 
 
 def _git(*args: str, timeout: int = 30) -> tuple[int, str, str]:
@@ -184,10 +275,14 @@ def run_update():
                 "error": "工作目录有本地改动，自动更新已中止（避免覆盖）。请在服务器手动 git stash/commit 后重试。",
             }
 
+        # 写入更新标记（prev 提交用于后续启动失败自动回滚）
+        _write_marker({"state": "pending", "prev": current, "new": latest, "ts": time.time()})
+
         # --ff-only：只做快进合并，绝不产生合并提交或冲突；本地已分叉则干净失败。
         rc, _, err = _git("pull", "--ff-only", "origin", branch, timeout=120)
         if rc != 0:
             logger.warning("auto-update git pull 失败: %s", err)
+            _clear_marker()
             return {"ok": False, "error": f"git pull 失败（可能本地已分叉）: {err}"}
 
         _, new_head, _ = _git("rev-parse", "HEAD")
@@ -206,11 +301,18 @@ def run_update():
             except Exception as e:  # noqa: BLE001
                 pip_ok, pip_err = False, str(e)
             if not pip_ok:
-                logger.error("auto-update 依赖安装失败，已拉代码但不重启: %s", pip_err[:500])
+                logger.error("auto-update 依赖安装失败，自动回滚到 %s: %s", current[:8], pip_err[:500])
+                rolled = _rollback_worktree(current)
+                _clear_marker()
                 return {
                     "ok": False,
                     "restarted": False,
-                    "error": "代码已更新但依赖安装失败，未自动重启。请在服务器手动安装依赖后重启容器。",
+                    "rolled_back": rolled,
+                    "error": (
+                        "依赖安装失败，代码已自动回滚到更新前版本（未重启）。"
+                        if rolled else
+                        "依赖安装失败，自动回滚也失败（未重启）。请在服务器手动处理。"
+                    ),
                     "pip_error": pip_err[:500],
                 }
 

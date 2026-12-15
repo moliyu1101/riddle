@@ -120,6 +120,12 @@ async def _loop_lag_monitor() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        from app.api.update import startup_update_guard
+
+        startup_update_guard()
+    except Exception:
+        pass
     _install_diagnostics(asyncio.get_running_loop())
     default_executor = ThreadPoolExecutor(
         max_workers=DEFAULT_THREAD_POOL_SIZE,
@@ -155,6 +161,12 @@ async def lifespan(app: FastAPI):
         await manager.restore_on_startup()  # 重启恢复 running/idle 任务
     else:
         await manager.pause_on_startup()
+    try:
+        from app.api.update import confirm_startup_healthy
+
+        confirm_startup_healthy()
+    except Exception:
+        pass
     try:
         yield
     finally:
