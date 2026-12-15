@@ -53,7 +53,7 @@ class FusionConfigAndSchedulerTest(unittest.IsolatedAsyncioTestCase):
     def test_intel_sync_interval_config_and_clamping(self):
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("FUSION_INTEL_SYNC_INTERVAL_HOURS", None)
-            self.assertEqual(config.load_config(overlay={}).intel_sync_interval_hours, 0)
+            self.assertEqual(config.load_config(overlay={}).intel_sync_interval_hours, 6)
             os.environ["FUSION_INTEL_SYNC_INTERVAL_HOURS"] = "12"
             self.assertEqual(config.load_config(overlay={}).intel_sync_interval_hours, 12)
         patch_hi = config.writable_patch({"intel_sync_interval_hours": 9999})
@@ -333,8 +333,8 @@ class SettingsFusionAndCveIntelApiTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(r1.status_code, 200, r1.text)
             defaults1 = r1.json()["defaults"]
             self.assertIn("fusion", defaults1)
-            self.assertIs(defaults1["fusion"]["evidence_gate_hard"], False)
-            self.assertEqual(defaults1["fusion"]["intel_sync_interval_hours"], 0)
+            self.assertIs(defaults1["fusion"]["evidence_gate_hard"], True)
+            self.assertEqual(defaults1["fusion"]["intel_sync_interval_hours"], 6)
 
             r2 = await client.put("/api/settings", json={
                 "defaults": {

@@ -5,8 +5,8 @@
 worker / executor 通过同步的 ``effective_settings()`` 立即读到新值，无需重启。
 
 优先级：融合页写入值 > .env > 内置默认。
-安全默认值：**硬闸门与流量留痕默认关闭**，只做提示词纪律与只读试算，
-保证存量任务与全量回归的默认行为完全不变。
+安全默认值：**硬闸门（证据/范围）与流量留痕默认开启**——默认即执行证据分级与写回范围校验，
+可通过环境变量或设置页显式关闭；情报周期同步默认每 6 小时。
 """
 from __future__ import annotations
 
@@ -45,17 +45,17 @@ def _number(key: str, default: float, lo: float, hi: float, *, as_int: bool = Fa
 
 @dataclass(frozen=True)
 class FusionConfig:
-    evidence_gate_hard: bool = False
-    scope_guard_hard: bool = False
+    evidence_gate_hard: bool = True
+    scope_guard_hard: bool = True
     goal_gate_enabled: bool = True
     skill_index_enabled: bool = True
     role_routing_enabled: bool = True
     intel_sync_enabled: bool = True
-    traffic_enabled: bool = False
+    traffic_enabled: bool = True
     graphs_enabled: bool = True
     report_enabled: bool = True
     intel_lookback_days: int = 7
-    intel_sync_interval_hours: int = 0
+    intel_sync_interval_hours: int = 6
     intel_fastlane_cvss: float = 9.0
     intel_timeout: float = 12.0
     nvd_api_key: str = ""
@@ -99,17 +99,17 @@ def _coerce(name: str, value, base: FusionConfig):
 
 def load_config(overlay: dict | None = None) -> FusionConfig:
     base = FusionConfig(
-        evidence_gate_hard=_flag("FUSION_EVIDENCE_GATE_HARD", False),
-        scope_guard_hard=_flag("FUSION_SCOPE_GUARD_HARD", False),
+        evidence_gate_hard=_flag("FUSION_EVIDENCE_GATE_HARD", True),
+        scope_guard_hard=_flag("FUSION_SCOPE_GUARD_HARD", True),
         goal_gate_enabled=_flag("FUSION_GOAL_GATE", True),
         skill_index_enabled=_flag("FUSION_SKILL_INDEX", True),
         role_routing_enabled=_flag("FUSION_ROLE_ROUTING", True),
         intel_sync_enabled=_flag("FUSION_INTEL_SYNC", True),
-        traffic_enabled=_flag("FUSION_TRAFFIC", False),
+        traffic_enabled=_flag("FUSION_TRAFFIC", True),
         graphs_enabled=_flag("FUSION_GRAPHS", True),
         report_enabled=_flag("FUSION_REPORT", True),
         intel_lookback_days=_number("FUSION_INTEL_LOOKBACK_DAYS", 7, 1, 90, as_int=True),
-        intel_sync_interval_hours=_number("FUSION_INTEL_SYNC_INTERVAL_HOURS", 0, 0, 720, as_int=True),
+        intel_sync_interval_hours=_number("FUSION_INTEL_SYNC_INTERVAL_HOURS", 6, 0, 720, as_int=True),
         intel_fastlane_cvss=_number("FUSION_INTEL_FASTLANE_CVSS", 9.0, 0.0, 10.0),
         intel_timeout=_number("FUSION_INTEL_TIMEOUT", 12.0, 1.0, 60.0),
         nvd_api_key=os.getenv("NVD_API_KEY", "").strip(),

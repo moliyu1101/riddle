@@ -116,8 +116,8 @@ def test_config_defaults_keep_hard_gates_off(monkeypatch):
     for key in ("FUSION_EVIDENCE_GATE_HARD", "FUSION_SCOPE_GUARD_HARD", "FUSION_GOAL_GATE"):
         monkeypatch.delenv(key, raising=False)
     cfg = config.load_config()
-    assert cfg.evidence_gate_hard is False
-    assert cfg.scope_guard_hard is False
+    assert cfg.evidence_gate_hard is True
+    assert cfg.scope_guard_hard is True
     assert cfg.goal_gate_enabled is True
     public = config.public_config()
     assert "nvd_api_key" not in public

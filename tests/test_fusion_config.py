@@ -30,10 +30,11 @@ def _isolated_env(monkeypatch):
 
 def test_defaults_keep_existing_behaviour_unchanged():
     cfg = config.load_config(overlay={})
-    # 两个硬闸门与流量留痕默认关闭：存量任务行为不受融合层影响
-    assert cfg.evidence_gate_hard is False
-    assert cfg.scope_guard_hard is False
-    assert cfg.traffic_enabled is False
+    # 诚实默认：硬闸门与流量留痕默认开启，情报周期同步默认 6 小时
+    assert cfg.evidence_gate_hard is True
+    assert cfg.scope_guard_hard is True
+    assert cfg.traffic_enabled is True
+    assert cfg.intel_sync_interval_hours == 6
     # 只做提示词纪律/只读试算的能力默认开启
     assert cfg.goal_gate_enabled is True
     assert cfg.skill_index_enabled is True
@@ -76,7 +77,7 @@ def test_auto_overlay_failure_falls_back_to_env(monkeypatch):
     with patch("app.settings_service.effective_settings", side_effect=RuntimeError("db down")):
         cfg = config.load_config()
     assert cfg.goal_gate_enabled is False
-    assert cfg.evidence_gate_hard is False
+    assert cfg.evidence_gate_hard is True
 
 
 def test_writable_patch_whitelist_and_coercion():
