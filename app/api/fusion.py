@@ -353,6 +353,7 @@ def _traffic_dict(row: FusionTraffic) -> dict:
             "response_head": row.response_head, "body": row.body or "",
             "body_len": int(row.body_len or len(row.body or "")),
             "body_sha256": row.body_sha256,
+            "body_blob_sha": getattr(row, "body_blob_sha", "") or "",
             "notes": notes, "has_passive_alert": "被动敏感命中" in notes,
             "evidence_version": int(row.evidence_version or 0),
             "finding_id": row.finding_id, "created_at": to_cst_iso(row.created_at)}

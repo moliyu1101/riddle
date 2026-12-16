@@ -140,6 +140,9 @@ def persist_traffic_row_sync(task_id: str, row: dict, *, db_path: str | Path | N
             if "evidence_version" in cols:
                 insert_cols.append("evidence_version")
                 values.append(0)
+            if "body_blob_sha" in cols:
+                insert_cols.append("body_blob_sha")
+                values.append(str(row.get("body_blob_sha") or "")[:64])
             placeholders = ",".join("?" for _ in insert_cols)
             conn.execute(
                 f"INSERT INTO fusion_traffic ({','.join(insert_cols)}) VALUES ({placeholders})",
@@ -170,6 +173,15 @@ def capture_sync(
     """
     try:
         encoded = encode_exchange(result, url, method, target)
+        try:
+            raw_body = _text((result or {}).get("body") or "")
+            if raw_body:
+                from app.fusion.evidence_store import store_blob
+
+                blob_res = store_blob(raw_body.encode("utf-8", "replace"))
+                encoded["body_blob_sha"] = str(blob_res.get("sha256") or "")
+        except Exception:
+            pass
         appended = append_jsonl(work_dir, encoded)
         persisted = False
         if persist_db and task_id:
@@ -240,6 +252,7 @@ def build_db_rows(rows: list[dict], task_id: str) -> list[dict]:
             "body": _head(row.get("body") or ""),
             "body_len": int(row.get("body_len") or len(_text(row.get("body") or ""))),
             "body_sha256": sha,
+            "body_blob_sha": str(row.get("body_blob_sha") or "")[:64],
             "notes": _head(row.get("notes") or _text(row.get("target") or "")),
         })
     return out[:_MAX_IMPORT_ROWS]

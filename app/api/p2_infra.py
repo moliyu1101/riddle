@@ -384,3 +384,10 @@ async def get_traffic_idscan(request: Request, limit: int = Query(default=500, g
     from app.fusion.traffic_idscan import scan_traffic_identities
 
     return await asyncio.to_thread(scan_traffic_identities, None, limit=limit)
+
+
+@router.get("/evidence/blob/{sha256}")
+async def get_evidence_blob_info(sha256: str, request: Request):
+    from app.fusion.evidence_store import blob_info
+
+    return await asyncio.to_thread(blob_info, sha256)

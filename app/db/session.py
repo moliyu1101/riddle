@@ -105,6 +105,7 @@ _MIGRATIONS = [
     ("fusion_traffic", "body", "TEXT DEFAULT ''"),
     ("fusion_traffic", "body_len", "INTEGER DEFAULT 0"),
     ("fusion_traffic", "evidence_version", "INTEGER DEFAULT 0"),
+    ("fusion_traffic", "body_blob_sha", "VARCHAR(64) DEFAULT ''"),
     ("exploration_intents", "depends_on", "JSON DEFAULT '[]'"),
 ]
 
