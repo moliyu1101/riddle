@@ -1183,7 +1183,11 @@ class LLMClient:
             try:
                 from app.llm import quota as _llm_quota
 
-                _qchk = _llm_quota.check_quota(str(getattr(provider, "base_url", "") or ""), str(getattr(provider, "model", "") or ""))
+                _qchk = _llm_quota.check_quota(
+                    str(getattr(provider, "base_url", "") or ""),
+                    str(getattr(provider, "model", "") or ""),
+                    profile=str(getattr(provider, "name", "") or ""),
+                )
                 if not _qchk.get("allowed", True):
                     last_exc = LLMError("quota", f"LLM 配额已用尽：{_qchk.get('reason') or ''}")
                     continue
@@ -1227,6 +1231,7 @@ class LLMClient:
                         str(getattr(provider, "base_url", "") or ""),
                         str(getattr(provider, "model", "") or ""),
                         protocol=str(getattr(provider, "protocol", "") or ""),
+                        profile=str(getattr(provider, "name", "") or ""),
                         ok=False,
                         status_code=int(getattr(error, "status", 0) or 0),
                         error=str(error)[:200],
@@ -1741,6 +1746,7 @@ class LLMClient:
                 str(getattr(sp, "base_url", "") or ""),
                 eff_model,
                 protocol=str(getattr(sp, "protocol", "") or ""),
+                profile=str(getattr(sp, "name", "") or ""),
                 prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
                 completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
                 total_tokens=getattr(usage, "total_tokens", 0) or 0,
@@ -1772,6 +1778,7 @@ class LLMClient:
                 str(getattr(sp, "base_url", "") or ""),
                 eff_model,
                 protocol=str(getattr(sp, "protocol", "") or ""),
+                profile=str(getattr(sp, "name", "") or ""),
                 prompt_tokens=usage.get("input_tokens") or usage.get("prompt_tokens") or 0,
                 completion_tokens=usage.get("output_tokens") or usage.get("completion_tokens") or 0,
                 total_tokens=usage.get("total_tokens") or 0,

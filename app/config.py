@@ -37,6 +37,7 @@ class LLMConfig(BaseModel):
     protocol: str = os.environ.get("LLM_PROTOCOL", "auto")
     weight: int = int(os.environ.get("LLM_WEIGHT", "1"))
     enabled: bool = True
+    name: str = ""
 
 
 class WorkerConfig(BaseModel):

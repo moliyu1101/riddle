@@ -336,6 +336,7 @@ def _llm_config_from_provider(item: dict[str, Any], default_temperature: float) 
         protocol=normalize_llm_protocol(item.get("protocol")),
         weight=max(1, min(int(item.get("weight") or 1), 100)),
         enabled=_provider_enabled(item.get("enabled", True)),
+        name=str(item.get("name") or "").strip()[:120],
     )
 
 
@@ -429,6 +430,7 @@ def resolve_llm_providers(
             protocol=protocol,
             weight=10 if index == 0 else 1,
             enabled=True,
+            name="主通道 (Primary)" if index == 0 else f"灾备模型 {m}",
         ))
     return _apply_role_routing(configs, task, role)
 

@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS llm_call_records (
     provider TEXT NOT NULL DEFAULT '',
     model TEXT NOT NULL DEFAULT '',
     protocol TEXT NOT NULL DEFAULT '',
+    profile TEXT NOT NULL DEFAULT '',
     prompt_tokens INTEGER NOT NULL DEFAULT 0,
     completion_tokens INTEGER NOT NULL DEFAULT 0,
     total_tokens INTEGER NOT NULL DEFAULT 0,
@@ -48,6 +49,7 @@ CREATE INDEX IF NOT EXISTS ix_llm_records_task ON llm_call_records(task_id, crea
 
 CREATE TABLE IF NOT EXISTS llm_quotas (
     id TEXT PRIMARY KEY,
+    profile TEXT NOT NULL DEFAULT '',
     provider TEXT NOT NULL DEFAULT '*',
     model TEXT NOT NULL DEFAULT '*',
     window_hours REAL NOT NULL DEFAULT 24.0,
@@ -61,6 +63,20 @@ CREATE TABLE IF NOT EXISTS llm_quotas (
 """
 
 
+def _ensure_columns(conn) -> None:
+    try:
+        qcols = {str(r[1]) for r in conn.execute("PRAGMA table_info(llm_quotas)").fetchall()}
+        if "profile" not in qcols:
+            conn.execute("ALTER TABLE llm_quotas ADD COLUMN profile TEXT NOT NULL DEFAULT ''")
+            conn.commit()
+        rcols = {str(r[1]) for r in conn.execute("PRAGMA table_info(llm_call_records)").fetchall()}
+        if "profile" not in rcols:
+            conn.execute("ALTER TABLE llm_call_records ADD COLUMN profile TEXT NOT NULL DEFAULT ''")
+            conn.commit()
+    except Exception:
+        pass
+
+
 def _conn(db_path: str | None = None):
     path = _db_path(db_path)
     if not path:
@@ -69,6 +85,7 @@ def _conn(db_path: str | None = None):
         conn = sqlite3.connect(path, timeout=5.0)
         conn.row_factory = sqlite3.Row
         conn.executescript(_CREATE_SQL)
+        _ensure_columns(conn)
         return conn
     except Exception:
         return None
@@ -80,6 +97,7 @@ def record_call(
     model: str,
     *,
     protocol: str = "",
+    profile: str = "",
     prompt_tokens: int = 0,
     completion_tokens: int = 0,
     total_tokens: int = 0,
@@ -94,10 +112,11 @@ def record_call(
         return False
     try:
         conn.execute(
-            "INSERT INTO llm_call_records (task_id, provider, model, protocol, prompt_tokens, completion_tokens,"
-            " total_tokens, latency_ms, ok, status_code, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO llm_call_records (task_id, provider, model, protocol, profile, prompt_tokens, completion_tokens,"
+            " total_tokens, latency_ms, ok, status_code, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 str(task_id or ""), str(provider or "")[:300], str(model or "")[:200], str(protocol or "")[:32],
+                str(profile or "")[:120],
                 int(prompt_tokens or 0), int(completion_tokens or 0),
                 int(total_tokens or 0) or int(prompt_tokens or 0) + int(completion_tokens or 0),
                 int(latency_ms or 0), 1 if ok else 0, int(status_code or 0), str(error or "")[:300], _now_iso(),
@@ -112,7 +131,13 @@ def record_call(
 
 
 def list_records(
-    *, task_id: str = "", provider: str = "", model: str = "", limit: int = 50, db_path: str | None = None
+    *,
+    task_id: str = "",
+    provider: str = "",
+    model: str = "",
+    profile: str = "",
+    limit: int = 50,
+    db_path: str | None = None,
 ) -> list[dict[str, Any]]:
     conn = _conn(db_path)
     if conn is None:
@@ -129,6 +154,9 @@ def list_records(
         if model:
             clauses.append("model = ?")
             params.append(model)
+        if profile:
+            clauses.append("LOWER(profile) = ?")
+            params.append(profile.strip().lower())
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         rows = conn.execute(
             f"SELECT * FROM llm_call_records{where} ORDER BY id DESC LIMIT ?",
@@ -140,8 +168,10 @@ def list_records(
 
 
 def _row_dto(row: Any) -> dict[str, Any]:
+    keys = row.keys() if hasattr(row, "keys") else []
     return {
-        "id": row["id"], "provider": row["provider"], "model": row["model"],
+        "id": row["id"], "profile": (row["profile"] if "profile" in keys else "") or "",
+        "provider": row["provider"], "model": row["model"],
         "window_hours": float(row["window_hours"] or 0), "max_tokens": int(row["max_tokens"] or 0),
         "max_calls": int(row["max_calls"] or 0), "enabled": bool(row["enabled"]),
         "note": row["note"] or "", "created_at": row["created_at"] or "", "updated_at": row["updated_at"] or "",
@@ -151,6 +181,7 @@ def _row_dto(row: Any) -> dict[str, Any]:
 def upsert_quota(
     *,
     quota_id: str = "",
+    profile: str = "",
     provider: str = "*",
     model: str = "*",
     window_hours: float = 24.0,
@@ -165,6 +196,7 @@ def upsert_quota(
         return {"ok": False, "error": "数据库不可用"}
     try:
         qid = str(quota_id or "").strip() or uuid.uuid4().hex[:12]
+        prof = str(profile or "").strip()[:120]
         prov = str(provider or "*").strip() or "*"
         mdl = str(model or "*").strip() or "*"
         wh = max(0.1, min(float(window_hours or 24.0), 24 * 365))
@@ -177,15 +209,15 @@ def upsert_quota(
         existing = conn.execute("SELECT id FROM llm_quotas WHERE id = ?", (qid,)).fetchone()
         if existing is None:
             conn.execute(
-                "INSERT INTO llm_quotas (id, provider, model, window_hours, max_tokens, max_calls, enabled, note, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (qid, prov[:300], mdl[:200], wh, mt, mc, 1 if enabled else 0, str(note or "")[:300], now, now),
+                "INSERT INTO llm_quotas (id, profile, provider, model, window_hours, max_tokens, max_calls, enabled, note, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (qid, prof, prov[:300], mdl[:200], wh, mt, mc, 1 if enabled else 0, str(note or "")[:300], now, now),
             )
         else:
             conn.execute(
-                "UPDATE llm_quotas SET provider = ?, model = ?, window_hours = ?, max_tokens = ?, max_calls = ?,"
+                "UPDATE llm_quotas SET profile = ?, provider = ?, model = ?, window_hours = ?, max_tokens = ?, max_calls = ?,"
                 " enabled = ?, note = ?, updated_at = ? WHERE id = ?",
-                (prov[:300], mdl[:200], wh, mt, mc, 1 if enabled else 0, str(note or "")[:300], now, qid),
+                (prof, prov[:300], mdl[:200], wh, mt, mc, 1 if enabled else 0, str(note or "")[:300], now, qid),
             )
         conn.commit()
         row = conn.execute("SELECT * FROM llm_quotas WHERE id = ?", (qid,)).fetchone()
@@ -217,24 +249,34 @@ def delete_quota(quota_id: str, db_path: str | None = None) -> bool:
         conn.close()
 
 
-def _match(quota: dict[str, Any], provider: str, model: str) -> bool:
+def _match(quota: dict[str, Any], provider: str, model: str, profile: str = "") -> bool:
     qp = str(quota.get("provider") or "*").strip().lower()
     qm = str(quota.get("model") or "*").strip().lower()
+    qprof = str(quota.get("profile") or "").strip().lower()
     p = str(provider or "").strip().lower()
     m = str(model or "").strip().lower()
+    prof = str(profile or "").strip().lower()
     ok_p = qp in ("", "*") or p == qp or p.endswith("//" + qp) or p.startswith(qp) or qp in p
     ok_m = qm in ("", "*") or m == qm
-    return ok_p and ok_m
+    ok_prof = qprof in ("", "*") or (bool(prof) and prof == qprof)
+    return ok_p and ok_m and ok_prof
 
 
-def check_quota(provider: str, model: str, *, now: datetime | None = None, db_path: str | None = None) -> dict[str, Any]:
-    """检查 provider/model 在窗口内的配额是否允许继续调用。"""
+def check_quota(
+    provider: str,
+    model: str,
+    *,
+    profile: str = "",
+    now: datetime | None = None,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """检查 provider/model/通道档案 profile 在窗口内的配额是否允许继续调用。"""
     conn = _conn(db_path)
     if conn is None:
         return {"allowed": True}
     try:
         quotas = [dict(r) for r in conn.execute("SELECT * FROM llm_quotas WHERE enabled = 1").fetchall()]
-        matching = [q for q in quotas if _match(q, provider, model)]
+        matching = [q for q in quotas if _match(q, provider, model, profile)]
         if not matching:
             return {"allowed": True}
         now_dt = now or datetime.now(timezone.utc)
@@ -248,6 +290,10 @@ def check_quota(provider: str, model: str, *, now: datetime | None = None, db_pa
             if str(q["model"]) not in ("*", ""):
                 where_parts.append("model = ?")
                 params.append(str(q["model"]))
+            qprof = str(q.get("profile") or "").strip().lower()
+            if qprof not in ("", "*"):
+                where_parts.append("LOWER(profile) = ?")
+                params.append(qprof)
             row = conn.execute(
                 "SELECT COALESCE(SUM(total_tokens),0) AS tokens, COUNT(*) AS calls, COALESCE(SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END),0) AS errs"
                 " FROM llm_call_records WHERE " + " AND ".join(where_parts),
@@ -259,13 +305,13 @@ def check_quota(provider: str, model: str, *, now: datetime | None = None, db_pa
             max_calls = int(q["max_calls"] or 0)
             if max_tokens > 0 and used_tokens >= max_tokens:
                 return {
-                    "allowed": False, "quota_id": q["id"],
+                    "allowed": False, "quota_id": q["id"], "profile": q.get("profile") or "",
                     "reason": f"配额 {q['id']}：{q['window_hours']}h 内 token 用量 {used_tokens} 已达上限 {max_tokens}",
                     "used_tokens": used_tokens, "max_tokens": max_tokens, "calls": calls, "max_calls": max_calls,
                 }
             if max_calls > 0 and calls >= max_calls:
                 return {
-                    "allowed": False, "quota_id": q["id"],
+                    "allowed": False, "quota_id": q["id"], "profile": q.get("profile") or "",
                     "reason": f"配额 {q['id']}：{q['window_hours']}h 内调用次数 {calls} 已达上限 {max_calls}",
                     "used_tokens": used_tokens, "max_tokens": max_tokens, "calls": calls, "max_calls": max_calls,
                 }
@@ -276,6 +322,8 @@ def check_quota(provider: str, model: str, *, now: datetime | None = None, db_pa
         conn.close()
 
 
-def quota_summary(*, provider: str, model: str, db_path: str | None = None) -> dict[str, Any]:
-    chk = check_quota(provider, model, db_path=db_path)
-    return {"provider": provider, "model": model, **chk}
+def quota_summary(
+    *, provider: str, model: str, profile: str = "", db_path: str | None = None
+) -> dict[str, Any]:
+    chk = check_quota(provider, model, profile=profile, db_path=db_path)
+    return {"provider": provider, "model": model, "profile": profile, **chk}

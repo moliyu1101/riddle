@@ -306,6 +306,7 @@ async def post_toolchain_install(body: ToolInstallBody, request: Request):
 
 class LlmQuotaBody(BaseModel):
     id: str = ""
+    profile: str = ""
     provider: str = "*"
     model: str = "*"
     window_hours: float = 24.0
@@ -328,7 +329,7 @@ async def post_llm_quota(body: LlmQuotaBody, request: Request):
     from app.llm import quota as llm_quota
 
     return await asyncio.to_thread(
-        llm_quota.upsert_quota, quota_id=body.id, provider=body.provider, model=body.model,
+        llm_quota.upsert_quota, quota_id=body.id, profile=body.profile, provider=body.provider, model=body.model,
         window_hours=body.window_hours, max_tokens=body.max_tokens, max_calls=body.max_calls,
         enabled=body.enabled, note=body.note,
     )
@@ -344,13 +345,13 @@ async def delete_llm_quota(quota_id: str, request: Request):
 
 @router.get("/llm/records")
 async def get_llm_records(
-    request: Request, task_id: str = "", provider: str = "", model: str = "",
+    request: Request, task_id: str = "", provider: str = "", model: str = "", profile: str = "",
     limit: int = Query(default=50, ge=1, le=500),
 ):
     from app.llm import quota as llm_quota
 
     items = await asyncio.to_thread(
-        llm_quota.list_records, task_id=task_id, provider=provider, model=model, limit=limit,
+        llm_quota.list_records, task_id=task_id, provider=provider, model=model, profile=profile, limit=limit,
     )
     return {"ok": True, "items": items, "count": len(items)}
 

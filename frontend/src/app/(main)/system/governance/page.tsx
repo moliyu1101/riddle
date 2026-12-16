@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { downloadWithAuth, riddleFetch } from "@/lib/riddle-api";
 
 type OpsecPolicy = { ua: string; stripped_env_count: number; cleanup_checklist: string[] };
-type QuotaRow = { id: string; provider: string; model: string; window_hours: number; max_tokens: number; max_calls: number; enabled: boolean };
+type QuotaRow = { id: string; profile?: string; provider: string; model: string; window_hours: number; max_tokens: number; max_calls: number; enabled: boolean };
 type RecordRow = { id: number; task_id: string; provider: string; model: string; total_tokens: number; ok: number; error: string; created_at: string };
 type ScopePolicy = { mode: string; modes: string[]; danger_rules: string[] };
 type DoctorItem = { id: string; name: string; category: string; installed: boolean; purpose: string };
@@ -48,6 +48,7 @@ export default function GovernancePage() {
   const [loading, setLoading] = React.useState(false);
 
   // quota form
+  const [qProfile, setQProfile] = React.useState("");
   const [qProvider, setQProvider] = React.useState("*");
   const [qModel, setQModel] = React.useState("*");
   const [qWindow, setQWindow] = React.useState("24");
@@ -98,6 +99,7 @@ export default function GovernancePage() {
       const res = await riddleFetch<{ ok: boolean; error?: string }>("/p2/llm/quotas", {
         method: "POST",
         body: JSON.stringify({
+          profile: qProfile,
           provider: qProvider || "*",
           model: qModel || "*",
           window_hours: Number(qWindow || 24),
@@ -275,10 +277,11 @@ export default function GovernancePage() {
         <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle className="text-base">LLM 配额与调用台账</CardTitle>
-            <CardDescription>per-provider/model 时间窗配额（0 表示不限制）</CardDescription>
+            <CardDescription>per-profile / provider / model 时间窗配额（0 表示不限制）</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
-            <div className="grid gap-2 md:grid-cols-6">
+            <div className="grid gap-2 md:grid-cols-7">
+              <div><Label>通道 Profile</Label><Input placeholder="留空=不限" value={qProfile} onChange={(e) => setQProfile(e.target.value)} /></div>
               <div><Label>Provider</Label><Input value={qProvider} onChange={(e) => setQProvider(e.target.value)} /></div>
               <div><Label>Model</Label><Input value={qModel} onChange={(e) => setQModel(e.target.value)} /></div>
               <div><Label>窗口(h)</Label><Input value={qWindow} onChange={(e) => setQWindow(e.target.value)} /></div>
@@ -290,6 +293,7 @@ export default function GovernancePage() {
             {quotas.map((q) => (
               <div key={q.id} className="flex items-center justify-between rounded-md border p-2 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
+                  {q.profile ? <Badge>{q.profile}</Badge> : null}
                   <Badge variant="outline">{q.provider}</Badge>
                   <Badge variant="outline">{q.model}</Badge>
                   <span className="text-muted-foreground text-xs">{q.window_hours}h · token≤{q.max_tokens} · calls≤{q.max_calls}</span>
