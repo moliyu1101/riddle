@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from app.orchestrator import manager
@@ -391,3 +392,57 @@ async def get_evidence_blob_info(sha256: str, request: Request):
     from app.fusion.evidence_store import blob_info
 
     return await asyncio.to_thread(blob_info, sha256)
+
+
+class TlsSelfSignedBody(BaseModel):
+    hostname: str = "localhost"
+    days: int = 365
+
+
+class TlsRotateBody(BaseModel):
+    confirm: bool = False
+    days: int = 3650
+
+
+@router.get("/tls/ca")
+async def get_tls_ca(request: Request, include_pem: bool = Query(default=True)):
+    from app.fusion import tlsmgr
+
+    info = await asyncio.to_thread(tlsmgr.ensure_ca)
+    out = {"ok": True, **info}
+    if include_pem:
+        out["pem"] = await asyncio.to_thread(tlsmgr.ca_cert_pem)
+    return out
+
+
+@router.get("/tls/ca.pem")
+async def download_tls_ca_pem(request: Request):
+    from app.fusion import tlsmgr
+
+    pem = await asyncio.to_thread(tlsmgr.ca_cert_pem)
+    return PlainTextResponse(
+        pem,
+        media_type="application/x-pem-file",
+        headers={"Content-Disposition": 'attachment; filename="riddle-mitm-ca.pem"'},
+    )
+
+
+@router.post("/tls/ca/rotate")
+async def post_tls_ca_rotate(body: TlsRotateBody, request: Request):
+    from app.fusion import tlsmgr
+
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail="轮换 CA 需传 confirm=true 确认")
+    res = await asyncio.to_thread(tlsmgr.rotate_ca, days=max(1, int(body.days or 3650)))
+    return {"ok": True, **res}
+
+
+@router.post("/tls/self-signed")
+async def post_tls_self_signed(body: TlsSelfSignedBody, request: Request):
+    from app.fusion import tlsmgr
+
+    try:
+        res = await asyncio.to_thread(tlsmgr.self_signed_cert, body.hostname, days=max(1, int(body.days or 365)))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, **res}
