@@ -26,7 +26,7 @@ from app.tools.netguard import SsrfBlocked, assert_safe_outbound_url
 
 logger = logging.getLogger("riddle.notify")
 
-CHANNELS = ("feishu", "dingtalk", "wecom", "telegram", "webhook")
+CHANNELS = ("feishu", "dingtalk", "wecom", "telegram", "email", "webhook")
 SEV_RANK = {"低危": 1, "low": 1, "中危": 2, "medium": 2, "高危": 3, "high": 3, "严重": 4, "critical": 4}
 _HISTORY_MAX = 50
 _LOCK = threading.Lock()
@@ -63,6 +63,13 @@ def _default_config() -> dict[str, Any]:
         "signing_secret": "",
         "telegram_bot_token": "",
         "telegram_chat_id": "",
+        "email_host": "",
+        "email_port": 465,
+        "email_user": "",
+        "email_password": "",
+        "email_from": "",
+        "email_to": "",
+        "email_use_ssl": True,
         "console_base_url": "",
         "min_severity": "高危",
         "on_finding_accepted": True,
@@ -98,6 +105,14 @@ def public_notify_config() -> dict[str, Any]:
         "telegram_bot_token": _mask_secret(str(cfg.get("telegram_bot_token") or "")),
         "telegram_bot_token_set": bool(str(cfg.get("telegram_bot_token") or "").strip()),
         "telegram_chat_id": str(cfg.get("telegram_chat_id") or ""),
+        "email_host": str(cfg.get("email_host") or ""),
+        "email_port": int(cfg.get("email_port") or 465),
+        "email_user": str(cfg.get("email_user") or ""),
+        "email_password": _mask_secret(str(cfg.get("email_password") or "")),
+        "email_password_set": bool(str(cfg.get("email_password") or "").strip()),
+        "email_from": str(cfg.get("email_from") or ""),
+        "email_to": str(cfg.get("email_to") or ""),
+        "email_use_ssl": bool(cfg.get("email_use_ssl", True)),
         "console_base_url": str(cfg.get("console_base_url") or ""),
         "min_severity": str(cfg.get("min_severity") or "高危"),
         "on_finding_accepted": bool(cfg.get("on_finding_accepted", True)),
@@ -136,6 +151,22 @@ def merge_notify_patch(incoming: dict[str, Any]) -> dict[str, Any]:
         out["telegram_chat_id"] = str(incoming["telegram_chat_id"] or "").strip()
     if "console_base_url" in incoming:
         out["console_base_url"] = str(incoming["console_base_url"] or "").strip().rstrip("/")
+    for fld in ("email_host", "email_user", "email_from", "email_to"):
+        if fld in incoming:
+            out[fld] = str(incoming[fld] or "").strip()
+    if "email_port" in incoming:
+        try:
+            out["email_port"] = max(1, min(65535, int(incoming["email_port"] or 465)))
+        except (TypeError, ValueError):
+            pass
+    if "email_use_ssl" in incoming:
+        out["email_use_ssl"] = bool(incoming["email_use_ssl"])
+    if "email_password" in incoming:
+        val = str(incoming["email_password"] or "").strip()
+        if val and "••••" not in val:
+            out["email_password"] = val
+        elif incoming.get("clear_email_password"):
+            out["email_password"] = ""
     if "min_severity" in incoming and str(incoming["min_severity"]).strip() in SEV_RANK:
         out["min_severity"] = str(incoming["min_severity"]).strip()
     for flag in ("on_finding_accepted", "on_intercept_pending", "on_task_done"):
@@ -228,6 +259,67 @@ def list_delivery_history(limit: int = 30) -> list[dict[str, Any]]:
         return list(_HISTORY[: max(1, min(limit, _HISTORY_MAX))])
 
 
+
+
+def _send_email_sync(cfg: dict[str, Any], title: str, lines: list[str], *, event_type: str, link_url: str) -> dict[str, Any]:
+    """通过 SMTP 投递邮件通知（支持 SMTP_SSL 与 STARTTLS）。"""
+    import smtplib
+    from email.message import EmailMessage
+
+    host = str(cfg.get("email_host") or "").strip()
+    try:
+        port = int(cfg.get("email_port") or 465)
+    except (TypeError, ValueError):
+        port = 465
+    user = str(cfg.get("email_user") or "").strip()
+    password = str(cfg.get("email_password") or "")
+    sender = str(cfg.get("email_from") or user or "").strip()
+    to_raw = str(cfg.get("email_to") or "").strip()
+    recipients = [x.strip() for x in to_raw.replace(";", ",").split(",") if x.strip()]
+    if not host or not sender or not recipients:
+        entry = {"ts": _now_iso(), "channel": "email", "event": event_type, "title": title, "ok": False,
+                 "error": "邮件渠道需要配置 email_host / email_from / email_to"}
+        _record_delivery(entry)
+        return entry
+    msg = EmailMessage()
+    msg["Subject"] = title[:200]
+    msg["From"] = sender
+    msg["To"] = ", ".join(recipients)
+    body = "\n".join(str(x) for x in (lines or []))
+    if link_url:
+        body += f"\n\n{link_url}"
+    msg.set_content(body[:20000])
+    started = time.perf_counter()
+    try:
+        use_ssl = bool(cfg.get("email_use_ssl", True))
+        if use_ssl:
+            srv = smtplib.SMTP_SSL(host, port, timeout=10)
+        else:
+            srv = smtplib.SMTP(host, port, timeout=10)
+        try:
+            if not use_ssl:
+                try:
+                    srv.starttls()
+                except Exception:
+                    pass
+            if user and password:
+                srv.login(user, password)
+            srv.send_message(msg)
+        finally:
+            try:
+                srv.quit()
+            except Exception:
+                pass
+        entry = {"ts": _now_iso(), "channel": "email", "event": event_type, "title": title, "ok": True,
+                 "status_code": 250, "latency_ms": int((time.perf_counter() - started) * 1000), "error": ""}
+    except Exception as exc:  # noqa: BLE001
+        entry = {"ts": _now_iso(), "channel": "email", "event": event_type, "title": title, "ok": False,
+                 "status_code": 0, "latency_ms": int((time.perf_counter() - started) * 1000),
+                 "error": f"SMTP 发送失败: {exc}"[:240]}
+    _record_delivery(entry)
+    return entry
+
+
 def send_notification_sync(
     title: str,
     lines: list[str],
@@ -247,14 +339,16 @@ def send_notification_sync(
     tg_token = str(cfg.get("telegram_bot_token") or "").strip()
     tg_chat = str(cfg.get("telegram_chat_id") or "").strip()
 
+    base_url = str(cfg.get("console_base_url") or "").strip().rstrip("/")
+    link_url = f"{base_url}{link_path}" if (base_url and link_path) else ""
+    if channel == "email":
+        return _send_email_sync(cfg, title, lines, event_type=event_type, link_url=link_url)
+
     if channel == "telegram":
         if not tg_token or not tg_chat:
             return {"ok": False, "error": "Telegram 渠道需要配置 Bot Token 与 Chat ID"}
     elif not webhook_url:
         return {"ok": False, "error": "未配置 Webhook URL"}
-
-    base_url = str(cfg.get("console_base_url") or "").strip().rstrip("/")
-    link_url = f"{base_url}{link_path}" if (base_url and link_path) else ""
     url, payload = build_channel_request(
         channel,
         title,

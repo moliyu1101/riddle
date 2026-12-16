@@ -370,3 +370,17 @@ async def post_scopesentry_sync(body: AssetSyncBody, request: Request):
         sync_external_assets, body.base_url, token=body.token, endpoint=body.endpoint,
         task_id=body.task_id, company=body.company,
     )
+
+
+@router.get("/resource")
+async def get_resource_snapshot(request: Request):
+    from app.tools.resource_monitor import resource_snapshot
+
+    return await asyncio.to_thread(resource_snapshot)
+
+
+@router.get("/traffic/idscan")
+async def get_traffic_idscan(request: Request, limit: int = Query(default=500, ge=1, le=5000)):
+    from app.fusion.traffic_idscan import scan_traffic_identities
+
+    return await asyncio.to_thread(scan_traffic_identities, None, limit=limit)
