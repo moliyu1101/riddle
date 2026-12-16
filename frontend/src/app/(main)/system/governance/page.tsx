@@ -9,13 +9,32 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { riddleFetch } from "@/lib/riddle-api";
+import { downloadWithAuth, riddleFetch } from "@/lib/riddle-api";
 
 type OpsecPolicy = { ua: string; stripped_env_count: number; cleanup_checklist: string[] };
 type QuotaRow = { id: string; provider: string; model: string; window_hours: number; max_tokens: number; max_calls: number; enabled: boolean };
 type RecordRow = { id: number; task_id: string; provider: string; model: string; total_tokens: number; ok: number; error: string; created_at: string };
 type ScopePolicy = { mode: string; modes: string[]; danger_rules: string[] };
 type DoctorItem = { id: string; name: string; category: string; installed: boolean; purpose: string };
+type TlsCaInfo = {
+  ok?: boolean;
+  exists?: boolean;
+  fingerprint_sha256?: string;
+  not_after?: string;
+  cert_path?: string;
+  key_path?: string;
+  serial?: string;
+  created?: boolean;
+  error?: string;
+};
+type TlsServerCert = {
+  ok?: boolean;
+  hostname?: string;
+  cert_path?: string;
+  key_path?: string;
+  fingerprint_sha256?: string;
+  not_after?: string;
+};
 
 export default function GovernancePage() {
   const [opsec, setOpsec] = React.useState<OpsecPolicy | null>(null);
@@ -23,6 +42,9 @@ export default function GovernancePage() {
   const [records, setRecords] = React.useState<RecordRow[]>([]);
   const [scopePolicy, setScopePolicy] = React.useState<ScopePolicy | null>(null);
   const [missingTools, setMissingTools] = React.useState<DoctorItem[]>([]);
+  const [tlsInfo, setTlsInfo] = React.useState<TlsCaInfo | null>(null);
+  const [tlsHost, setTlsHost] = React.useState("localhost");
+  const [tlsServerResult, setTlsServerResult] = React.useState<TlsServerCert | null>(null);
   const [loading, setLoading] = React.useState(false);
 
   // quota form
@@ -46,18 +68,20 @@ export default function GovernancePage() {
   const load = React.useCallback(async () => {
     setLoading(true);
     try {
-      const [op, qs, recs, sp, doc] = await Promise.all([
+      const [op, qs, recs, sp, doc, tls] = await Promise.all([
         riddleFetch<OpsecPolicy>("/p2/opsec/policy").catch(() => null),
         riddleFetch<{ items: QuotaRow[] }>("/p2/llm/quotas").catch(() => ({ items: [] })),
         riddleFetch<{ items: RecordRow[] }>("/p2/llm/records?limit=10").catch(() => ({ items: [] })),
         riddleFetch<ScopePolicy>("/p4/scope/auto-approve/policy").catch(() => null),
         riddleFetch<{ items: DoctorItem[] }>("/p2/toolchain/doctor").catch(() => ({ items: [] })),
+        riddleFetch<TlsCaInfo>("/p2/tls/ca?include_pem=false").catch(() => null),
       ]);
       setOpsec(op);
       setQuotas(qs.items || []);
       setRecords(recs.items || []);
       setScopePolicy(sp);
       setMissingTools((doc.items || []).filter((x) => !x.installed).slice(0, 20));
+      setTlsInfo(tls);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "加载失败");
     } finally {
@@ -157,6 +181,42 @@ export default function GovernancePage() {
     }
   }
 
+  async function downloadCaCert() {
+    try {
+      await downloadWithAuth("/p2/tls/ca.pem", "riddle-mitm-ca.pem");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "下载 CA 证书失败");
+    }
+  }
+
+  async function rotateCaCert() {
+    if (!window.confirm("轮换本地 MITM CA 后，已有子进程需重新信任新 CA，确认继续？")) return;
+    try {
+      const res = await riddleFetch<TlsCaInfo>("/p2/tls/ca/rotate", {
+        method: "POST",
+        body: JSON.stringify({ confirm: true, days: 3650 }),
+      });
+      setTlsInfo(res);
+      toast.success("本地 CA 已轮换");
+      await load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "轮换 CA 失败");
+    }
+  }
+
+  async function generateServerCert() {
+    try {
+      const res = await riddleFetch<TlsServerCert>("/p2/tls/self-signed", {
+        method: "POST",
+        body: JSON.stringify({ hostname: tlsHost.trim() || "localhost", days: 365 }),
+      });
+      setTlsServerResult(res);
+      toast.success("自签服务证书已生成");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "生成自签证书失败");
+    }
+  }
+
   return (
     <div className="flex h-full flex-col gap-4 overflow-auto p-4 md:p-6">
       <div className="flex items-center justify-between">
@@ -253,6 +313,47 @@ export default function GovernancePage() {
                 ))}
               </div>
             )}
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-2">
+          <CardHeader>
+            <CardTitle className="text-base">TLS / CA 与 HTTPS MITM 解密捕获</CardTitle>
+            <CardDescription>本地 CA 用于子进程代理 HTTPS 解密留存；可下载安装信任、轮换或生成自签服务证书</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            {tlsInfo?.exists ? (
+              <div className="space-y-1 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline">CA 已就绪</Badge>
+                  <span className="text-muted-foreground">有效期至 {tlsInfo.not_after || "-"}</span>
+                </div>
+                <div className="break-all font-mono text-muted-foreground">SHA256: {tlsInfo.fingerprint_sha256 || "-"}</div>
+                <div className="break-all font-mono text-muted-foreground">证书路径: {tlsInfo.cert_path || "-"}</div>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">CA 暂未就绪，点击刷新或下载时自动生成。</p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" onClick={() => void downloadCaCert()}>下载 CA 证书 (.pem)</Button>
+              <Button size="sm" variant="outline" onClick={() => void rotateCaCert()}>轮换 CA（需确认）</Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+              <Input
+                className="w-56"
+                placeholder="服务主机名，如 riddle.example.com"
+                value={tlsHost}
+                onChange={(e) => setTlsHost(e.target.value)}
+              />
+              <Button size="sm" onClick={() => void generateServerCert()}>生成自签服务证书</Button>
+            </div>
+            {tlsServerResult ? (
+              <div className="space-y-1 rounded bg-muted/40 p-2 text-xs">
+                <div className="font-mono break-all">证书: {tlsServerResult.cert_path || "-"}</div>
+                <div className="font-mono break-all">私钥: {tlsServerResult.key_path || "-"}</div>
+                <div className="font-mono break-all text-muted-foreground">SHA256: {tlsServerResult.fingerprint_sha256 || "-"}</div>
+              </div>
+            ) : null}
           </CardContent>
         </Card>
 

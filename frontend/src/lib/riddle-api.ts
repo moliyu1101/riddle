@@ -985,9 +985,14 @@ export interface InterceptItem {
   command: string;
   verdict: "deny" | "ask" | "judge" | "allow" | string;
   status: string;
+  tier?: string;
+  action?: string;
+  cwd?: string;
   rule?: string;
   reason?: string;
   note?: string;
+  decision_note?: string;
+  command_sha?: string;
   created_at: string;
   decided_at?: string;
 }
@@ -1486,6 +1491,25 @@ export const riddleApi = {
       method: "POST",
       body: JSON.stringify({ decision, note }),
     }),
+  getInterceptReview: (itemId: string, limit = 8) =>
+    riddleFetch<{
+      item: InterceptItem;
+      judge_context: Record<string, string>;
+      task_summary: { task_id: string; prior_approved: number; prior_denied: number; prior_pending: number };
+      related: InterceptItem[];
+      recommendation: string;
+    }>(`/fusion/intercept/review/${encodeURIComponent(itemId)}?limit=${limit}`),
+  getInterceptTrace: (params: { task_id?: string; limit?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.task_id) qs.set("task_id", params.task_id);
+    if (params.limit) qs.set("limit", String(params.limit));
+    return riddleFetch<{
+      task_id: string;
+      total: number;
+      counts: Record<string, number>;
+      timeline: InterceptItem[];
+    }>(`/fusion/intercept/trace?${qs.toString()}`);
+  },
   getRecentCves: (limit = 50) => riddleFetch<{ items: CveFeedItem[] }>(`/fusion/intel/recent?limit=${limit}`),
   syncCves: () => riddleFetch<Record<string, unknown>>("/fusion/intel/sync", { method: "POST" }),
   matchCveTechnologies: (technologies: string[], include_unaffected = false) =>

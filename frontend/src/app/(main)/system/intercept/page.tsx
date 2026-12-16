@@ -45,6 +45,19 @@ export default function FusionGovernAndInterceptPage() {
   // Real live interception & approval queue
   const [intercepts, setIntercepts] = React.useState<InterceptItem[]>([]);
   const [statusFilter, setStatusFilter] = React.useState("all");
+  const [reviewCtx, setReviewCtx] = React.useState<{
+    item: InterceptItem;
+    judge_context: Record<string, string>;
+    task_summary: { task_id: string; prior_approved: number; prior_denied: number; prior_pending: number };
+    related: InterceptItem[];
+    recommendation: string;
+  } | null>(null);
+  const [traceCtx, setTraceCtx] = React.useState<{
+    task_id: string;
+    total: number;
+    counts: Record<string, number>;
+    timeline: InterceptItem[];
+  } | null>(null);
 
   // Real persisted findings for L1-L4 Evidence Gate audit
   const [findings, setFindings] = React.useState<RiddleFinding[]>([]);
@@ -111,6 +124,24 @@ export default function FusionGovernAndInterceptPage() {
       await loadAll();
     } catch (err) {
       toast.error(`审批操作失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleReview = async (item: InterceptItem) => {
+    try {
+      const ctx = await riddleApi.getInterceptReview(item.id);
+      setReviewCtx(ctx);
+    } catch (err) {
+      toast.error(`加载复核上下文失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleTrace = async (item: InterceptItem) => {
+    try {
+      const tr = await riddleApi.getInterceptTrace({ task_id: item.task_id, limit: 50 });
+      setTraceCtx(tr);
+    } catch (err) {
+      toast.error(`加载台账轨迹失败：${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -244,6 +275,80 @@ export default function FusionGovernAndInterceptPage() {
             </Select>
           </div>
 
+          {reviewCtx ? (
+            <Card className="border-primary/40">
+              <CardHeader className="pb-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <CardTitle className="text-sm">复核上下文 · {reviewCtx.item.command}</CardTitle>
+                    <CardDescription className="text-xs">
+                      建议：{reviewCtx.recommendation}
+                    </CardDescription>
+                  </div>
+                  <Button size="sm" variant="ghost" onClick={() => setReviewCtx(null)}>
+                    <X className="size-3.5" />
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-2 text-xs">
+                <div className="flex flex-wrap gap-2">
+                  <Badge variant="outline">任务 {reviewCtx.task_summary.task_id || "-"}</Badge>
+                  <Badge variant="secondary">曾放行 {reviewCtx.task_summary.prior_approved}</Badge>
+                  <Badge variant="destructive">曾拒绝 {reviewCtx.task_summary.prior_denied}</Badge>
+                  <Badge variant="outline">待审批 {reviewCtx.task_summary.prior_pending}</Badge>
+                </div>
+                <div className="rounded-md bg-muted/50 p-2 font-mono text-[11px]">
+                  {JSON.stringify(reviewCtx.judge_context)}
+                </div>
+                {reviewCtx.related.length > 0 ? (
+                  <div className="space-y-1">
+                    <div className="font-medium text-muted-foreground">同任务近期审批记录</div>
+                    {reviewCtx.related.map((r) => (
+                      <div key={r.id} className="flex items-center justify-between gap-2 rounded border px-2 py-1">
+                        <span className="truncate font-mono">{r.command}</span>
+                        <Badge variant={r.status === "denied" ? "destructive" : "secondary"}>{r.status}</Badge>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </CardContent>
+            </Card>
+          ) : null}
+
+          {traceCtx ? (
+            <Card className="border-primary/40">
+              <CardHeader className="pb-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <CardTitle className="text-sm">审批台账轨迹 · 任务 {traceCtx.task_id || "全部"}</CardTitle>
+                    <CardDescription className="text-xs">
+                      共 {traceCtx.total} 条 ·{" "}
+                      {Object.entries(traceCtx.counts)
+                        .map(([k, v]) => `${k}:${v}`)
+                        .join(" · ") || "无记录"}
+                    </CardDescription>
+                  </div>
+                  <Button size="sm" variant="ghost" onClick={() => setTraceCtx(null)}>
+                    <X className="size-3.5" />
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-1 text-xs">
+                {traceCtx.timeline.map((r) => (
+                  <div key={`${r.id}-${r.created_at}`} className="flex items-center justify-between gap-2 rounded border px-2 py-1">
+                    <span className="truncate font-mono">{r.command}</span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Badge variant="outline">{r.tier || r.verdict}</Badge>
+                      <Badge variant={r.status === "denied" || r.status === "rejected" ? "destructive" : "secondary"}>
+                        {r.status}
+                      </Badge>
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          ) : null}
+
           <Card>
             <CardContent className="p-0">
               <Table>
@@ -252,7 +357,7 @@ export default function FusionGovernAndInterceptPage() {
                     <TableHead>拦截命令 / 工具</TableHead>
                     <TableHead className="w-[110px]">裁决级别</TableHead>
                     <TableHead className="w-[110px]">审批状态</TableHead>
-                    <TableHead className="w-[180px] text-right">审批操作</TableHead>
+                    <TableHead className="w-[220px] text-right">审批操作</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -278,18 +383,26 @@ export default function FusionGovernAndInterceptPage() {
                           <Badge variant={it.status === "pending" ? "outline" : "default"}>{it.status}</Badge>
                         </TableCell>
                         <TableCell className="text-right">
-                          {it.status === "pending" ? (
-                            <div className="inline-flex gap-1">
-                              <Button size="sm" variant="outline" onClick={() => void handleDecide(it, "approved")}>
-                                <Check className="mr-1 size-3.5 text-emerald-600" /> 放行
-                              </Button>
-                              <Button size="sm" variant="outline" onClick={() => void handleDecide(it, "rejected")}>
-                                <X className="mr-1 size-3.5 text-destructive" /> 拒绝
-                              </Button>
-                            </div>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">{it.note || "-"}</span>
-                          )}
+                          <div className="inline-flex flex-wrap justify-end gap-1">
+                            {it.status === "pending" ? (
+                              <>
+                                <Button size="sm" variant="outline" onClick={() => void handleDecide(it, "approved")}>
+                                  <Check className="mr-1 size-3.5 text-emerald-600" /> 放行
+                                </Button>
+                                <Button size="sm" variant="outline" onClick={() => void handleDecide(it, "rejected")}>
+                                  <X className="mr-1 size-3.5 text-destructive" /> 拒绝
+                                </Button>
+                              </>
+                            ) : (
+                              <span className="mr-1 self-center text-xs text-muted-foreground">{it.note || "-"}</span>
+                            )}
+                            <Button size="sm" variant="ghost" onClick={() => void handleReview(it)}>
+                              复核
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => void handleTrace(it)}>
+                              轨迹
+                            </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     ))
