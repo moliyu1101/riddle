@@ -2206,6 +2206,43 @@ class Worker:
             self._emit("tool_k8s_audit", round=rnd, api_url=api_url[:160])
             return self.executor.audit_k8s_cluster(api_url=api_url, token=(args.get("token") or "").strip())
 
+        if name == "poc_scaffold":
+            self._mark_tool_used(name, rnd)
+            pkind = str(args.get("kind") or "").strip().lower()
+            purl = str(args.get("url") or self.target or "").strip()
+            if not pkind or not purl:
+                return self._tool_arg_error("poc_scaffold", "kind/url", "必须传入漏洞类别 kind 与目标 url。")
+            extra = args.get("extra") if isinstance(args.get("extra"), dict) else {}
+            self._emit("tool_poc_scaffold", round=rnd, kind=pkind[:20], url=purl[:160])
+            return self.executor.build_poc_scaffold(
+                pkind, purl, param=str(args.get("param") or ""), method=str(args.get("method") or "GET"),
+                token=str(args.get("token") or ""), extra=extra,
+            )
+
+        if name == "save_script":
+            self._mark_tool_used(name, rnd)
+            sname = str(args.get("name") or "").strip()
+            sc = str(args.get("content") or "")
+            if not sname or not sc:
+                return self._tool_arg_error("save_script", "name/content", "必须传入脚本名 name 与内容 content。")
+            self._emit("tool_save_script", round=rnd, name=sname[:80])
+            return self.executor.save_script(sname, sc)
+
+        if name == "run_script":
+            self._mark_tool_used(name, rnd)
+            rname = str(args.get("name") or "").strip()
+            if not rname:
+                return self._tool_arg_error("run_script", "name", "必须传入脚本名 name。")
+            try:
+                rtimeout = int(args.get("timeout") or 60)
+            except (TypeError, ValueError):
+                rtimeout = 60
+            self._emit("tool_run_script", round=rnd, name=rname[:80])
+            return self.executor.run_script(rname, str(args.get("args") or ""), timeout=rtimeout)
+
+        if name == "http_probe":
+            return self._dispatch("http_batch", args, rnd)
+
         if name == "search_tools":
             self._mark_tool_used(name, rnd)
             q = str(args.get("query") or "").strip()

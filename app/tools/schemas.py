@@ -997,6 +997,79 @@ SESSION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "poc_scaffold",
+            "description": "按漏洞类别生成可直接改写的最小无害验证 PoC 骨架（sqli/ssti/lfi/ssrf/idor/jwt/upload/cmdi/race）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string", "description": "漏洞类别：sqli/ssti/lfi/ssrf/idor/jwt/upload/cmdi/race"},
+                    "url": {"type": "string", "description": "目标 URL"},
+                    "param": {"type": "string", "description": "参数名（默认 id）"},
+                    "method": {"type": "string", "description": "HTTP 方法（默认 GET）"},
+                    "token": {"type": "string", "description": "可选 Bearer 令牌"},
+                    "extra": {"type": "object", "description": "可选扩展参数（callback_url/my_id/other_id 等）"},
+                },
+                "required": ["kind", "url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "save_script",
+            "description": "把一段脚本内容保存到任务工作区 scripts/ 目录（支持 .py/.sh/.js，上限 64KB），供 run_script 复用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "脚本文件名（如 check.py）"},
+                    "content": {"type": "string", "description": "脚本正文"},
+                },
+                "required": ["name", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_script",
+            "description": "运行任务工作区 scripts/ 下已保存的脚本（按后缀选择 python/bash/node 解释器），继承全部护栏。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "已保存的脚本文件名"},
+                    "args": {"type": "string", "description": "可选命令行参数"},
+                    "timeout": {"type": "integer", "description": "超时秒数（默认 60）"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "http_probe",
+            "description": "批量探测/遍历接口（同 http_batch）：URL 或 POST body 用 {p} 占位遍历整数区间，汇总状态码与差异样本。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "带 {p} 占位的请求 URL，或普通 URL 配合 param_name"},
+                    "param_name": {"type": "string", "description": "遍历的参数名"},
+                    "start": {"type": "integer", "description": "起始值，默认 1"},
+                    "end": {"type": "integer", "description": "结束值，默认 10"},
+                    "step": {"type": "integer", "description": "步长，默认 1"},
+                    "method": {"type": "string", "description": "GET 或 POST"},
+                    "data_template": {"type": "string", "description": "POST body 模板"},
+                    "delay": {"type": "number", "description": "请求间隔秒"},
+                    "max_items": {"type": "integer", "description": "最多请求数"},
+                    "interest_contains": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "honeypot_risk_check",
             "description": "根据观测信号评估目标是否为蜜罐/tarpit（响应超时、响应体高度重复、异常凭据被接受、端口泛滥、Banner 复用等），返回风险分与停手建议。",
             "parameters": {

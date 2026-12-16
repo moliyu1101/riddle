@@ -42,6 +42,8 @@ _EXTERNAL_TOOLS = frozenset({
     "protocol_enumerate",
     "active_protocol_enum",
     "ssh_exec",
+    "http_probe",
+    "run_script",
 })
 
 _OBSERVATION_TOOLS = _EXTERNAL_TOOLS | frozenset({

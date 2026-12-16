@@ -2147,6 +2147,59 @@ class ToolExecutor:
             command=command, confirm=confirm,
         )
 
+    def build_poc_scaffold(self, kind: str, url: str, *, param: str = "", method: str = "GET",
+                           token: str = "", extra: dict[str, Any] | None = None) -> dict[str, Any]:
+        from app.tools.poc_scaffold import build_poc_scaffold
+
+        return build_poc_scaffold(kind, url, param=param, method=method, token=token, extra=extra)
+
+    def save_script(self, name: str, content: str) -> dict[str, Any]:
+        """把一段文本脚本保存到任务工作区 scripts/ 目录（限制大小与路径穿越）。"""
+        import re as _re
+
+        raw = str(name or "").strip()
+        safe = _re.sub(r"[^A-Za-z0-9._-]", "_", raw)[:80]
+        if not safe or safe in (".", "..") or "/" in raw or "\\" in raw or ".." in raw:
+            return {"ok": False, "error": "脚本名非法：仅允许文件名（不允许路径分隔符/..）"}
+        text = str(content or "")
+        if len(text.encode("utf-8", "replace")) > 64 * 1024:
+            return {"ok": False, "error": "脚本内容过大（上限 64KB）"}
+        sdir = self.work_dir / "scripts"
+        sdir.mkdir(parents=True, exist_ok=True)
+        path = (sdir / safe).resolve()
+        if not str(path).startswith(str(sdir.resolve())):
+            return {"ok": False, "error": "脚本路径越界"}
+        path.write_text(text, encoding="utf-8")
+        return {"ok": True, "name": safe, "path": str(path), "bytes": len(text.encode("utf-8", "replace"))}
+
+    def run_script(self, name: str, args: str = "", timeout: int = 60) -> dict[str, Any]:
+        """运行工作区 scripts/ 下的已保存脚本（按扩展名选择解释器，继承守卫链）。"""
+        import shlex as _shlex
+        import sys as _sys
+
+        safe = Path(str(name or "")).name
+        if not safe or ".." in str(name or ""):
+            return {"ok": False, "error": "脚本名非法"}
+        path = (self.work_dir / "scripts" / safe).resolve()
+        if not path.is_file():
+            return {"ok": False, "error": f"脚本不存在：{safe}（先 save_script 保存）"}
+        suffix = path.suffix.lower()
+        a = str(args or "").strip()
+        if suffix == ".py":
+            cmd = f'"{_sys.executable}" "{path}" {a}'.strip()
+        elif suffix in (".sh", ".bash"):
+            cmd = f'bash "{path}" {a}'.strip()
+        elif suffix == ".js":
+            cmd = f'node "{path}" {a}'.strip()
+        else:
+            return {"ok": False, "error": f"不支持的脚本类型 {suffix or '(无扩展名)'}（支持 .py/.sh/.js）"}
+        res = self.run_shell(cmd, timeout=timeout)
+        res["script"] = safe
+        return res
+
+    def http_probe(self, **kwargs: Any) -> dict[str, Any]:
+        return self.http_batch(**kwargs)
+
     def honeypot_risk_check(self, signals: dict[str, Any]) -> dict[str, Any]:
         from app.tools.honeyguard import evaluate_honeypot_risk
 
