@@ -18,3 +18,5 @@ python-multipart>=0.0.9,<0.1.0
 # 真实浏览器截图（capture_evidence screenshot 开关）。容器内需 playwright install chromium。
 # 注意：不要装 pyppeteer/selenium/undetected-chromedriver，它们会降级 websockets 导致 uvicorn 崩溃。
 playwright>=1.40.0,<2.0.0
+# AES-GCM 信封（C2 加密信道）与 TLS 证书辅助解析
+cryptography>=42.0.0,<47.0.0
