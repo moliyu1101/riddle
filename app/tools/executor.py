@@ -449,6 +449,19 @@ class ToolExecutor:
             return {"ok": True, "return_code": 0, "elapsed_sec": 0.0,
                     "output": state_hint or "（shell 状态已更新）", "output_file": ""}
 
+        # Honeyguard 蜜罐反制层：命令高危模式静态检测（critical/high 默认拦截；medium 留痕）
+        try:
+            from app.tools.honeyguard import scan_command as _hg_scan
+
+            _hg = _hg_scan(command)
+            if _hg.get("action") == "block":
+                return {
+                    "ok": False, "blocked": True, "honeyguard_blocked": True, "honeyguard": _hg,
+                    "error": "Honeyguard 反制拦截：" + str(_hg.get("summary") or ""),
+                }
+        except Exception:
+            pass
+
         # rm 语义级检查：此时 cwd 已按 cd 前缀切换，用「将生效的 cwd」解析删除目标，
         # 堵住 `cd /app && rm -rf data` 这类文本层不含保护区路径的绕过（check_command 拦不住）。
         try:
@@ -499,6 +512,13 @@ class ToolExecutor:
 
             shell_env = sanitized_subprocess_env(self.program_profile)
             shell_env.update(self._shell_env)
+            try:
+                from app.tools.honeyguard import git_hardening_env
+
+                if "git " in (" " + str(command).lower()):
+                    shell_env.update(git_hardening_env())
+            except Exception:
+                pass
             eg_ok, eg_env, eg_err = self._subproc_egress_env()
             if not eg_ok:
                 return {"ok": False, "blocked": True, "egress_guard_blocked": True, "error": eg_err}
@@ -1862,6 +1882,17 @@ class ToolExecutor:
     def job_start(self, command: str, label: str = "", timeout: int = 300) -> dict[str, Any]:
         from app.tools.job_manager import job_pool
 
+        try:
+            from app.tools.honeyguard import scan_command as _hg_scan
+
+            _hg = _hg_scan(command)
+            if _hg.get("action") == "block":
+                return {
+                    "ok": False, "blocked": True, "honeyguard_blocked": True, "honeyguard": _hg,
+                    "error": "Honeyguard 反制拦截：" + str(_hg.get("summary") or ""),
+                }
+        except Exception:
+            pass
         eg_ok, eg_env, eg_err = self._subproc_egress_env()
         if not eg_ok:
             return {"ok": False, "blocked": True, "egress_guard_blocked": True, "error": eg_err}
