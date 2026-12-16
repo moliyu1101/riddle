@@ -878,3 +878,65 @@ async def auto_approve_scope_candidates_api(task_id: str, body: ScopeAutoApprove
     from app.fusion.scope_auto_approve import auto_approve_scope_candidates
 
     return await asyncio.to_thread(auto_approve_scope_candidates, task_id, mode=body.mode or None)
+
+
+# ---------------------------------------------------------------------------
+# 10. C2 HTTP beacon 任务闭环（poll 拉任务 / report 回结果 / sweep 心跳离线）
+# ---------------------------------------------------------------------------
+
+class BeaconTaskBody(BaseModel):
+    command: str = ""
+
+
+@router.post("/c2/implants/{implant_id}/tasks")
+async def c2_enqueue_beacon_task(implant_id: str, body: BeaconTaskBody, request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_protocol
+
+    return await asyncio.to_thread(c2_protocol.enqueue_beacon_task, implant_id, body.command)
+
+
+@router.get("/c2/implants/{implant_id}/tasks")
+async def c2_list_beacon_tasks(implant_id: str, request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_protocol
+
+    items = await asyncio.to_thread(c2_protocol.list_beacon_tasks, implant_id)
+    return {"ok": True, "items": items, "count": len(items)}
+
+
+@router.post("/c2/implants/{implant_id}/sweep")
+async def c2_sweep_beacon(implant_id: str, request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_protocol
+
+    return await asyncio.to_thread(c2_protocol.beacon_sweep, implant_id)
+
+
+@router.post("/c2/beacon/poll")
+async def c2_beacon_poll(body: dict[str, Any]):
+    """植入体轮询入口（HMAC 鉴权，不走用户令牌）：未审批返回空任务表。"""
+    from app.tools import c2_protocol
+
+    return await asyncio.to_thread(
+        c2_protocol.beacon_poll,
+        str((body or {}).get("implant_id") or ""),
+        str((body or {}).get("nonce") or ""),
+        str((body or {}).get("sig") or ""),
+    )
+
+
+@router.post("/c2/beacon/report")
+async def c2_beacon_report(body: dict[str, Any]):
+    """植入体结果回传入口（HMAC + AES-GCM 信封鉴权）。"""
+    from app.tools import c2_protocol
+
+    env = (body or {}).get("envelope") if isinstance((body or {}).get("envelope"), dict) else {}
+    return await asyncio.to_thread(
+        c2_protocol.beacon_report,
+        str((body or {}).get("implant_id") or ""),
+        str((body or {}).get("nonce") or ""),
+        str((body or {}).get("sig") or ""),
+        str((body or {}).get("task_id") or ""),
+        env,
+    )

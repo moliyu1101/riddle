@@ -18,7 +18,7 @@ import re
 import secrets
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 _AAD_DEFAULT = "riddle-c2-v1"
@@ -79,6 +79,18 @@ def _conn(db_path: str | None = None):
         conn = sqlite3.connect(path, timeout=5.0)
         conn.row_factory = sqlite3.Row
         conn.execute(_CREATE_SQL)
+        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(c2_implants)").fetchall()}
+        if "last_seen_at" not in cols:
+            try:
+                conn.execute("ALTER TABLE c2_implants ADD COLUMN last_seen_at TEXT NOT NULL DEFAULT ''")
+            except Exception:
+                pass
+        if "online" not in cols:
+            try:
+                conn.execute("ALTER TABLE c2_implants ADD COLUMN online INTEGER NOT NULL DEFAULT 0")
+            except Exception:
+                pass
+        conn.execute(_BEACON_SQL)
         return conn
     except Exception:
         return None
@@ -297,3 +309,201 @@ def validate_payload_static(kind: str, payload: str, host: str = "", port: int |
     if ok and not any("破坏性" in w for w in warnings):
         checks.append("未命中破坏性载荷特征")
     return {"ok": ok, "kind": str(kind or ""), "checks": checks, "warnings": warnings}
+
+
+_BEACON_SQL = """
+CREATE TABLE IF NOT EXISTS c2_beacon_tasks (
+    id TEXT PRIMARY KEY,
+    implant_id TEXT NOT NULL DEFAULT '',
+    command TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    output TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT '',
+    delivered_at TEXT NOT NULL DEFAULT '',
+    completed_at TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+)
+"""
+
+
+def sign_action(secret_b64: str, implant_id: str, nonce: str, action: str) -> str:
+    """beacon 动作 HMAC 签名：action|implant_id|nonce。"""
+    key = _b64d(secret_b64)
+    msg = f"{str(action)}|{implant_id}|{str(nonce or '')}".encode("utf-8")
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+
+def _verify_action(row: Any, nonce: str, sig: str, action: str) -> tuple[bool, str]:
+    secret = _row_secret(row)
+    if not secret:
+        return False, "植入体密钥不可用"
+    expected = sign_action(secret, str(row["id"]), nonce, action)
+    if not hmac.compare_digest(expected, str(sig or "").strip().lower()):
+        return False, "HMAC 校验失败"
+    return True, secret
+
+
+def enqueue_beacon_task(implant_id: str, command: str, *, db_path: str | None = None) -> dict[str, Any]:
+    cmd = str(command or "").strip()
+    if not cmd:
+        return {"ok": False, "error": "command 不能为空"}
+    if _load_row(implant_id, db_path) is None:
+        return {"ok": False, "error": "植入体不存在"}
+    conn = _conn(db_path)
+    if conn is None:
+        return {"ok": False, "error": "数据库不可用"}
+    tid = uuid.uuid4().hex[:16]
+    now = _now_iso()
+    try:
+        conn.execute(
+            "INSERT INTO c2_beacon_tasks (id, implant_id, command, status, created_at, updated_at)"
+            " VALUES (?, ?, ?, 'pending', ?, ?)",
+            (tid, implant_id, cmd[:2000], now, now),
+        )
+        conn.commit()
+        return {"ok": True, "task_id": tid, "implant_id": implant_id, "status": "pending"}
+    finally:
+        conn.close()
+
+
+def list_beacon_tasks(implant_id: str = "", *, limit: int = 50, db_path: str | None = None) -> list[dict[str, Any]]:
+    conn = _conn(db_path)
+    if conn is None:
+        return []
+    try:
+        if implant_id:
+            rows = conn.execute(
+                "SELECT * FROM c2_beacon_tasks WHERE implant_id = ? ORDER BY created_at DESC LIMIT ?",
+                (implant_id, max(1, min(int(limit or 50), 200))),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM c2_beacon_tasks ORDER BY created_at DESC LIMIT ?",
+                (max(1, min(int(limit or 50), 200)),),
+            ).fetchall()
+        return [
+            {"id": r["id"], "implant_id": r["implant_id"], "command": r["command"], "status": r["status"],
+             "output": r["output"] or "", "created_at": r["created_at"] or "",
+             "delivered_at": r["delivered_at"] or "", "completed_at": r["completed_at"] or "",
+             "updated_at": r["updated_at"] or ""}
+            for r in rows
+        ]
+    finally:
+        conn.close()
+
+
+def beacon_poll(implant_id: str, nonce: str, sig: str, *, db_path: str | None = None) -> dict[str, Any]:
+    """植入体轮询：未审批返回空任务表；审批后拉取下发的加密任务信封并刷新心跳。"""
+    row = _load_row(implant_id, db_path)
+    if row is None:
+        return {"ok": False, "error": "植入体不存在"}
+    ok, secret_or_err = _verify_action(row, nonce, sig, "poll")
+    if not ok:
+        return {"ok": False, "error": secret_or_err}
+    secret = secret_or_err
+    if str(row["status"]) != "approved":
+        return {"ok": True, "status": str(row["status"]), "tasks": [], "count": 0, "approval_required": True}
+    conn = _conn(db_path)
+    if conn is None:
+        return {"ok": False, "error": "数据库不可用"}
+    now = _now_iso()
+    try:
+        conn.execute(
+            "UPDATE c2_implants SET last_seen_at = ?, online = 1, updated_at = ? WHERE id = ?",
+            (now, now, implant_id),
+        )
+        rows = conn.execute(
+            "SELECT id, command FROM c2_beacon_tasks WHERE implant_id = ? AND status = 'pending'"
+            " ORDER BY created_at ASC LIMIT 10",
+            (implant_id,),
+        ).fetchall()
+        envelopes: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                env = seal_envelope(secret, {"task_id": r["id"], "command": r["command"]})
+            except Exception:
+                continue
+            envelopes.append(env)
+            conn.execute(
+                "UPDATE c2_beacon_tasks SET status = 'sent', delivered_at = ?, updated_at = ? WHERE id = ?",
+                (now, now, r["id"]),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    return {"ok": True, "status": "approved", "tasks": envelopes, "count": len(envelopes), "heartbeat": now}
+
+
+def beacon_report(
+    implant_id: str, nonce: str, sig: str, task_id: str, envelope: dict[str, Any], *,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """植入体回传任务结果：校验 HMAC 与 AES-GCM 信封后落库任务输出。"""
+    row = _load_row(implant_id, db_path)
+    if row is None:
+        return {"ok": False, "error": "植入体不存在"}
+    ok, secret_or_err = _verify_action(row, nonce, sig, "report")
+    if not ok:
+        return {"ok": False, "error": secret_or_err}
+    secret = secret_or_err
+    if str(row["status"]) != "approved":
+        return {"ok": False, "error": "植入体未审批", "approval_required": True}
+    try:
+        payload = open_envelope(secret, envelope)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"结果信封解密失败: {type(exc).__name__}"}
+    output = str((payload or {}).get("output") or "")[:4000]
+    conn = _conn(db_path)
+    if conn is None:
+        return {"ok": False, "error": "数据库不可用"}
+    now = _now_iso()
+    try:
+        cur = conn.execute(
+            "UPDATE c2_beacon_tasks SET status = 'done', output = ?, completed_at = ?, updated_at = ?"
+            " WHERE id = ? AND implant_id = ?",
+            (output, now, now, str(task_id or ""), implant_id),
+        )
+        conn.execute(
+            "UPDATE c2_implants SET last_seen_at = ?, online = 1, updated_at = ? WHERE id = ?",
+            (now, now, implant_id),
+        )
+        conn.commit()
+        if cur.rowcount <= 0:
+            return {"ok": False, "error": "任务不存在或不属于该植入体"}
+        return {"ok": True, "task_id": task_id, "status": "done", "output_bytes": len(output)}
+    finally:
+        conn.close()
+
+
+def beacon_sweep(
+    implant_id: str = "", *, implant_timeout_sec: float = 120.0, task_timeout_sec: float = 120.0,
+    now: datetime | None = None, db_path: str | None = None,
+) -> dict[str, Any]:
+    """心跳过期置离线；超时未回执的 sent 任务置 failed。"""
+    conn = _conn(db_path)
+    if conn is None:
+        return {"ok": False, "error": "数据库不可用"}
+    now_dt = now or datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+    imp_cutoff = (now_dt - timedelta(seconds=max(1.0, float(implant_timeout_sec)))).isoformat()
+    task_cutoff = (now_dt - timedelta(seconds=max(1.0, float(task_timeout_sec)))).isoformat()
+    try:
+        params: list[Any] = [imp_cutoff]
+        imp_where = "online = 1 AND last_seen_at != '' AND last_seen_at < ?"
+        if implant_id:
+            imp_where += " AND id = ?"
+            params.append(implant_id)
+        cur1 = conn.execute(f"UPDATE c2_implants SET online = 0, updated_at = ? WHERE {imp_where}", [now_iso, *params])
+        tparams: list[Any] = [task_cutoff]
+        task_where = "status = 'sent' AND delivered_at != '' AND delivered_at < ?"
+        if implant_id:
+            task_where += " AND implant_id = ?"
+            tparams.append(implant_id)
+        cur2 = conn.execute(f"UPDATE c2_beacon_tasks SET status = 'failed', updated_at = ? WHERE {task_where}", [now_iso, *tparams])
+        conn.commit()
+        return {
+            "ok": True, "implants_offline": int(cur1.rowcount or 0),
+            "tasks_failed": int(cur2.rowcount or 0), "at": now_iso,
+        }
+    finally:
+        conn.close()

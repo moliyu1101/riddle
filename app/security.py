@@ -24,6 +24,8 @@ _AUTH_EXEMPT_PATHS = {
     "/api/console/auth/init",
     "/api/console/health",
     "/api/console/version",
+    "/api/p4/c2/beacon/poll",
+    "/api/p4/c2/beacon/report",
     "/health",
     "/favicon.svg",
     "/favicon.ico",
