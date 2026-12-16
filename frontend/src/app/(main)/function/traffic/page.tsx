@@ -30,7 +30,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { riddleApi, type RiddleFinding, type RiddleTask } from "@/lib/riddle-api";
+import { riddleApi, riddleFetch, type RiddleFinding, type RiddleTask } from "@/lib/riddle-api";
 
 interface TrafficRow {
   id: string;
@@ -45,6 +45,14 @@ interface TrafficRow {
   has_passive_alert?: boolean;
   finding_id: string;
   created_at: string;
+  snippet?: string;
+}
+
+interface TrafficFtsState {
+  engine: string;
+  total: number;
+  query: string;
+  items: TrafficRow[];
 }
 
 const ROLE_META: Record<string, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
@@ -72,6 +80,8 @@ export default function TrafficLedgerPage() {
   const [methodFilter, setMethodFilter] = React.useState("all");
   const [onlySensitive, setOnlySensitive] = React.useState(false);
   const [search, setSearch] = React.useState("");
+  const [fts, setFts] = React.useState<TrafficFtsState | null>(null);
+  const [ftsLoading, setFtsLoading] = React.useState(false);
 
   // Import Dialog
   const [importOpen, setImportOpen] = React.useState(false);
@@ -120,7 +130,45 @@ export default function TrafficLedgerPage() {
 
   React.useEffect(() => {
     void loadTraffic();
+    setFts(null);
   }, [loadTraffic]);
+
+  const handleFtsSearch = async () => {
+    const q = search.trim();
+    if (!q) {
+      toast.error("请输入全文检索关键词");
+      return;
+    }
+    setFtsLoading(true);
+    try {
+      const qs = new URLSearchParams({ q, limit: "50" });
+      if (selectedTaskId) qs.set("task_id", selectedTaskId);
+      const res = await riddleFetch<{
+        ok: boolean;
+        engine: string;
+        total: number;
+        query: string;
+        items: Array<Omit<TrafficRow, "has_passive_alert">>;
+      }>(`/fusion/traffic/search?${qs.toString()}`);
+      if (!res.ok) {
+        toast.error("全文检索失败");
+        return;
+      }
+      setFts({
+        engine: res.engine,
+        total: res.total,
+        query: res.query || q,
+        items: (res.items || []).map((it) => ({
+          ...it,
+          has_passive_alert: Boolean(it.notes && it.notes.includes("被动敏感")),
+        })),
+      });
+    } catch (err) {
+      toast.error(`全文检索失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setFtsLoading(false);
+    }
+  };
 
   const filtered = React.useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -249,9 +297,16 @@ export default function TrafficLedgerPage() {
             placeholder="搜索 URL、请求头、敏感命中或 SHA256…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void handleFtsSearch();
+            }}
             className="pl-8"
           />
         </div>
+        <Button type="button" size="sm" variant="outline" disabled={ftsLoading} onClick={() => void handleFtsSearch()}>
+          {ftsLoading ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <Search className="mr-1.5 size-3.5" />}
+          全文检索
+        </Button>
         <Button
           type="button"
           size="sm"
@@ -262,6 +317,50 @@ export default function TrafficLedgerPage() {
           仅看被动敏感告警 ({items.filter((x) => x.has_passive_alert).length})
         </Button>
       </div>
+
+      {fts ? (
+        <Card className="border-primary/40">
+          <CardContent className="space-y-2 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="outline">全文检索「{fts.query}」</Badge>
+                <Badge variant="secondary">引擎 {fts.engine}</Badge>
+                <span className="text-muted-foreground">命中 {fts.total} 条（展示前 {fts.items.length} 条）</span>
+              </div>
+              <Button size="sm" variant="ghost" onClick={() => setFts(null)}>
+                清除结果
+              </Button>
+            </div>
+            {fts.items.length === 0 ? (
+              <div className="py-4 text-center text-xs text-muted-foreground">未匹配到包含该关键词的流量记录。</div>
+            ) : (
+              <div className="space-y-1">
+                {fts.items.map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    className="flex w-full items-start gap-2 rounded border px-2 py-1.5 text-left text-xs hover:bg-muted/50"
+                    onClick={() => {
+                      setActiveRow(row);
+                      setBindFindingId(row.finding_id || "");
+                      setBindRole(row.role || "proof");
+                    }}
+                  >
+                    <Badge variant="outline" className="shrink-0 font-mono text-[10px]">{row.method}</Badge>
+                    <span className={`shrink-0 font-mono tabular-nums ${statusTone(row.status_code)}`}>
+                      {row.status_code || "-"}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-mono">{row.url}</div>
+                      <div className="mt-0.5 line-clamp-2 text-muted-foreground">{row.snippet || "-"}</div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
 
       {/* Traffic Table */}
       <Card>
