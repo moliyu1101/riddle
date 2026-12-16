@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
 import { auth } from "@/lib/auth";
+import { LOCALES, setLocale, useLocale, useT } from "@/lib/i18n";
 
 // 认证页防指纹约定（公网部署场景）：
 //   1. 文案与结构不出现产品名、不引用 /logo.png（图片哈希最容易被测绘）；
@@ -20,6 +21,8 @@ import { auth } from "@/lib/auth";
 //   2. v0.4.43 视觉升级：双层动画光晕背景 + 玻璃拟态卡片 + 入场动画 +
 //      微交互（输入聚焦光晕、按钮渐变），全部纯 CSS 不引入外部资源。
 export default function LoginPage() {
+  const t = useT();
+  const locale = useLocale();
   const router = useRouter();
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -155,14 +158,26 @@ export default function LoginPage() {
               </svg>
             </div>
             <div>
-              <h1 className="font-semibold text-2xl tracking-tight">知蠹 Riddle 控制台</h1>
-              <p className="mt-1.5 text-muted-foreground text-sm">仅限授权安全测试与运维人员访问</p>
+              <h1 className="font-semibold text-2xl tracking-tight">{t("知蠹 Riddle 控制台")}</h1>
+              <p className="mt-1.5 text-muted-foreground text-sm">{t("仅限授权安全测试与运维人员访问")}</p>
             </div>
           </div>
 
+          <div className="mb-4 flex justify-end">
+            <select
+              aria-label="Language"
+              className="h-8 rounded-md border bg-background px-2 text-xs"
+              value={locale}
+              onChange={(e) => setLocale(e.target.value as (typeof LOCALES)[number]["value"])}
+            >
+              {LOCALES.map((l) => (
+                <option key={l.value} value={l.value}>{l.label}</option>
+              ))}
+            </select>
+          </div>
           <form onSubmit={handleSubmit} className="flex flex-col gap-5">
             <div className="space-y-1.5">
-              <Label htmlFor="username" className="text-muted-foreground text-xs">系统标识</Label>
+              <Label htmlFor="username" className="text-muted-foreground text-xs">{t("系统标识")}</Label>
               <Input
                 id="username"
                 value="Riddle"
@@ -171,7 +186,7 @@ export default function LoginPage() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="password" className="text-muted-foreground text-xs">访问令牌 / 密码</Label>
+              <Label htmlFor="password" className="text-muted-foreground text-xs">{t("访问令牌 / 密码")}</Label>
               <div className="relative">
                 <Input
                   id="password"
@@ -201,7 +216,7 @@ export default function LoginPage() {
                 className="mt-0.5"
               />
               <Label htmlFor="agree-terms" className="font-normal text-muted-foreground text-sm leading-relaxed">
-                我已阅读并同意
+                {t("我已阅读并同意")}
                 <button
                   type="button"
                   onClick={() => setTermsOpen(true)}
@@ -222,17 +237,17 @@ export default function LoginPage() {
               {loading ? (
                 <span className="flex items-center gap-2">
                   <span className="inline-block size-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                  登录中…
+                  {t("登录中…")}
                 </span>
               ) : (
-                "登 录"
+                t("登 录")
               )}
             </Button>
           </form>
         </div>
 
         <p className="mt-6 text-center text-muted-foreground/60 text-xs">
-          连续登录失败会触发临时锁定
+          {t("连续登录失败会触发临时锁定")}
         </p>
       </div>
 
@@ -278,7 +293,7 @@ export default function LoginPage() {
                   setError("");
                 }}
               >
-                我已阅读并同意
+                {t("我已阅读并同意")}
               </Button>
             </DialogClose>
           </DialogFooter>
