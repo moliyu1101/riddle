@@ -479,6 +479,18 @@ async def graph_lineage(task_id: str, node_id: str = Query(""),
                                     node_id, direction=direction)}
 
 
+@router.get("/traffic/search")
+async def traffic_search(
+    q: str = Query(default=""),
+    task_id: str = "",
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    """实证流量库全文检索（SQLite FTS5 trigram，短词或不可用时 LIKE 兜底）。"""
+    from app.fusion import traffic_fts
+
+    return await asyncio.to_thread(traffic_fts.search_traffic, q, task_id=task_id, limit=limit)
+
+
 @router.get("/traffic/discover")
 async def traffic_discover():
     return {"dirs": _discover_traffic_dirs()}
