@@ -533,6 +533,65 @@ _JUDGE_SYSTEM_PROMPT = (
 )
 
 
+def build_review_context(item_id: str, *, limit: int = 8) -> dict[str, Any] | None:
+    """构造单条待审批命令的复核上下文：条目本身 + 同任务历史裁决统计与近期记录。"""
+    _ensure_loaded()
+    with _LOCK:
+        target = next((dict(r) for r in _ENTRIES if r["id"] == item_id), None)
+        if target is None:
+            return None
+        siblings = [dict(r) for r in _ENTRIES if r["task_id"] == target["task_id"] and r["id"] != item_id]
+    siblings.sort(key=lambda r: r.get("created_at", ""), reverse=True)
+    denied = sum(1 for r in siblings if r["status"] == "denied")
+    approved = sum(1 for r in siblings if r["status"] == "approved")
+    pending = sum(1 for r in siblings if r["status"] == "pending")
+    if target["status"] == "denied" and target["tier"] == "deny":
+        recommendation = "硬规则已拦截，仅在确认授权范围且改造成无害验证后再考虑特批"
+    elif denied > 0 and any(r["rule"] == target["rule"] and r["status"] == "denied" for r in siblings):
+        recommendation = "同任务同规则曾有被拒记录，建议从严复核"
+    else:
+        recommendation = "核对授权边界与最小验证范围后决定是否放行"
+    try:
+        cap = max(1, min(int(limit or 8), 20))
+    except Exception:
+        cap = 8
+    return {
+        "item": target,
+        "judge_context": build_judge_context(
+            target["tool"], target["command"], cwd=target["cwd"], src_type=target["src_type"]
+        ),
+        "task_summary": {
+            "task_id": target["task_id"],
+            "prior_approved": approved,
+            "prior_denied": denied,
+            "prior_pending": pending,
+        },
+        "related": siblings[:cap],
+        "recommendation": recommendation,
+    }
+
+
+def build_intercept_trace(*, task_id: str = "", limit: int = 50) -> dict[str, Any]:
+    """按时间正序输出审批台账轨迹（含各状态计数），供任务复盘与审计追踪。"""
+    _ensure_loaded()
+    tid = str(task_id or "").strip()
+    try:
+        cap = max(1, min(int(limit or 50), 200))
+    except Exception:
+        cap = 50
+    with _LOCK:
+        rows = [dict(r) for r in _ENTRIES]
+    if tid:
+        rows = [r for r in rows if r["task_id"] == tid]
+    rows.sort(key=lambda r: r.get("created_at", ""))
+    counts: dict[str, int] = {}
+    for r in rows:
+        st = r.get("status") or "unknown"
+        counts[st] = counts.get(st, 0) + 1
+    tail = rows[-cap:]
+    return {"task_id": tid, "total": len(rows), "counts": counts, "timeline": tail}
+
+
 def build_llm_judge(task: Any = None, role: str = "judge") -> Callable[[dict[str, str]], str] | None:
     """构造窄视野 LLM 裁判回调；未配置任何模型通道时返回 None（调用方退回启发式默认裁判）。"""
     try:

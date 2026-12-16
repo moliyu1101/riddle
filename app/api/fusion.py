@@ -688,6 +688,21 @@ async def intercept_list(task_id: str = "", status: str = ""):
     return {"total": len(items), "items": items}
 
 
+@router.get("/intercept/trace")
+async def intercept_trace(task_id: str = "", limit: int = 50):
+    """审批台账按时间正序轨迹与状态计数。"""
+    return intercept.build_intercept_trace(task_id=task_id, limit=limit)
+
+
+@router.get("/intercept/review/{item_id}")
+async def intercept_review(item_id: str, limit: int = 8):
+    """单条待审批命令的复核上下文（含同任务历史裁决与建议）。"""
+    ctx = intercept.build_review_context(item_id, limit=limit)
+    if ctx is None:
+        raise HTTPException(status_code=404, detail="审批项不存在")
+    return ctx
+
+
 @router.post("/intercept/decide/{item_id}")
 async def intercept_decide(item_id: str, req: InterceptDecideReq):
     try:
