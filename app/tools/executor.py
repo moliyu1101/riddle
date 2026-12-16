@@ -462,6 +462,22 @@ class ToolExecutor:
         except Exception:
             pass
 
+        # OPSEC 命令级身份统一：扫描器自动补统一 UA + CURL_HOME/SQLMAP_AGENT 兜底
+        self._opsec_identity_env: dict[str, str] = {}
+        try:
+            from app.tools.opsec import (
+                identity_inject_enabled,
+                opsec_env_overrides,
+                resolve_default_ua,
+                rewrite_command_identity,
+            )
+
+            if identity_inject_enabled():
+                command, _id_notes = rewrite_command_identity(command, resolve_default_ua(self.program_profile))
+                self._opsec_identity_env = opsec_env_overrides(resolve_default_ua(self.program_profile))
+        except Exception:
+            pass
+
         # rm 语义级检查：此时 cwd 已按 cd 前缀切换，用「将生效的 cwd」解析删除目标，
         # 堵住 `cd /app && rm -rf data` 这类文本层不含保护区路径的绕过（check_command 拦不住）。
         try:
@@ -512,6 +528,8 @@ class ToolExecutor:
 
             shell_env = sanitized_subprocess_env(self.program_profile)
             shell_env.update(self._shell_env)
+            if getattr(self, "_opsec_identity_env", None):
+                shell_env.update(self._opsec_identity_env)
             try:
                 from app.tools.honeyguard import git_hardening_env
 
@@ -1891,6 +1909,14 @@ class ToolExecutor:
                     "ok": False, "blocked": True, "honeyguard_blocked": True, "honeyguard": _hg,
                     "error": "Honeyguard 反制拦截：" + str(_hg.get("summary") or ""),
                 }
+        except Exception:
+            pass
+        try:
+            from app.tools.opsec import identity_inject_enabled, opsec_env_overrides, resolve_default_ua, rewrite_command_identity
+
+            if identity_inject_enabled():
+                command, _ = rewrite_command_identity(command, resolve_default_ua(self.program_profile))
+                self._opsec_identity_env = opsec_env_overrides(resolve_default_ua(self.program_profile))
         except Exception:
             pass
         eg_ok, eg_env, eg_err = self._subproc_egress_env()

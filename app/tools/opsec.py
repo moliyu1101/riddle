@@ -116,3 +116,75 @@ def cleanup_checklist(*, task_id: str = "", work_dir: str = "") -> dict[str, Any
         "candidate_temp_files": temp_files,
         "checklist": opsec_policy()["cleanup_checklist"],
     }
+
+
+# ---------------------------------------------------------------------------
+# 命令级身份统一：扫描器 UA 参数注入 + CURL_HOME / SQLMAP_AGENT 环境兜底
+# ---------------------------------------------------------------------------
+import hashlib as _hashlib
+import shlex as _shlex
+import tempfile as _tempfile
+from pathlib import Path as _Path
+
+_UA_PRESENT_RE = re.compile(r"(?i)(?:\s-A(?:\s|$)|--user-agent\b|user-agent\s*:|--user-agent=)", re.I)
+
+
+def _dq(value: str) -> str:
+    """双引号包裹并转义（兼容 POSIX sh 与 Windows cmd）。"""
+    return '"' + str(value).replace('"', '\\"') + '"'
+
+
+def identity_inject_enabled() -> bool:
+    return os.environ.get("RIDDLE_OPSEC_IDENTITY", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def rewrite_command_identity(command: str, ua: str | None = None) -> tuple[str, list[str]]:
+    """对命令行中的已知扫描器自动补齐统一 UA 参数（已有 UA 设置则不重复注入）。"""
+    cmd = str(command or "")
+    if not cmd or not identity_inject_enabled():
+        return cmd, []
+    u = str(ua or resolve_default_ua()).strip() or _DEFAULT_UA
+    notes: list[str] = []
+
+    def has_ua(c: str) -> bool:
+        return bool(_UA_PRESENT_RE.search(c))
+
+    if re.search(r"(?:^|[;&|]\s*|\s)(?:sudo\s+)?nuclei(?:\s|$)", cmd, re.I) and not has_ua(cmd):
+        cmd += f" -H {_dq('User-Agent: ' + u)}"
+        notes.append("nuclei:-H UA")
+    if re.search(r"(?:^|[;&|]\s*|\s)(?:sudo\s+)?ffuf(?:\s|$)", cmd, re.I) and not re.search(r"(?i)user-agent|random-agent", cmd):
+        cmd += f" -H {_dq('User-Agent: ' + u)}"
+        notes.append("ffuf:-H UA")
+    if re.search(r"(?:^|[;&|]\s*|\s)(?:sudo\s+)?katana(?:\s|$)", cmd, re.I) and not has_ua(cmd):
+        cmd += f" -H {_dq('User-Agent: ' + u)}"
+        notes.append("katana:-H UA")
+    if re.search(r"(?:^|[;&|]\s*|\s)(?:sudo\s+)?sqlmap(?:\s|$)", cmd, re.I) and not re.search(r"(?i)--user-agent|--random-agent", cmd):
+        cmd += f" --user-agent={_dq(u)}"
+        notes.append("sqlmap:--user-agent")
+    if re.search(r"(?:^|[;&|]\s*|\s)(?:sudo\s+)?arjun(?:\s|$)", cmd, re.I) and not re.search(r"(?i)user-agent|random-agent", cmd):
+        cmd += f" --headers {_dq('{\"User-Agent\":\"' + u + '\"}')}"
+        notes.append("arjun:--headers UA")
+    if re.search(r"(?:^|[;&|]\s*|\s)curl(?:\s|$)", cmd, re.I) and not has_ua(cmd):
+        cmd += f" -A {_dq(u)}"
+        notes.append("curl:-A UA")
+    return cmd, notes
+
+
+def opsec_env_overrides(ua: str | None = None) -> dict[str, str]:
+    """生成子进程身份兜底环境：CURL_HOME(.curlrc) 与 SQLMAP_AGENT。"""
+    if not identity_inject_enabled():
+        return {}
+    u = str(ua or resolve_default_ua()).strip() or _DEFAULT_UA
+    out: dict[str, str] = {"SQLMAP_AGENT": u, "SQLMAP_USER_AGENT": u}
+    try:
+        tag = _hashlib.sha1(u.encode("utf-8", "ignore")).hexdigest()[:10]
+        home = _Path(_tempfile.gettempdir()) / f"riddle_curl_home_{tag}"
+        home.mkdir(parents=True, exist_ok=True)
+        rc = home / ".curlrc"
+        content = f'user-agent = "{u.replace(chr(34), "")}"\nheader = "Accept-Language: en-US,en;q=0.9"\n'
+        if not rc.exists() or rc.read_text(encoding="utf-8", errors="replace") != content:
+            rc.write_text(content, encoding="utf-8")
+        out["CURL_HOME"] = str(home)
+    except Exception:
+        pass
+    return out
