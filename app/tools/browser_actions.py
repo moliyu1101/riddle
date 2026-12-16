@@ -71,6 +71,30 @@ def _url_allowed(url: str, target_host: str) -> bool:
     return host == target_host or host.endswith("." + target_host)
 
 
+def resolve_browser_proxy(executor: Any) -> dict[str, Any]:
+    """解析浏览器应使用的本地记录代理配置。
+
+    仅当执行器已启用子进程记录代理 / Egress Guard 时启用；代理启动失败时
+    保持 fail-closed 语义抛出 RuntimeError，避免浏览器绕过代理直连。
+    """
+    fn = getattr(executor, "_subproc_egress_env", None)
+    if not callable(fn):
+        return {}
+    try:
+        ok, env, err = fn()
+    except Exception as exc:
+        raise RuntimeError(f"浏览器记录代理配置失败：{exc}") from exc
+    if not ok:
+        raise RuntimeError(str(err or "浏览器记录代理不可用"))
+    env = env if isinstance(env, dict) else {}
+    url = str(
+        env.get("HTTPS_PROXY") or env.get("https_proxy") or env.get("HTTP_PROXY") or ""
+    ).strip()
+    if not url:
+        return {}
+    return {"proxy": {"server": url}, "ignore_https_errors": True}
+
+
 def _extract_page(page: Any, max_text: int = _MAX_VISIBLE_TEXT) -> dict[str, Any]:
     """提取当前页面结构：标题/URL/状态/ARIA树/可见文本/链接/表单/输入框/按钮。"""
     out: dict[str, Any] = {}
@@ -272,12 +296,19 @@ class BrowserSession:
             self._last_used = now
             return self._page
         from playwright.sync_api import sync_playwright
+        proxy_cfg = resolve_browser_proxy(self._executor)
+        launch_kwargs: dict[str, Any] = {
+            "headless": True,
+            "args": ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
+        }
+        if proxy_cfg.get("proxy"):
+            launch_kwargs["proxy"] = proxy_cfg["proxy"]
         p = sync_playwright().start()
-        browser = p.chromium.launch(
-            headless=True,
-            args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
-        )
-        context = browser.new_context(viewport={"width": 1366, "height": 900})
+        browser = p.chromium.launch(**launch_kwargs)
+        context_kwargs: dict[str, Any] = {"viewport": {"width": 1366, "height": 900}}
+        if proxy_cfg.get("ignore_https_errors"):
+            context_kwargs["ignore_https_errors"] = True
+        context = browser.new_context(**context_kwargs)
         # 注入已维持的会话 cookie（针对目标域，保证实际访问时生效）。
         cookies = getattr(self._executor, "_session_cookies", None) or {}
         host = _target_host(getattr(self._executor, "target", "") or "")
