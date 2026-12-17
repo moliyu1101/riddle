@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import ssl
 from typing import Any
 
 _SENSITIVE_RE = re.compile(
@@ -74,16 +75,59 @@ def ensure_ua_header(headers: dict[str, str] | None, profile: dict[str, Any] | N
     return out
 
 
+def http_tls_verify_policy(profile: dict[str, Any] | None = None) -> dict[str, Any]:
+    """解析原生 HTTP 客户端的 TLS 校验策略。
+
+    优先级：Program Profile 的 ``tls_verify``（bool/字符串） > 环境变量
+    ``RIDDLE_HTTP_TLS_VERIFY``；默认 ``off`` 保持对自签目标站的扫描兼容，
+    开启 ``strict`` 时使用系统根证书或 ``ca_bundle`` / ``RIDDLE_HTTP_CA_BUNDLE``。
+    """
+    prof = profile if isinstance(profile, dict) else {}
+    raw = prof.get("tls_verify")
+    strict_tokens = ("1", "true", "on", "strict", "verify")
+    off_tokens = ("0", "false", "off", "no")
+    if isinstance(raw, bool):
+        mode = "strict" if raw else "off"
+    else:
+        raw_s = str(raw or "").strip().lower()
+        if raw_s in strict_tokens:
+            mode = "strict"
+        elif raw_s in off_tokens:
+            mode = "off"
+        else:
+            env = str(os.environ.get("RIDDLE_HTTP_TLS_VERIFY", "") or "").strip().lower()
+            mode = "strict" if env in strict_tokens else "off"
+    bundle = str(prof.get("ca_bundle") or os.environ.get("RIDDLE_HTTP_CA_BUNDLE") or "").strip()
+    return {"mode": mode, "ca_bundle": bundle}
+
+
+def http_tls_verify_context(profile: dict[str, Any] | None = None) -> Any:
+    """返回 httpx ``verify`` 参数：off → False；strict → 已配置的 SSLContext。"""
+    policy = http_tls_verify_policy(profile)
+    if policy["mode"] != "strict":
+        return False
+    bundle = policy["ca_bundle"]
+    try:
+        if bundle and os.path.isfile(bundle):
+            return ssl.create_default_context(cafile=bundle)
+    except Exception:
+        pass
+    return ssl.create_default_context()
+
+
 def opsec_policy(profile: dict[str, Any] | None = None) -> dict[str, Any]:
     """返回当前 OPSEC 策略摘要（用于设置页/API 展示，不回显任何敏感值）。"""
     prof = profile if isinstance(profile, dict) else {}
     stripped = sorted(k for k in os.environ if is_sensitive_key(k))
+    tls_policy = http_tls_verify_policy(prof)
     return {
         "ua": resolve_default_ua(prof),
         "strip_env": True,
         "stripped_env_count": len(stripped),
         "stripped_env_keys": stripped[:40],
         "proxy_with_credentials_dropped": True,
+        "http_tls_verify": tls_policy["mode"],
+        "http_ca_bundle_configured": bool(tls_policy["ca_bundle"]),
         "cleanup_checklist": [
             "停止所有回连监听与 OOB/SSH 隧道（/api/p4/c2/listener/status 确认无 online 会话）",
             "停止后台 job 与子进程（job_status / job_stop）",

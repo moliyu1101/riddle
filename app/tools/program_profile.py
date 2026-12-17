@@ -111,6 +111,13 @@ def normalize_program_profile(raw: dict[str, Any] | None) -> dict[str, Any]:
     valid_categories = ("web_src", "mobile_app", "miniprogram", "firmware_device")
     task_category = raw_cat if raw_cat in valid_categories else ""
     cat_meta = raw.get("category_meta") if isinstance(raw.get("category_meta"), dict) else {}
+    raw_tls = raw.get("tls_verify")
+    if isinstance(raw_tls, bool):
+        tls_verify: bool | str = raw_tls
+    else:
+        raw_tls_s = str(raw_tls or "").strip().lower()
+        tls_verify = raw_tls_s[:16] if raw_tls_s in ("1", "true", "on", "strict", "verify", "0", "false", "off", "no") else ""
+    ca_bundle = str(raw.get("ca_bundle") or "").strip()[:512]
 
     return {
         "platform": str(raw.get("platform") or "").strip()[:60],
@@ -127,6 +134,8 @@ def normalize_program_profile(raw: dict[str, Any] | None) -> dict[str, Any]:
         "use_proxy_pool": raw.get("use_proxy_pool") if isinstance(raw.get("use_proxy_pool"), bool) else None,
         "subprocess_proxy": bool(raw.get("subprocess_proxy", False)),
         "evidence_verify_mode": ev_mode,
+        **({"tls_verify": tls_verify} if tls_verify != "" else {}),
+        **({"ca_bundle": ca_bundle} if ca_bundle else {}),
         **({"task_category": task_category} if task_category else {}),
         **({"category_meta": cat_meta} if cat_meta else {}),
         **({"custom_tools": custom_tools_list} if custom_tools_list is not None else {}),
@@ -260,6 +269,8 @@ def render_program_profile_block(profile: dict[str, Any] | None) -> str:
         lines.append(f"- 永不可测黑名单：{', '.join(profile['denied_hosts'][:12])}")
     if profile.get("dry_run"):
         lines.append("- 只读模式（dry_run=true）：严禁执行写/删/改状态变更请求，仅允许只读取证与登录会话验证")
+    if profile.get("tls_verify") in (True, "strict", "1", "true", "on", "verify"):
+        lines.append("- TLS 校验：原生 HTTP 客户端开启证书校验（strict）")
     if not profile.get("allow_race", False):
         lines.append("- 并发竞态约束：未显式授权条件竞争测试，禁止对业务写接口发起高频并发重放")
     return "\n".join(lines)

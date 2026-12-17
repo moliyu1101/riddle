@@ -711,8 +711,20 @@ class ToolExecutor:
         self._writes_since_scan += 1
         return log_file
 
+    def _http_tls_verify(self) -> Any:
+        """按 Program Profile / 环境变量解析原生 HTTP 客户端的 TLS 校验参数（缓存）。"""
+        if not hasattr(self, "_http_tls_verify_cached"):
+            try:
+                from app.tools.opsec import http_tls_verify_context
+
+                self._http_tls_verify_cached = http_tls_verify_context(self.program_profile)
+            except Exception:
+                self._http_tls_verify_cached = False
+        return self._http_tls_verify_cached
+
     def _get_http_client(self, proxy_url: str = "") -> httpx.Client:
         """惰性复用的持久 HTTP client（支持直连池与多代理节点池）。"""
+        verify = self._http_tls_verify()
         if proxy_url:
             p_map = getattr(self, "_proxy_clients", None)
             if p_map is None:
@@ -731,7 +743,7 @@ class ToolExecutor:
                 existing = httpx.Client(
                     proxy=proxy_url,
                     trust_env=False,
-                    verify=False,
+                    verify=verify,
                     timeout=20,
                     follow_redirects=False,
                     limits=httpx.Limits(max_keepalive_connections=4, max_connections=16, keepalive_expiry=20.0),
@@ -741,7 +753,7 @@ class ToolExecutor:
 
         if self._client is None or self._client.is_closed:
             self._client = httpx.Client(
-                verify=False,
+                verify=verify,
                 timeout=20,
                 follow_redirects=False,
                 limits=httpx.Limits(
