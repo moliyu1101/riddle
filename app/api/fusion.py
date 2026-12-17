@@ -706,6 +706,12 @@ async def intercept_trace(task_id: str = "", limit: int = 50):
     return intercept.build_intercept_trace(task_id=task_id, limit=limit)
 
 
+@router.post("/intercept/sweep")
+async def intercept_sweep():
+    """按超时策略自动收口超过 expires_at 的待审批命令。"""
+    return await asyncio.to_thread(intercept.sweep_expired_intercepts)
+
+
 @router.get("/intercept/review/{item_id}")
 async def intercept_review(item_id: str, limit: int = 8):
     """单条待审批命令的复核上下文（含同任务历史裁决与建议）。"""

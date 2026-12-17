@@ -26,6 +26,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   riddleApi,
+  riddleFetch,
   type AssetCompanyItem,
   type FusionConfigState,
   type InterceptItem,
@@ -142,6 +143,16 @@ export default function FusionGovernAndInterceptPage() {
       setTraceCtx(tr);
     } catch (err) {
       toast.error(`加载台账轨迹失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleSweep = async () => {
+    try {
+      const res = await riddleFetch<{ swept: number; action: string }>("/fusion/intercept/sweep", { method: "POST" });
+      toast.success(res.swept > 0 ? `已超时收口 ${res.swept} 条待审批（${res.action}）` : "当前无超时待审批项");
+      await loadAll();
+    } catch (err) {
+      toast.error(`超时收口失败：${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -262,17 +273,22 @@ export default function FusionGovernAndInterceptPage() {
                 展示任务执行过程中真实触发 deny / ask 策略的命令记录，待审批项可由操作员直接核准放行或拒绝。
               </p>
             </div>
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-[150px] text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部记录</SelectItem>
-                <SelectItem value="pending">待人工审批</SelectItem>
-                <SelectItem value="approved">已放行</SelectItem>
-                <SelectItem value="rejected">已拒绝</SelectItem>
-              </SelectContent>
-            </Select>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" onClick={() => void handleSweep()}>
+                超时收口
+              </Button>
+              <Select value={statusFilter} onValueChange={setStatusFilter}>
+                <SelectTrigger className="w-[150px] text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部记录</SelectItem>
+                  <SelectItem value="pending">待人工审批</SelectItem>
+                  <SelectItem value="approved">已放行</SelectItem>
+                  <SelectItem value="rejected">已拒绝</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
 
           {reviewCtx ? (
@@ -374,6 +390,7 @@ export default function FusionGovernAndInterceptPage() {
                           <div className="truncate font-mono text-xs">{it.command}</div>
                           <div className="mt-0.5 text-xs text-muted-foreground">
                             {it.tool} · {it.src_type} {it.reason ? `· ${it.reason}` : ""}
+                            {it.status === "pending" && it.expires_at ? ` · 超时 ${it.expires_at}` : ""}
                           </div>
                         </TableCell>
                         <TableCell>

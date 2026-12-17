@@ -995,6 +995,7 @@ export interface InterceptItem {
   command_sha?: string;
   created_at: string;
   decided_at?: string;
+  expires_at?: string;
 }
 
 export interface CveFeedItem {
