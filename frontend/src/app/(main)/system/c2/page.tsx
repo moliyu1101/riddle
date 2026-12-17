@@ -21,6 +21,9 @@ type ListenerItem = {
   sessions: number;
   last_session_id: string;
   created_at: string;
+  lease_seconds?: number;
+  expires_at?: string;
+  remaining_seconds?: number;
 };
 
 type SessionItem = {
@@ -66,6 +69,7 @@ export default function C2LabPage() {
   const [port, setPort] = React.useState("0");
   const [manualEndpoint, setManualEndpoint] = React.useState("");
   const [advertiseHost, setAdvertiseHost] = React.useState("");
+  const [ttlSeconds, setTtlSeconds] = React.useState("0");
   const [confirmListen, setConfirmListen] = React.useState(false);
 
   // payload form
@@ -108,7 +112,7 @@ export default function C2LabPage() {
       return;
     }
     try {
-      const res = await riddleFetch<{ ok: boolean; error?: string; listener_id?: string }>("/p4/c2/listener/start", {
+      const res = await riddleFetch<{ ok: boolean; error?: string; listener_id?: string; expires_at?: string }>("/p4/c2/listener/start", {
         method: "POST",
         body: JSON.stringify({
           mode,
@@ -116,6 +120,7 @@ export default function C2LabPage() {
           port: Number(port || 0),
           manual_endpoint: manualEndpoint,
           advertise_host: advertiseHost,
+          ttl_seconds: Number(ttlSeconds || 0),
           confirm: true,
         }),
       });
@@ -123,7 +128,9 @@ export default function C2LabPage() {
         toast.error(res.error || "启动失败");
         return;
       }
-      toast.success(`监听已启动：${res.listener_id}`);
+      toast.success(
+        res.expires_at ? `监听已启动：${res.listener_id}，租约到期 ${res.expires_at}` : `监听已启动：${res.listener_id}`,
+      );
       await refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "启动失败");
@@ -259,6 +266,10 @@ export default function C2LabPage() {
                 <Label>对外通告 Host（direct 可选）</Label>
                 <Input value={advertiseHost} onChange={(e) => setAdvertiseHost(e.target.value)} />
               </div>
+              <div>
+                <Label>租约秒数（0=不自动停止）</Label>
+                <Input value={ttlSeconds} onChange={(e) => setTtlSeconds(e.target.value)} placeholder="如 1800" />
+              </div>
             </div>
             {mode === "manual" && (
               <div>
@@ -287,6 +298,13 @@ export default function C2LabPage() {
                     <div className="truncate text-xs text-muted-foreground">
                       绑定 {l.bind} → 回调 {l.callback_endpoint}（会话 {l.sessions}）
                     </div>
+                    {l.lease_seconds ? (
+                      <div className="truncate text-xs text-amber-600 dark:text-amber-400">
+                        租约 {l.lease_seconds}s
+                        {l.active && typeof l.remaining_seconds === "number" ? ` · 剩余 ${l.remaining_seconds}s` : ""}
+                        {l.expires_at ? ` · 到期 ${l.expires_at}` : ""}
+                      </div>
+                    ) : null}
                   </div>
                   {l.active && (
                     <Button variant="outline" size="sm" onClick={() => void stopListener(l.listener_id)}>

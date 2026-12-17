@@ -656,6 +656,13 @@ class C2ListenerStartBody(BaseModel):
     manual_endpoint: str = ""
     advertise_host: str = ""
     confirm: bool = False
+    ttl_seconds: int = 0          # >0 时监听租约到期自动停止（上限 86400s）
+
+
+class C2FirewallPlanBody(BaseModel):
+    bind_host: str = "0.0.0.0"
+    port: int = 0
+    ttl_seconds: int = 0
 
 
 class C2PayloadBody(BaseModel):
@@ -674,6 +681,7 @@ async def c2_listener_start(body: C2ListenerStartBody, request: Request):
         c2_lab.start_listener,
         task_id=body.task_id, mode=body.mode, port=body.port, bind_host=body.bind_host,
         manual_endpoint=body.manual_endpoint, advertise_host=body.advertise_host, confirm=body.confirm,
+        ttl_seconds=body.ttl_seconds,
     )
 
 
@@ -695,6 +703,23 @@ async def c2_listener_status(request: Request):
 
     items = c2_lab.listener_status()
     return {"ok": True, "items": items, "count": len(items)}
+
+
+@router.post("/c2/listener/sweep")
+async def c2_listener_sweep(request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_lab
+
+    res = await asyncio.to_thread(c2_lab.sweep_expired_listeners)
+    return {"ok": True, **res}
+
+
+@router.post("/c2/listener/firewall-plan")
+async def c2_listener_firewall_plan(body: C2FirewallPlanBody, request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_lab
+
+    return {"ok": True, **c2_lab.firewall_lease_plan(body.bind_host, body.port, body.ttl_seconds)}
 
 
 @router.get("/c2/sessions")

@@ -16,7 +16,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote
 
@@ -277,11 +277,80 @@ def _resolve_endpoint(mode: str, bind_host: str, port: int, manual_endpoint: str
     return "", f"不支持的 mode: {mode}（可选 direct / ssh / manual）"
 
 
+def _parse_expires(rec: dict[str, Any]) -> datetime | None:
+    raw = str(rec.get("expires_at") or "").strip()
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _lease_expired(rec: dict[str, Any], now: datetime | None = None) -> bool:
+    exp = _parse_expires(rec)
+    if exp is None:
+        return False
+    return exp <= (now or datetime.now(timezone.utc))
+
+
+def _is_loopback_host(bind_host: str) -> bool:
+    h = str(bind_host or "").strip().lower().strip("[]")
+    return h in ("127.0.0.1", "localhost", "::1", "0:0:0:0:0:0:0:1")
+
+
+def firewall_lease_plan(bind_host: str, port: int, ttl_seconds: int = 0) -> dict[str, Any]:
+    """生成宿主防火墙临时放行端口的只读计划（绝不执行命令，供人工或特权助手审批执行）。"""
+    try:
+        ttl = max(0, min(int(ttl_seconds or 0), 86400))
+        p = int(port)
+    except (TypeError, ValueError):
+        ttl, p = 0, 0
+    return {
+        "executed": False,
+        "bind_host": str(bind_host or ""),
+        "port": p,
+        "ttl_seconds": ttl,
+        "open_commands": [
+            f"sudo iptables -I INPUT -p tcp --dport {p} -j ACCEPT",
+            f"sudo nft add rule inet filter input tcp dport {p} accept",
+        ],
+        "cleanup_commands": [
+            f"sudo iptables -D INPUT -p tcp --dport {p} -j ACCEPT",
+            f"sudo nft delete rule inet filter input tcp dport {p} accept",
+        ],
+        "note": "以上仅为只读计划，平台不会自动执行；临时放行后须在租约到期前手动移除规则并核对监听状态",
+    }
+
+
+def sweep_expired_listeners(now: datetime | None = None) -> dict[str, Any]:
+    """停止所有已超过租约到期时间的活跃监听器。"""
+    cur = now or datetime.now(timezone.utc)
+    with _LOCK:
+        expired = [
+            lid for lid, rec in _LISTENERS.items()
+            if rec.get("active") and _lease_expired(rec, cur)
+        ]
+    stopped: list[str] = []
+    for lid in expired:
+        res = stop_listener(lid)
+        if res.get("ok"):
+            stopped.append(lid)
+    return {"stopped": len(stopped), "listener_ids": stopped}
+
+
 def _serve(listener_id: str, rec: dict[str, Any]) -> None:
     sock: socket.socket = rec["sock"]
     while rec.get("active"):
         try:
             client, addr = sock.accept()
+        except socket.timeout:
+            if _lease_expired(rec):
+                break
+            continue
         except OSError:
             break
         remote_addr = f"{addr[0]}:{addr[1]}" if isinstance(addr, tuple) else str(addr)
@@ -301,6 +370,8 @@ def _serve(listener_id: str, rec: dict[str, Any]) -> None:
         threading.Thread(
             target=_session_reader, args=(session_id, conn_rec), daemon=True, name=f"riddle-c2s-{session_id}",
         ).start()
+    if rec.get("active") and _lease_expired(rec):
+        stop_listener(listener_id)
 
 
 def _session_reader(session_id: str, conn_rec: dict[str, Any]) -> None:
@@ -343,9 +414,10 @@ def start_listener(
     manual_endpoint: str = "",
     advertise_host: str = "",
     confirm: bool = False,
+    ttl_seconds: int = 0,
     db_path: str | None = None,
 ) -> dict[str, Any]:
-    """启动回连监听（需 confirm=True 人工确认）；返回解析后的回调地址。"""
+    """启动回连监听（需 confirm=True 人工确认）；可设 ttl_seconds 租约到期自动停止。"""
     mode = str(mode or "direct").strip().lower()
     if mode not in ("direct", "ssh", "manual"):
         return {"ok": False, "error": f"不支持的 mode: {mode}（可选 direct / ssh / manual）"}
@@ -355,6 +427,13 @@ def start_listener(
             "approval_required": True,
             "error": "开启回连监听属于平台能力边界变更，必须显式 confirm=true 确认后执行",
         }
+    try:
+        ttl = int(ttl_seconds or 0)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "ttl_seconds 必须为整数"}
+    if ttl < 0:
+        return {"ok": False, "error": "ttl_seconds 不能为负数"}
+    ttl = min(ttl, 86400)
     bind = str(bind_host or "127.0.0.1").strip() or "127.0.0.1"
     try:
         want_port = int(port or 0)
@@ -365,6 +444,8 @@ def start_listener(
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind((bind, want_port))
         sock.listen(8)
+        if ttl > 0:
+            sock.settimeout(1.0)
         bound_port = int(sock.getsockname()[1])
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": f"监听端口绑定失败: {exc}"}
@@ -378,6 +459,8 @@ def start_listener(
         return {"ok": False, "error": err}
 
     listener_id = uuid.uuid4().hex[:12]
+    now_dt = datetime.now(timezone.utc)
+    expires_at = (now_dt + timedelta(seconds=ttl)).isoformat() if ttl > 0 else ""
     rec: dict[str, Any] = {
         "id": listener_id,
         "sock": sock,
@@ -388,6 +471,8 @@ def start_listener(
         "bind": f"{bind}:{bound_port}",
         "callback_endpoint": endpoint,
         "created_at": _now_iso(),
+        "lease_seconds": ttl,
+        "expires_at": expires_at,
         "sessions": 0,
         "active": True,
         "db_path": db_path,
@@ -397,18 +482,23 @@ def start_listener(
     with _LOCK:
         _LISTENERS[listener_id] = rec
     thread.start()
-    return {
+    out: dict[str, Any] = {
         "ok": True,
         "listener_id": listener_id,
         "mode": mode,
         "bind": rec["bind"],
         "callback_endpoint": endpoint,
+        "lease_seconds": ttl,
+        "expires_at": expires_at,
         "guidance": (
             f"在目标上执行指向 {endpoint} 的回连命令（可用 payload_lab 生成载荷），"
             f"收到会话后用 GET /api/p4/c2/sessions?listener_id={listener_id} 查看并审批，"
             "再调用 /api/p4/c2/sessions/{id}/command 下发命令。"
         ),
     }
+    if not _is_loopback_host(bind):
+        out["firewall_plan"] = firewall_lease_plan(bind, bound_port, ttl)
+    return out
 
 
 def stop_listener(listener_id: str) -> dict[str, Any]:
@@ -435,17 +525,25 @@ def stop_listener(listener_id: str) -> dict[str, Any]:
 
 
 def listener_status() -> list[dict[str, Any]]:
+    sweep_expired_listeners()
+    now_dt = datetime.now(timezone.utc)
     with _LOCK:
         rows = list(_LISTENERS.values())
-    return [
-        {
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        exp = _parse_expires(r)
+        remaining = 0
+        if r.get("active") and exp is not None:
+            remaining = max(0, int((exp - now_dt).total_seconds()))
+        out.append({
             "listener_id": r["id"], "task_id": r.get("task_id", ""), "mode": r.get("mode", ""),
             "bind": r.get("bind", ""), "callback_endpoint": r.get("callback_endpoint", ""),
             "active": bool(r.get("active")), "sessions": int(r.get("sessions", 0)),
             "last_session_id": r.get("last_session_id", ""), "created_at": r.get("created_at", ""),
-        }
-        for r in rows
-    ]
+            "lease_seconds": int(r.get("lease_seconds", 0) or 0),
+            "expires_at": r.get("expires_at", ""), "remaining_seconds": remaining,
+        })
+    return out
 
 
 def _payload_templates(host: str, port: int) -> dict[str, str]:
