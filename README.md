@@ -176,10 +176,45 @@ npm --prefix frontend run dev
 | `RIDDLE_READ_TOKEN` / `RIDDLE_OBSERVER_TOKEN` | 可选，分别对应只读审核角色与脱敏观摩角色令牌 |
 | `RIDDLE_HOST_PORT` | Docker 映射宿主机端口，默认 `18800` |
 | `RIDDLE_RESTORE_ON_STARTUP` | 设为 `1` 时，服务重启后自动续跑未完成的运行中任务 |
+| `RIDDLE_SUBPROCESS_PROXY` / `RIDDLE_SUBPROXY_MITM` | 子进程记录代理总开关与 HTTPS MITM 解密捕获开关（默认开启 MITM，自动生成/复用本地 CA 并注入子进程信任环境；`RIDDLE_SUBPROXY_MITM=0` 回退 CONNECT 隧道） |
+| `RIDDLE_TLS_DIR` | TLS 材料目录（本地 MITM CA / 叶证书 / 自签服务证书，默认数据库同级 `tls/`） |
+| `RIDDLE_HTTP_TLS_VERIFY` / `RIDDLE_HTTP_CA_BUNDLE` | 原生 HTTP 客户端 TLS 校验策略：`off`（默认，兼容自签目标）/ `strict`（校验证书，可用自定义 CA bundle） |
+| `RIDDLE_INTERCEPT_TIMEOUT_SECONDS` / `RIDDLE_INTERCEPT_TIMEOUT_ACTION` | 人工审批队列超时收口（默认 6 小时到期，动作 `deny` 拒绝 / `allow` 放行） |
+| `RIDDLE_OPSEC_IDENTITY` / `RIDDLE_OPSEC_UA` | OPSEC 命令身份统一开关与统一 UA 覆盖 |
+| `RIDDLE_HONEYGUARD_MODE` | Honeyguard 反制模式：`block`（默认拦截高危执行模式）/ `audit`（仅告警） |
+| `RIDDLE_EVIDENCE_DIR` | 不可变证据 blob 存储目录（默认数据库同级 `evidence_blobs/`） |
+| `RIDDLE_SCOPE_AUTO_APPROVE` | 范围自主扩面三档策略：`off` / `covered` / `all` |
+| `RIDDLE_EGRESS_GUARD` | 子进程出网守卫：`auto`（Program Profile 存在时代理不可用即 fail-closed）/ `1` 强制开启 / `0` 关闭 |
 
 > **登录与三权分立说明**
 > - 未配置任何令牌时，本地可直接免密进入控制台（默认全权限）。
 > - 配置 `RIDDLE_API_TOKEN` 或在控制台设置页启用令牌后，访问将自动跳转登录页，按输入令牌赋予 `full`（全权限）、`readonly`（只读）或 `observer`（脱敏观摩）权限。
+
+---
+
+## TLS / CA 与 HTTPS MITM 抓包使用说明
+
+- **自动生成本地 CA**：首次启用子进程记录代理或访问 `GET /api/p2/tls/ca` 时，自动在 `RIDDLE_TLS_DIR`（默认数据库同级 `tls/`）生成 `ca.crt.pem` 与 `ca.key.pem`；子进程（curl / python / 扫描器）会自动注入 `SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE`、`CURL_CA_BUNDLE`、`NODE_EXTRA_CA_CERTS`、`GIT_SSL_CAINFO`。
+- **代理抓包流程**：`run_shell` / 后台作业在启用子进程代理或 Egress Guard 时注入 `HTTP_PROXY/HTTPS_PROXY` 指向本地记录代理；代理对 CONNECT 主机按需签发带 DNS/IP SAN 的短期叶证书并缓存 SSLContext，将 HTTPS 明文请求/响应写入 `fusion_traffic`（含被动敏感扫描与内容寻址 blob）。`RIDDLE_SUBPROXY_MITM=0` 时回退为 CONNECT 隧道（主机级守卫、不解密）。
+- **手动信任 CA**：从控制台「治理与配额 → TLS / CA」下载 `riddle-mitm-ca.pem`，或执行
+  ```bash
+  curl --cacert data/tls/ca.crt.pem -x http://127.0.0.1:<proxy_port> https://target.example.com/
+  ```
+- **轮换 CA**：`POST /api/p2/tls/ca/rotate` 需 `{"confirm": true}`；轮换后旧叶证书缓存清理，子进程需重新获取环境（重新启动任务或让代理注入新 CA）。
+- **自签服务证书**：`POST /api/p2/tls/self-signed`（`{"hostname": "riddle.example.com"}`）在 `tls/server/` 生成证书与私钥，供反向代理或内置 HTTPS 启动参数使用。
+- **浏览器抓包**：启用子进程代理 / Egress Guard 时，Playwright 经本地 MITM 代理出网并忽略自签证书，流量同样落入实证流量库。
+- **原生 HTTP 客户端校验**：`RIDDLE_HTTP_TLS_VERIFY=strict` 或 Program Profile `tls_verify=true` 可开启证书校验；`ca_bundle` / `RIDDLE_HTTP_CA_BUNDLE` 可指定自建 CA。
+
+### 新增管理与取证 API 清单
+
+| 模块 | 接口 |
+|---|---|
+| TLS / CA | `GET /api/p2/tls/ca` · `GET /api/p2/tls/ca.pem` · `POST /api/p2/tls/ca/rotate` · `POST /api/p2/tls/self-signed` |
+| 流量检索 | `GET /api/fusion/traffic/search?q=&task_id=&limit=`（FTS5 trigram，短词 LIKE 兜底） |
+| 审批复核 | `GET /api/fusion/intercept/review/{item_id}` · `GET /api/fusion/intercept/trace` · `POST /api/fusion/intercept/sweep` |
+| 监听租约 | `POST /api/p4/c2/listener/start`（支持 `ttl_seconds`）· `POST /api/p4/c2/listener/sweep` · `POST /api/p4/c2/listener/firewall-plan` |
+| 治理与资源 | `GET /api/p2/resource` · `GET /api/p2/traffic/idscan` · `GET /api/p2/evidence/blob/{sha256}` · `GET|POST|DELETE /api/p2/llm/quotas`（支持 `profile`）· `GET /api/p2/llm/records?profile=` |
+| 情报流 | `GET /api/fusion/intel/recent?sort=risk|epss|cvss|recent&kev_only=&min_epss=` · `POST /api/fusion/intel/sync` · `POST /api/fusion/intel/match` |
 
 ---
 
