@@ -3,6 +3,7 @@
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
+import { useTChildren } from "@/lib/i18n"
 
 function Table({ className, ...props }: React.ComponentProps<"table">) {
   return (
@@ -65,7 +66,8 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   )
 }
 
-function TableHead({ className, ...props }: React.ComponentProps<"th">) {
+function TableHead({ className, children, ...props }: React.ComponentProps<"th">) {
+  const tr = useTChildren()
   return (
     <th
       data-slot="table-head"
@@ -74,11 +76,14 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
         className
       )}
       {...props}
-    />
+    >
+      {tr(children)}
+    </th>
   )
 }
 
-function TableCell({ className, ...props }: React.ComponentProps<"td">) {
+function TableCell({ className, children, ...props }: React.ComponentProps<"td">) {
+  const tr = useTChildren()
   return (
     <td
       data-slot="table-cell"
@@ -87,7 +92,9 @@ function TableCell({ className, ...props }: React.ComponentProps<"td">) {
         className
       )}
       {...props}
-    />
+    >
+      {tr(children)}
+    </td>
   )
 }
 

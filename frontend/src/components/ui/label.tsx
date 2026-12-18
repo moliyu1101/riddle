@@ -4,11 +4,14 @@ import * as React from "react"
 import { Label as LabelPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
+import { useTChildren } from "@/lib/i18n"
 
 function Label({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof LabelPrimitive.Root>) {
+  const tr = useTChildren()
   return (
     <LabelPrimitive.Root
       data-slot="label"
@@ -17,7 +20,9 @@ function Label({
         className
       )}
       {...props}
-    />
+    >
+      {tr(children)}
+    </LabelPrimitive.Root>
   )
 }
 

@@ -4,6 +4,7 @@ import * as React from "react"
 import { Dialog as SheetPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
+import { useTChildren } from "@/lib/i18n"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
 
@@ -108,8 +109,10 @@ function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
 
 function SheetTitle({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Title>) {
+  const tr = useTChildren()
   return (
     <SheetPrimitive.Title
       data-slot="sheet-title"
@@ -118,20 +121,26 @@ function SheetTitle({
         className
       )}
       {...props}
-    />
+    >
+      {tr(children)}
+    </SheetPrimitive.Title>
   )
 }
 
 function SheetDescription({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Description>) {
+  const tr = useTChildren()
   return (
     <SheetPrimitive.Description
       data-slot="sheet-description"
       className={cn("text-sm text-muted-foreground", className)}
       {...props}
-    />
+    >
+      {tr(children)}
+    </SheetPrimitive.Description>
   )
 }
 

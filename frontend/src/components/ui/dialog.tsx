@@ -4,6 +4,7 @@ import * as React from "react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { cn, radixOverlayWasOpenAtPointerDown } from "@/lib/utils"
+import { useTChildren } from "@/lib/i18n"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
 
@@ -137,8 +138,10 @@ function DialogFooter({
 
 function DialogTitle({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Title>) {
+  const tr = useTChildren()
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
@@ -147,14 +150,18 @@ function DialogTitle({
         className
       )}
       {...props}
-    />
+    >
+      {tr(children)}
+    </DialogPrimitive.Title>
   )
 }
 
 function DialogDescription({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Description>) {
+  const tr = useTChildren()
   return (
     <DialogPrimitive.Description
       data-slot="dialog-description"
@@ -163,7 +170,9 @@ function DialogDescription({
         className
       )}
       {...props}
-    />
+    >
+      {tr(children)}
+    </DialogPrimitive.Description>
   )
 }
 

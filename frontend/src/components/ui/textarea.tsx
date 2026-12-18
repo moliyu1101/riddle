@@ -1,11 +1,17 @@
+"use client"
+
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
+import { useT } from "@/lib/i18n"
 
-function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
+function Textarea({ className, placeholder, ...props }: React.ComponentProps<"textarea">) {
+  const t = useT()
+  const trPlaceholder = typeof placeholder === "string" ? t(placeholder) : placeholder
   return (
     <textarea
       data-slot="textarea"
+      placeholder={trPlaceholder}
       className={cn(
         // field-sizing-content auto-grows the textarea to its content; cap the
         // growth (and scroll past it) so a large paste can't blow a dialog past the

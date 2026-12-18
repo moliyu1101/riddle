@@ -5,6 +5,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { Tabs as TabsPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
+import { useTChildren } from "@/lib/i18n"
 
 function Tabs({
   className,
@@ -57,8 +58,10 @@ function TabsList({
 
 function TabsTrigger({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof TabsPrimitive.Trigger>) {
+  const tr = useTChildren()
   return (
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
@@ -70,7 +73,9 @@ function TabsTrigger({
         className
       )}
       {...props}
-    />
+    >
+      {tr(children)}
+    </TabsPrimitive.Trigger>
   )
 }
 
