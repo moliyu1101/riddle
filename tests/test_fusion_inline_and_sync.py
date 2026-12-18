@@ -91,7 +91,8 @@ class FusionConfigAndSchedulerTest(unittest.IsolatedAsyncioTestCase):
             rows = (await s.execute(select(Intel).where(Intel.kind == vulnintel.INTEL_KIND))).scalars().all()
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0].hit_count, 2)
-        self.assertEqual(len(calls), 4)
+        # 每次同步：NVD + KEV + EPSS 共 3 次请求，两次同步共 6 次
+        self.assertEqual(len(calls), 6)
 
     async def test_periodic_intel_sync_runs_when_enabled_and_stops_when_cancelled(self):
         loop = asyncio.get_running_loop()

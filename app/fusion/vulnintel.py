@@ -30,6 +30,8 @@ INTEL_KIND = "cve_feed"
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 GHSA_URL = "https://api.github.com/advisories"
+EPSS_URL = "https://api.first.org/data/v1/epss"
+EPSS_FASTLANE_THRESHOLD = 0.5
 
 Fetcher = Callable[[str, dict, dict], dict]
 
@@ -198,6 +200,8 @@ def parse_nvd(payload: dict) -> list[dict]:
             "products": sorted(products)[:12],
             "version_ranges": version_ranges[:16],
             "kev": False,
+            "epss": 0.0,
+            "epss_percentile": 0.0,
         })
     return out
 
@@ -237,6 +241,8 @@ def parse_ghsa(payload: dict | list) -> list[dict]:
             "products": sorted(products)[:12],
             "version_ranges": version_ranges[:16],
             "kev": False,
+            "epss": 0.0,
+            "epss_percentile": 0.0,
         })
     return out
 
@@ -257,8 +263,54 @@ def parse_kev(payload: dict) -> list[dict]:
             "products": [str(row.get("vendorProject") or ""), str(row.get("product") or "")],
             "version_ranges": [],
             "kev": True,
+            "epss": 0.0,
+            "epss_percentile": 0.0,
         })
     return out
+
+
+def parse_epss(payload: dict) -> list[dict]:
+    """解析 FIRST EPSS JSON（data[].cve/epss/percentile），归一化到 0..1。"""
+    out: list[dict] = []
+    rows = (payload or {}).get("data") if isinstance(payload, dict) else None
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        cid = str(row.get("cve") or "").strip().upper()
+        if not cid:
+            continue
+        try:
+            epss = max(0.0, min(1.0, float(row.get("epss") or 0.0)))
+        except (TypeError, ValueError):
+            epss = 0.0
+        try:
+            pct = max(0.0, min(1.0, float(row.get("percentile") or 0.0)))
+        except (TypeError, ValueError):
+            pct = 0.0
+        out.append({"cve_id": cid, "epss": epss, "epss_percentile": pct})
+    return out
+
+
+def apply_epss(entries: list[dict], epss_rows: list[dict]) -> int:
+    """把 EPSS 行按 CVE 编号合并进已有条目（大小写不敏感），返回命中条目数。"""
+    epss_map: dict[str, tuple[float, float]] = {}
+    for row in epss_rows or []:
+        cid = str((row or {}).get("cve_id") or "").strip().upper()
+        if not cid:
+            continue
+        epss_map[cid] = (float(row.get("epss") or 0.0), float(row.get("epss_percentile") or 0.0))
+    if not epss_map:
+        return 0
+    hit = 0
+    for e in entries or []:
+        cid = str(e.get("cve_id") or "").strip().upper()
+        if cid not in epss_map:
+            continue
+        epss, pct = epss_map[cid]
+        e["epss"] = max(float(e.get("epss") or 0.0), epss)
+        e["epss_percentile"] = max(float(e.get("epss_percentile") or 0.0), pct)
+        hit += 1
+    return hit
 
 
 def dedup_entries(entries: list[dict]) -> list[dict]:
@@ -273,11 +325,17 @@ def dedup_entries(entries: list[dict]) -> list[dict]:
                 **e,
                 "products": list(e.get("products") or []),
                 "version_ranges": list(e.get("version_ranges") or []),
+                "epss": float(e.get("epss") or 0.0),
+                "epss_percentile": float(e.get("epss_percentile") or 0.0),
             }
             continue
         cur = merged[cid]
         cur["kev"] = bool(cur.get("kev")) or bool(e.get("kev"))
         cur["cvss"] = max(float(cur.get("cvss") or 0), float(e.get("cvss") or 0))
+        cur["epss"] = max(float(cur.get("epss") or 0), float(e.get("epss") or 0))
+        cur["epss_percentile"] = max(
+            float(cur.get("epss_percentile") or 0), float(e.get("epss_percentile") or 0)
+        )
         cur["products"] = sorted(set(cur["products"]) | set(e.get("products") or []))[:16]
         existing_ranges = list(cur.get("version_ranges") or [])
         for r in e.get("version_ranges") or []:
@@ -290,9 +348,15 @@ def dedup_entries(entries: list[dict]) -> list[dict]:
 
 
 def fastlane(entries: list[dict], cfg=None) -> list[dict]:
-    """近期高危快通道：CVSS ≥ 阈值或 KEV 在野利用。"""
+    """近期高危快通道：CVSS ≥ 阈值、KEV 在野利用或 EPSS 高利用概率。"""
     cfg = cfg or load_config()
-    return [e for e in entries if e.get("kev") or float(e.get("cvss") or 0) >= cfg.intel_fastlane_cvss]
+    threshold = float(getattr(cfg, "intel_fastlane_cvss", 9.0) or 9.0)
+    return [
+        e for e in entries
+        if e.get("kev")
+        or float(e.get("cvss") or 0) >= threshold
+        or float(e.get("epss") or 0) >= EPSS_FASTLANE_THRESHOLD
+    ]
 
 
 def build_intel_rows(entries: list[dict]) -> list[dict]:
@@ -313,6 +377,8 @@ def build_intel_rows(entries: list[dict]) -> list[dict]:
                 "cvss": float(e.get("cvss") or 0),
                 "published": e.get("published", ""),
                 "kev": bool(e.get("kev")),
+                "epss": float(e.get("epss") or 0),
+                "epss_percentile": float(e.get("epss_percentile") or 0),
                 "products": products,
                 "version_ranges": list(e.get("version_ranges") or [])[:16],
             },
@@ -356,11 +422,17 @@ def match_fingerprint(
             "cve_id": e.get("cve_id"),
             "cvss": float(e.get("cvss") or 0),
             "kev": bool(e.get("kev")),
+            "epss": float(e.get("epss") or 0),
+            "epss_percentile": float(e.get("epss_percentile") or 0),
             "matched": hit[:5],
             "detected_version": detected_ver,
             "version_in_range": vir,
             "summary": e.get("summary", "")[:200],
         })
+    hints.sort(
+        key=lambda h: (1 if h.get("kev") else 0, float(h.get("epss") or 0), float(h.get("cvss") or 0)),
+        reverse=True,
+    )
     return hints[:20]
 
 
@@ -385,18 +457,20 @@ def sync(
     *,
     include_kev: bool = True,
     include_ghsa: bool = False,
+    include_epss: bool = True,
     max_pages: int = 5,
     page_size: int = 500,
 ) -> dict:
     """执行一次时间流同步。
 
-    NVD 2.0 按 ``startIndex`` 分页翻页（最多 ``max_pages`` 页，防失控）；KEV 默认拉取；
+    NVD 2.0 按 ``startIndex`` 分页翻页（最多 ``max_pages`` 页，防失控）；KEV/EPSS 默认拉取；
     GHSA 可按需开启（``include_ghsa=True``）。返回归一化条目、快通道与可入库行，由 API 负责落库。
     """
     cfg = cfg or load_config()
     if not cfg.intel_sync_enabled:
         return {"ok": False, "error": "情报同步未启用（FUSION_INTEL_SYNC）", "entries": []}
     fetch = fetcher or default_fetcher
+    using_default = fetcher is None
     headers = {"User-Agent": "riddle-fusion/1.0"}
     if cfg.nvd_api_key:
         headers["apiKey"] = cfg.nvd_api_key
@@ -426,6 +500,8 @@ def sync(
             start_index += len(batch)
             if len(batch) < size or (total_results and start_index >= total_results):
                 break
+            if using_default:
+                time.sleep(0.7 if cfg.nvd_api_key else 6.5)
     except Exception as exc:
         errors.append(f"NVD 同步失败: {type(exc).__name__}: {exc}")
     if include_kev:
@@ -441,12 +517,20 @@ def sync(
         except Exception as exc:
             errors.append(f"GHSA 同步失败: {type(exc).__name__}: {exc}")
     merged = dedup_entries(entries)
+    epss_count = 0
+    if include_epss:
+        try:
+            epss_rows = parse_epss(fetch(EPSS_URL, {}, headers))
+            epss_count = apply_epss(merged, epss_rows)
+        except Exception as exc:
+            errors.append(f"EPSS 同步失败: {type(exc).__name__}: {exc}")
     return {
         "ok": not errors or bool(merged),
         "source_count": len(entries),
         "entry_count": len(merged),
         "nvd_pages": pages,
         "nvd_total_results": total_results,
+        "epss_matched": epss_count,
         "fastlane_count": len(fastlane(merged, cfg)),
         "entries": merged[:200],
         "fastlane": fastlane(merged, cfg)[:50],
@@ -463,6 +547,7 @@ async def sync_and_store(
     cfg=None,
     include_kev: bool = True,
     include_ghsa: bool = False,
+    include_epss: bool = True,
     max_pages: int = 5,
 ) -> dict:
     """执行时间流同步并按 dedup_hash 幂等写入 Intel 表。API 与后台定时共用的单一实现。"""
@@ -470,7 +555,8 @@ async def sync_and_store(
     from app.db.models import Intel
 
     result = await asyncio.to_thread(
-        sync, fetcher=fetcher, cfg=cfg, include_kev=include_kev, include_ghsa=include_ghsa, max_pages=max_pages,
+        sync, fetcher=fetcher, cfg=cfg, include_kev=include_kev, include_ghsa=include_ghsa,
+        include_epss=include_epss, max_pages=max_pages,
     )
     rows = result.get("rows") or []
     if not rows:
