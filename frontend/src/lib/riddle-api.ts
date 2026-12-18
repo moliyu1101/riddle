@@ -1002,6 +1002,8 @@ export interface CveFeedItem {
   cve_id: string;
   cvss: number;
   kev: boolean;
+  epss?: number;
+  epss_percentile?: number;
   products: string[];
   match_key: string;
   summary: string;
@@ -1511,7 +1513,16 @@ export const riddleApi = {
       timeline: InterceptItem[];
     }>(`/fusion/intercept/trace?${qs.toString()}`);
   },
-  getRecentCves: (limit = 50) => riddleFetch<{ items: CveFeedItem[] }>(`/fusion/intel/recent?limit=${limit}`),
+  getRecentCves: (
+    limit = 50,
+    params: { sort?: string; kev_only?: boolean; min_epss?: number } = {},
+  ) => {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (params.sort) qs.set("sort", params.sort);
+    if (params.kev_only) qs.set("kev_only", "true");
+    if (params.min_epss && params.min_epss > 0) qs.set("min_epss", String(params.min_epss));
+    return riddleFetch<{ items: CveFeedItem[]; total?: number; sort?: string }>(`/fusion/intel/recent?${qs.toString()}`);
+  },
   syncCves: () => riddleFetch<Record<string, unknown>>("/fusion/intel/sync", { method: "POST" }),
   matchCveTechnologies: (technologies: string[], include_unaffected = false) =>
     riddleFetch<{ count: number; hints: Array<Record<string, unknown>> }>("/fusion/intel/match", {

@@ -258,19 +258,44 @@ async def suggest_goals_api(req: GoalSuggestReq, session: AsyncSession = Depends
 
 
 @router.get("/intel/recent")
-async def intel_recent(limit: int = Query(50, ge=1, le=200), session: AsyncSession = Depends(get_session)):
+async def intel_recent(
+    limit: int = Query(50, ge=1, le=200),
+    sort: str = "recent",
+    kev_only: bool = False,
+    min_epss: float = Query(0.0, ge=0.0, le=1.0),
+    session: AsyncSession = Depends(get_session),
+):
     rows = (await session.execute(
-        select(Intel).where(Intel.kind == vulnintel.INTEL_KIND).order_by(Intel.last_seen.desc()).limit(limit)
+        select(Intel).where(Intel.kind == vulnintel.INTEL_KIND).order_by(Intel.last_seen.desc()).limit(500)
     )).scalars().all()
-    return {"items": [{
-        "cve_id": (r.payload or {}).get("cve_id", ""),
-        "cvss": (r.payload or {}).get("cvss", 0),
-        "kev": (r.payload or {}).get("kev", False),
-        "products": (r.payload or {}).get("products", []),
-        "match_key": r.match_key,
-        "summary": r.summary,
-        "last_seen": to_cst_iso(r.last_seen),
-    } for r in rows]}
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        payload = r.payload or {}
+        items.append({
+            "cve_id": payload.get("cve_id", ""),
+            "cvss": payload.get("cvss", 0),
+            "kev": bool(payload.get("kev", False)),
+            "epss": float(payload.get("epss") or 0.0),
+            "epss_percentile": float(payload.get("epss_percentile") or 0.0),
+            "products": payload.get("products", []),
+            "match_key": r.match_key,
+            "summary": r.summary,
+            "last_seen": to_cst_iso(r.last_seen),
+        })
+    if kev_only:
+        items = [it for it in items if it["kev"]]
+    if min_epss > 0:
+        items = [it for it in items if float(it.get("epss") or 0) >= min_epss]
+    sort_key = str(sort or "recent").strip().lower()
+    if sort_key == "risk":
+        items.sort(key=lambda it: (1 if it["kev"] else 0, float(it["epss"] or 0), float(it["cvss"] or 0)), reverse=True)
+    elif sort_key == "epss":
+        items.sort(key=lambda it: (float(it["epss"] or 0), float(it["cvss"] or 0)), reverse=True)
+    elif sort_key == "cvss":
+        items.sort(key=lambda it: (float(it["cvss"] or 0), float(it["epss"] or 0)), reverse=True)
+    else:
+        sort_key = "recent"
+    return {"items": items[:limit], "total": len(items), "sort": sort_key}
 
 
 @router.post("/intel/sync")
@@ -289,6 +314,8 @@ async def intel_match(req: IntelMatchReq, session: AsyncSession = Depends(get_se
         "cve_id": (r.payload or {}).get("cve_id", ""),
         "cvss": (r.payload or {}).get("cvss", 0),
         "kev": (r.payload or {}).get("kev", False),
+        "epss": (r.payload or {}).get("epss", 0.0),
+        "epss_percentile": (r.payload or {}).get("epss_percentile", 0.0),
         "products": (r.payload or {}).get("products", []) + [r.match_key or ""],
         "version_ranges": (r.payload or {}).get("version_ranges", []),
         "summary": r.summary or "",

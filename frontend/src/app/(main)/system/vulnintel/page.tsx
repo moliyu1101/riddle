@@ -39,6 +39,9 @@ export default function VulnIntelPage() {
   // Tab 2: CVE / KEV Feed
   const [cves, setCves] = React.useState<CveFeedItem[]>([]);
   const [syncingCve, setSyncingCve] = React.useState(false);
+  const [cveSort, setCveSort] = React.useState("risk");
+  const [cveKevOnly, setCveKevOnly] = React.useState(false);
+  const [cveMinEpss, setCveMinEpss] = React.useState("0");
 
   // Tab 3: Semantic Version Range Match
   const [techInput, setTechInput] = React.useState("Apache Shiro 1.7.0\nSpring Boot 2.6.3\nNginx 1.20.1");
@@ -69,12 +72,16 @@ export default function VulnIntelPage() {
 
   const loadCves = React.useCallback(async () => {
     try {
-      const res = await riddleApi.getRecentCves(100);
+      const res = await riddleApi.getRecentCves(200, {
+        sort: cveSort,
+        kev_only: cveKevOnly,
+        min_epss: Number(cveMinEpss || 0),
+      });
       setCves(res.items ?? []);
     } catch (err) {
       toast.error(`加载 CVE 失败：${err instanceof Error ? err.message : String(err)}`);
     }
-  }, []);
+  }, [cveSort, cveKevOnly, cveMinEpss]);
 
   React.useEffect(() => {
     void loadIntel();
@@ -312,14 +319,43 @@ export default function VulnIntelPage() {
 
         {/* Tab 2: CVE / KEV Feed */}
         <TabsContent value="cve" className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted-foreground">
-              直接对接 NVD & CISA KEV 实时漏洞流，高 CVSS 漏洞自动走快车道注入 Worker 探索提示词。
+              对接 NVD / CISA KEV / FIRST EPSS 漏洞流；按 KEV &gt; EPSS &gt; CVSS 综合风险排序与筛选，高利用概率漏洞自动走快车道注入 Worker 探索提示词。
             </p>
             <Button size="sm" disabled={syncingCve} onClick={() => void handleSyncCves()}>
               <RefreshCw className={`mr-1.5 size-3.5 ${syncingCve ? "animate-spin" : ""}`} />
-              {syncingCve ? "正在同步 NVD / KEV…" : "立即同步最新 CVE / KEV"}
+              {syncingCve ? "正在同步 NVD / KEV / EPSS…" : "立即同步最新 CVE / KEV / EPSS"}
             </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={cveSort} onValueChange={setCveSort}>
+              <SelectTrigger className="w-[190px] text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="risk">综合风险（KEV &gt; EPSS &gt; CVSS）</SelectItem>
+                <SelectItem value="epss">EPSS 利用概率降序</SelectItem>
+                <SelectItem value="cvss">CVSS 分数降序</SelectItem>
+                <SelectItem value="recent">最近同步</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={cveMinEpss} onValueChange={setCveMinEpss}>
+              <SelectTrigger className="w-[170px] text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="0">EPSS 不限</SelectItem>
+                <SelectItem value="0.1">EPSS ≥ 10%</SelectItem>
+                <SelectItem value="0.5">EPSS ≥ 50%</SelectItem>
+                <SelectItem value="0.8">EPSS ≥ 80%</SelectItem>
+              </SelectContent>
+            </Select>
+            <label className="flex cursor-pointer items-center gap-2 text-xs">
+              <Checkbox checked={cveKevOnly} onCheckedChange={(v) => setCveKevOnly(Boolean(v))} />
+              <span>仅看 KEV 在野利用（{cves.filter((c) => c.kev).length}）</span>
+            </label>
+            <span className="text-xs text-muted-foreground">共 {cves.length} 条</span>
           </div>
           <Card>
             <CardContent className="p-0">
@@ -328,6 +364,7 @@ export default function VulnIntelPage() {
                   <TableRow>
                     <TableHead>CVE ID / KEV</TableHead>
                     <TableHead>CVSS</TableHead>
+                    <TableHead>EPSS</TableHead>
                     <TableHead>关联产品 / 组件</TableHead>
                     <TableHead>摘要描述</TableHead>
                   </TableRow>
@@ -335,38 +372,53 @@ export default function VulnIntelPage() {
                 <TableBody>
                   {cves.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={4} className="h-24 text-center text-sm text-muted-foreground">
-                        暂无已同步的 CVE / KEV 记录，请点击右上角立即同步。
+                      <TableCell colSpan={5} className="h-24 text-center text-sm text-muted-foreground">
+                        当前筛选条件下暂无 CVE / KEV 记录，可调整筛选或点击右上角立即同步。
                       </TableCell>
                     </TableRow>
                   ) : (
-                    cves.map((c) => (
-                      <TableRow key={c.cve_id || c.match_key}>
-                        <TableCell className="font-mono text-xs font-semibold whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
-                            <span>{c.cve_id || c.match_key}</span>
-                            {c.kev ? (
-                              <Badge variant="destructive" className="text-[11px]">
-                                <Flame className="mr-0.5 size-3" /> KEV
-                              </Badge>
-                            ) : null}
-                          </div>
-                        </TableCell>
-                        <TableCell className="tabular-nums text-xs font-medium">
-                          {Number(c.cvss ?? 0).toFixed(1)}
-                        </TableCell>
-                        <TableCell className="max-w-[200px] text-xs">
-                          <div className="flex flex-wrap gap-1">
-                            {(c.products ?? []).slice(0, 4).map((p) => (
-                              <Badge key={p} variant="outline" className="text-[11px]">
-                                {p}
-                              </Badge>
-                            ))}
-                          </div>
-                        </TableCell>
-                        <TableCell className="max-w-[420px] text-xs text-muted-foreground">{c.summary}</TableCell>
-                      </TableRow>
-                    ))
+                    cves.map((c) => {
+                      const epss = Number(c.epss ?? 0);
+                      return (
+                        <TableRow key={c.cve_id || c.match_key}>
+                          <TableCell className="font-mono text-xs font-semibold whitespace-nowrap">
+                            <div className="flex items-center gap-1.5">
+                              <span>{c.cve_id || c.match_key}</span>
+                              {c.kev ? (
+                                <Badge variant="destructive" className="text-[11px]">
+                                  <Flame className="mr-0.5 size-3" /> KEV
+                                </Badge>
+                              ) : null}
+                            </div>
+                          </TableCell>
+                          <TableCell className="tabular-nums text-xs font-medium">
+                            {Number(c.cvss ?? 0).toFixed(1)}
+                          </TableCell>
+                          <TableCell className="tabular-nums text-xs">
+                            <div className="flex items-center gap-1.5">
+                              <span className={epss >= 0.5 ? "font-semibold text-destructive" : ""}>
+                                {(epss * 100).toFixed(1)}%
+                              </span>
+                              {c.epss_percentile ? (
+                                <span className="text-[10px] text-muted-foreground">
+                                  P{(Number(c.epss_percentile) * 100).toFixed(0)}
+                                </span>
+                              ) : null}
+                            </div>
+                          </TableCell>
+                          <TableCell className="max-w-[200px] text-xs">
+                            <div className="flex flex-wrap gap-1">
+                              {(c.products ?? []).slice(0, 4).map((p) => (
+                                <Badge key={p} variant="outline" className="text-[11px]">
+                                  {p}
+                                </Badge>
+                              ))}
+                            </div>
+                          </TableCell>
+                          <TableCell className="max-w-[420px] text-xs text-muted-foreground">{c.summary}</TableCell>
+                        </TableRow>
+                      );
+                    })
                   )}
                 </TableBody>
               </Table>
@@ -415,13 +467,23 @@ export default function VulnIntelPage() {
                     <div className="flex flex-wrap items-center gap-2 font-medium">
                       <span className="font-mono">{String(h.cve_id ?? "")}</span>
                       <Badge variant="outline">CVSS {String(h.cvss ?? 0)}</Badge>
-                      {h.affected === false ? (
-                        <Badge variant="secondary">不受此区间影响</Badge>
-                      ) : (
+                      <Badge variant="outline">EPSS {((Number(h.epss ?? 0)) * 100).toFixed(1)}%</Badge>
+                      {h.kev ? <Badge variant="destructive">KEV</Badge> : null}
+                      {String(h.version_in_range ?? "") === "affected" ? (
                         <Badge variant="default">命中受影响区间</Badge>
-                      )}
+                      ) : String(h.version_in_range ?? "") === "unaffected" ? (
+                        <Badge variant="secondary">不受此区间影响</Badge>
+                      ) : String(h.version_in_range ?? "") === "unknown" ? (
+                        <Badge variant="outline">版本未知（不代表安全）</Badge>
+                      ) : null}
                     </div>
-                    <p className="text-muted-foreground">{String(h.reason ?? h.summary ?? JSON.stringify(h))}</p>
+                    <p className="text-muted-foreground">
+                      {String(
+                        h.summary ??
+                        h.reason ??
+                        (Array.isArray(h.matched) ? `匹配产品：${h.matched.join(", ")}` : JSON.stringify(h)),
+                      )}
+                    </p>
                   </CardContent>
                 </Card>
               ))}
