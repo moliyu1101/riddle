@@ -19,6 +19,8 @@ jobs:
           pip install -r requirements.txt -r requirements-dev.txt
       - name: Compile check
         run: python -m compileall -q app tests
+      - name: i18n dictionary check
+        run: python scripts/i18n_check.py
       - name: Test suite
         run: python -m pytest -q
 

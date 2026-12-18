@@ -33,7 +33,7 @@ def _extract_dict_blocks(i18n_text: str) -> dict[str, dict[str, set[str]]]:
     blocks: dict[str, dict[str, set[str]]] = {}
     for m in re.finditer(r"const\s+(\w+)\s*(?::[^=]+)?=\s*\{", i18n_text):
         name = m.group(1)
-        if name not in ("DICT", "PAGE_I18N", "EXTRA_I18N", "CORE_I18N"):
+        if name not in ("DICT", "PAGE_I18N", "EXTRA_I18N", "CORE_I18N", "BIZ_I18N"):
             continue
         start = m.end() - 1
         depth = 0
