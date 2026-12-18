@@ -188,7 +188,7 @@ class Worker:
         self.on_event(kind, data)
 
     def _route_binding(self) -> dict[str, Any]:
-        route = (self.target_meta or {}).get("playbook_route") or {}
+        route = (getattr(self, "target_meta", None) or {}).get("playbook_route") or {}
         if not isinstance(route, dict) or not route.get("route_id"):
             return {}
         binding = route.get("binding")
@@ -204,7 +204,7 @@ class Worker:
     def _initial_js_tool_enabled(self) -> bool:
         if worker_config.js_tool_always_on:
             return True
-        meta = self.target_meta or {}
+        meta = getattr(self, "target_meta", None) or {}
         if (meta.get("site_collab_route") or {}).get("js_first"):
             return True
         try:
@@ -596,7 +596,7 @@ class Worker:
         except Exception:
             pass
         try:
-            route_obj = (self.target_meta or {}).get("playbook_route") or {}
+            route_obj = (getattr(self, "target_meta", None) or {}).get("playbook_route") or {}
             if isinstance(route_obj, dict) and route_obj.get("route_id"):
                 from app.agents.playbook_router import render_route_binding_block
 
