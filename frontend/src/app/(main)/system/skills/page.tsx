@@ -61,6 +61,7 @@ import {
   riddleApi,
 } from "@/lib/riddle-api";
 import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n";
 
 function fmtTime(ts?: string): string {
   if (!ts) return "从未调用";
@@ -299,6 +300,7 @@ const KB_CATEGORY_LABELS: Record<string, string> = {
 };
 
 export default function SkillsAndKnowledgePage() {
+  const t = useT();
   const uploadRef = React.useRef<HTMLInputElement>(null);
   const inlineRef = React.useRef<HTMLInputElement>(null);
   const cancelInlineRef = React.useRef(false);
@@ -781,8 +783,8 @@ export default function SkillsAndKnowledgePage() {
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-semibold text-xl tracking-tight">Skill</h1>
-          <p className="text-muted-foreground text-sm">多文件技能库与蒸馏知识库 · 按 Agent 授权可见</p>
+          <h1 className="font-semibold text-xl tracking-tight">{t("Skill")}</h1>
+          <p className="text-muted-foreground text-sm">{t("多文件技能库与蒸馏知识库 · 按 Agent 授权可见")}</p>
         </div>
 
         {missing.length > 0 ? (

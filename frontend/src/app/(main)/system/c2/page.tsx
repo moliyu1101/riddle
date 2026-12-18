@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { riddleFetch } from "@/lib/riddle-api";
+import { useT } from "@/lib/i18n";
 
 type ListenerItem = {
   listener_id: string;
@@ -58,6 +59,7 @@ type PayloadResult = {
 };
 
 export default function C2LabPage() {
+  const t = useT();
   const [listeners, setListeners] = React.useState<ListenerItem[]>([]);
   const [sessions, setSessions] = React.useState<SessionItem[]>([]);
   const [queue, setQueue] = React.useState<NotifyQueueItem[]>([]);
@@ -223,9 +225,9 @@ export default function C2LabPage() {
     <div className="flex h-full flex-col gap-4 overflow-auto p-4 md:p-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold">C2 实验台与通知队列</h1>
+          <h1 className="text-xl font-semibold">{t("C2 实验台与通知队列")}</h1>
           <p className="text-sm text-muted-foreground">
-            回连监听（direct / ssh / manual）· Payload Lab · 会话审批与命令台 · 通知队列（仅限授权测试）
+            {t("回连监听（direct / ssh / manual）· Payload Lab · 会话审批与命令台 · 通知队列（仅限授权测试）")}
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={loading}>

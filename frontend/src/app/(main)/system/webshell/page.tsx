@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { riddleFetch } from "@/lib/riddle-api";
+import { useT } from "@/lib/i18n";
 
 type WebshellItem = {
   id: string;
@@ -25,6 +26,7 @@ type WebshellItem = {
 };
 
 export default function WebshellPage() {
+  const t = useT();
   const [items, setItems] = React.useState<WebshellItem[]>([]);
   const [loading, setLoading] = React.useState(false);
   const [url, setUrl] = React.useState("");
@@ -140,8 +142,8 @@ export default function WebshellPage() {
     <div className="flex h-full flex-col gap-4 overflow-auto p-4 md:p-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold">Webshell 台账</h1>
-          <p className="text-sm text-muted-foreground">口令加密落库 · 连通性测试 · confirm 门控命令执行（仅限授权目标）</p>
+          <h1 className="text-xl font-semibold">{t("Webshell 台账")}</h1>
+          <p className="text-sm text-muted-foreground">{t("口令加密落库 · 连通性测试 · confirm 门控命令执行（仅限授权目标）")}</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
           {loading ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />} 刷新

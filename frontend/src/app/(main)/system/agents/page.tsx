@@ -55,6 +55,7 @@ import {
   riddleApi,
 } from "@/lib/riddle-api";
 import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n";
 
 const EFFORT_LABELS: Record<string, string> = {
   "": "跟随默认",
@@ -167,6 +168,7 @@ function AgentGridCard({
 }
 
 export default function AgentsAssemblyPage() {
+  const t = useT();
   const [agents, setAgents] = React.useState<AgentProfileItem[]>([]);
   const [skills, setSkills] = React.useState<SkillPackageItem[]>([]);
   const [mcpServers, setMcpServers] = React.useState<MCPServerItem[]>([]);
@@ -335,9 +337,9 @@ export default function AgentsAssemblyPage() {
     <div className="flex flex-1 flex-col gap-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="font-semibold text-xl tracking-tight">Agent</h1>
+          <h1 className="font-semibold text-xl tracking-tight">{t("Agent")}</h1>
           <p className="text-muted-foreground text-sm">
-            内置智能体的提示词/资源绑定，以及自定义会话智能体的创建与管理
+            {t("内置智能体的提示词/资源绑定，以及自定义会话智能体的创建与管理")}
           </p>
         </div>
         <div className="flex items-center gap-2">

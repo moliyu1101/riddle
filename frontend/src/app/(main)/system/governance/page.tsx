@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { downloadWithAuth, riddleFetch } from "@/lib/riddle-api";
+import { useT } from "@/lib/i18n";
 
 type OpsecPolicy = { ua: string; stripped_env_count: number; cleanup_checklist: string[] };
 type QuotaRow = { id: string; profile?: string; provider: string; model: string; window_hours: number; max_tokens: number; max_calls: number; enabled: boolean };
@@ -37,6 +38,7 @@ type TlsServerCert = {
 };
 
 export default function GovernancePage() {
+  const t = useT();
   const [opsec, setOpsec] = React.useState<OpsecPolicy | null>(null);
   const [quotas, setQuotas] = React.useState<QuotaRow[]>([]);
   const [records, setRecords] = React.useState<RecordRow[]>([]);
@@ -223,8 +225,8 @@ export default function GovernancePage() {
     <div className="flex h-full flex-col gap-4 overflow-auto p-4 md:p-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold">治理与配额</h1>
-          <p className="text-sm text-muted-foreground">OPSEC 策略 · LLM 配额台账 · 范围自主扩面 · 宿主工具安装 · 资产同步</p>
+          <h1 className="text-xl font-semibold">{t("治理与配额")}</h1>
+          <p className="text-sm text-muted-foreground">{t("OPSEC 策略 · LLM 配额台账 · 范围自主扩面 · 宿主工具安装 · 资产同步")}</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
           {loading ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />} 刷新

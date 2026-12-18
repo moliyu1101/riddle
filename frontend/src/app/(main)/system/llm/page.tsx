@@ -45,6 +45,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type FusionConfigState, type RiddleSettingsResponse, riddleApi } from "@/lib/riddle-api";
 import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n";
 
 interface PoolProviderItem {
   name: string;
@@ -109,6 +110,7 @@ function inferPrimaryTitle(model: string, baseUrl: string): string {
 }
 
 export default function LlmAndRoutingPage() {
+  const t = useT();
   const [settings, setSettings] = React.useState<RiddleSettingsResponse | null>(null);
   const [fusionCfg, setFusionCfg] = React.useState<FusionConfigState | null>(null);
   const [presets, setPresets] = React.useState<Array<Record<string, unknown>>>([]);
@@ -504,9 +506,9 @@ export default function LlmAndRoutingPage() {
     <div className="flex flex-1 flex-col gap-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="font-semibold text-xl tracking-tight">LLM</h1>
+          <h1 className="font-semibold text-xl tracking-tight">{t("LLM")}</h1>
           <p className="text-muted-foreground text-sm">
-            全 Agent 共享的格式 / 模型 / 轮询配置。点击卡片编辑，星标为当前激活配置。
+            {t("全 Agent 共享的格式 / 模型 / 轮询配置。点击卡片编辑，星标为当前激活配置。")}
           </p>
         </div>
         <div className="flex items-center gap-2">

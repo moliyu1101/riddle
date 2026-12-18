@@ -65,6 +65,7 @@ import {
   riddleApi,
 } from "@/lib/riddle-api";
 import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n";
 
 function shortAgentLabel(name: string): string {
   return name.split("·")[0]?.trim() || name;
@@ -88,6 +89,7 @@ function parseKeyValueLines(raw: string): Record<string, string> {
 // ══════════════════════════════════════════════════════════════════════════════
 
 export function McpHubView({ showHeader = true }: { showHeader?: boolean }) {
+  const t = useT();
   const [presets, setPresets] = React.useState<MCPPresetItem[]>([]);
   const [servers, setServers] = React.useState<MCPServerItem[]>([]);
   const [agents, setAgents] = React.useState<AgentProfileItem[]>([]);
@@ -326,8 +328,8 @@ export function McpHubView({ showHeader = true }: { showHeader?: boolean }) {
     <div className="flex flex-1 flex-col gap-5">
       {showHeader ? (
         <div>
-          <h1 className="font-semibold text-xl tracking-tight">MCP</h1>
-          <p className="text-muted-foreground text-sm">外部 MCP 工具服务器 · 按 Agent 授权可见</p>
+          <h1 className="font-semibold text-xl tracking-tight">{t("MCP")}</h1>
+          <p className="text-muted-foreground text-sm">{t("外部 MCP 工具服务器 · 按 Agent 授权可见")}</p>
         </div>
       ) : null}
 
@@ -640,6 +642,7 @@ function ToolGridCard({
 }
 
 export function ToolsHubView({ showHeader = true }: { showHeader?: boolean }) {
+  const t = useT();
   const [catalog, setCatalog] = React.useState<UnifiedToolCatalogItem[]>([]);
   const [agents, setAgents] = React.useState<AgentProfileItem[]>([]);
   const [query, setQuery] = React.useState("");
@@ -876,9 +879,9 @@ export function ToolsHubView({ showHeader = true }: { showHeader?: boolean }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         {showHeader ? (
           <div>
-            <h1 className="font-semibold text-xl tracking-tight">工具</h1>
+            <h1 className="font-semibold text-xl tracking-tight">{t("工具")}</h1>
             <p className="text-muted-foreground text-sm">
-              内置工具描述/默认参数覆盖，以及自定义工具构建与在线试跑
+              {t("内置工具描述/默认参数覆盖，以及自定义工具构建与在线试跑")}
             </p>
           </div>
         ) : (
@@ -1271,6 +1274,7 @@ export function ToolsHubView({ showHeader = true }: { showHeader?: boolean }) {
 // ══════════════════════════════════════════════════════════════════════════════
 
 export function ProxyPoolHubView({ showHeader = true }: { showHeader?: boolean }) {
+  const t = useT();
   const [settings, setSettings] = React.useState<ProxyPoolSettings>({
     global_enabled: false,
     strategy: "round_robin",
@@ -1358,7 +1362,7 @@ export function ProxyPoolHubView({ showHeader = true }: { showHeader?: boolean }
     <div className="flex flex-1 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
-          {showHeader ? <h1 className="font-semibold text-xl tracking-tight">代理池</h1> : null}
+          {showHeader ? <h1 className="font-semibold text-xl tracking-tight">{t("代理池")}</h1> : null}
           <label className="flex items-center gap-1.5 text-xs">
             <Switch
               checked={settings.global_enabled}
@@ -1577,6 +1581,7 @@ const OOB_MODE_LABELS: Record<string, string> = {
 };
 
 export function OobAndHostEnvView({ showHeader = true }: { showHeader?: boolean }) {
+  const t = useT();
   const [oob, setOob] = React.useState<OOBRelaySettings | null>(null);
   const [editOobOpen, setEditOobOpen] = React.useState(false);
   const [draftOob, setDraftOob] = React.useState<OOBRelaySettings | null>(null);
@@ -1657,9 +1662,9 @@ export function OobAndHostEnvView({ showHeader = true }: { showHeader?: boolean 
     <div className="flex flex-1 flex-col gap-5">
       {showHeader ? (
         <div>
-          <h1 className="font-semibold text-xl tracking-tight">回连中继与宿主环境</h1>
+          <h1 className="font-semibold text-xl tracking-tight">{t("回连中继与宿主环境")}</h1>
           <p className="text-muted-foreground text-sm">
-            公网 OOB 带外验证回连出口托管，以及宿主安全工具二进制体检清单
+            {t("公网 OOB 带外验证回连出口托管，以及宿主安全工具二进制体检清单")}
           </p>
         </div>
       ) : null}

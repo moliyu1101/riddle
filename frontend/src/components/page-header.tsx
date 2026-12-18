@@ -2,6 +2,7 @@
 
 import * as React from "react";
 
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 interface PageHeaderProps {
@@ -19,13 +20,16 @@ interface PageHeaderProps {
  * 高频页优先接入；新页面必须使用，避免各页标题层级与操作位置漂移。
  */
 export function PageHeader({ title, description, actions, tabs, className }: PageHeaderProps) {
+  const t = useT();
+  const renderedTitle = typeof title === "string" ? t(title) : title;
+  const renderedDescription = typeof description === "string" ? t(description) : description;
   return (
     <div className={cn("shrink-0 space-y-3", className)}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="font-semibold text-xl tracking-tight">{title}</h1>
-          {description ? (
-            <p className="mt-0.5 max-w-3xl text-muted-foreground text-xs leading-relaxed">{description}</p>
+          <h1 className="font-semibold text-xl tracking-tight">{renderedTitle}</h1>
+          {renderedDescription ? (
+            <p className="mt-0.5 max-w-3xl text-muted-foreground text-xs leading-relaxed">{renderedDescription}</p>
           ) : null}
         </div>
         {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}

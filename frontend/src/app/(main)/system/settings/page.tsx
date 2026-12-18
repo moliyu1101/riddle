@@ -40,6 +40,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type FusionConfigState, type RiddleSettingsResponse, riddleApi } from "@/lib/riddle-api";
 import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n";
 import { ExtensionsConfigTab } from "./_components/extensions-config-tab";
 
 const ENGINE_ORDER = ["fofa", "quake", "hunter", "zoomeye", "shodan", "censys"];
@@ -65,6 +66,7 @@ const FUSION_SWITCH_DEFS: Array<{ key: keyof FusionConfigState; label: string; d
 ];
 
 export default function RiddleSettingsPage() {
+  const t = useT();
   const restoreInputRef = React.useRef<HTMLInputElement>(null);
   const [activeTab, setActiveTab] = React.useState("engines");
   const [settings, setSettings] = React.useState<RiddleSettingsResponse | null>(null);
@@ -297,9 +299,9 @@ export default function RiddleSettingsPage() {
     <div className="flex flex-1 flex-col gap-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="font-semibold text-xl tracking-tight">系统配置</h1>
+          <h1 className="font-semibold text-xl tracking-tight">{t("系统配置")}</h1>
           <p className="text-muted-foreground text-sm">
-            空间测绘引擎、融合治理开关、告警通知、快照备份与访问令牌。点击卡片进入编辑抽屉。
+            {t("空间测绘引擎、融合治理开关、告警通知、快照备份与访问令牌。点击卡片进入编辑抽屉。")}
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => void loadAll()} disabled={loading}>
