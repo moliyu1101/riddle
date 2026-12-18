@@ -2208,6 +2208,30 @@ class Worker:
                 set_cookie=str(args.get("set_cookie") or ""),
             )
 
+        if name == "workflow_explore":
+            self._mark_tool_used(name, rnd)
+            url = str(args.get("url") or "").strip() or self.target
+            self._emit("tool_workflow_explore", round=rnd, url=url[:200])
+            return self.executor.workflow_explore(
+                url=url,
+                business_id=str(args.get("business_id") or ""),
+                include_write=bool(args.get("include_write", False)),
+                max_cases=int(args.get("max_cases") or 6),
+            )
+
+        if name == "exploit_chain_plan":
+            self._mark_tool_used(name, rnd)
+            findings = args.get("findings")
+            if not isinstance(findings, list) or not findings:
+                return self._tool_arg_error(
+                    "exploit_chain_plan", "findings",
+                    "必须传入候选漏洞列表（每项含 vuln_type/title/url）。",
+                )
+            self._emit("tool_exploit_chain_plan", round=rnd, finding_count=len(findings))
+            return self.executor.exploit_chain_plan(
+                findings=findings, target_host=str(args.get("target_host") or ""),
+            )
+
         if name == "audit_miniprogram":
             self._mark_tool_used(name, rnd)
             pkg_path = (args.get("path") or "").strip()

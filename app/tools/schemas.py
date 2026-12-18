@@ -208,6 +208,37 @@ TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "workflow_explore",
+            "description": "业务流程自动探索：自动抓取页面识别表单/入口链接与业务状态机模式（订单/支付/审批/注册/预约等），生成流程测试清单并执行只读 GET 探针（写表单默认仅规划不执行）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "目标页面 URL（留空使用当前目标）"},
+                    "business_id": {"type": "string", "description": "可选：业务类型标识（如 pay/oa/jwc/book/reg）"},
+                    "include_write": {"type": "boolean", "description": "是否允许执行写表单探针（默认 false）", "default": False},
+                    "max_cases": {"type": "integer", "description": "最多执行只读探针数（默认 6）", "default": 6},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "exploit_chain_plan",
+            "description": "自主利用链规划：输入候选漏洞列表（vuln_type/title/url）输出多阶段验证链（如 SSRF→OOB 回连→云元数据→内网发现、上传→访问/执行、越权→双账号归属确认），含每阶段工具、证据标准与停止条件。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "findings": {"type": "array", "items": {"type": "object"}, "description": "候选漏洞列表（字段 vuln_type/title/url/evidence）"},
+                    "target_host": {"type": "string", "description": "可选：目标主机"},
+                },
+                "required": ["findings"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "login_form_scan",
             "description": "登录入口/表单侦察：探测常见登录路径，识别表单字段与验证码，给登录构造建议。定位登录入口后：无验证码可直接 credential_brute 弱口令验证；有验证码则人工过验证码后提供 Cookie。",
             "parameters": {

@@ -78,7 +78,7 @@ _API_PATH_RE = re.compile(
 ROUTE_BINDINGS: dict[str, dict[str, tuple[str, ...]]] = {
     "directed_deepen": {
         "skills": ("web-api-hunting", "threat-modeling", "src-acceptance"),
-        "preferred_tools": ("http_request", "http_batch", "diff_response", "browser_action", "verify_known_vuln"),
+        "preferred_tools": ("exploit_chain_plan", "http_request", "http_batch", "diff_response", "browser_action", "verify_known_vuln"),
     },
     "api_authorization": {
         "skills": ("web-api-hunting", "threat-modeling"),
@@ -102,11 +102,11 @@ ROUTE_BINDINGS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "upload_business_idor": {
         "skills": ("web-api-hunting", "business-fraud-testing"),
-        "preferred_tools": ("upload_probe", "http_request", "http_batch", "browser_action", "diff_response"),
+        "preferred_tools": ("workflow_explore", "upload_probe", "http_request", "http_batch", "browser_action", "diff_response"),
     },
     "auth_gateway_post_login": {
         "skills": ("web-api-hunting", "business-fraud-testing"),
-        "preferred_tools": ("auth_specialist", "login_session", "session_login", "http_request", "http_batch"),
+        "preferred_tools": ("workflow_explore", "auth_specialist", "login_session", "session_login", "http_request", "http_batch"),
     },
     "generic_admin_api": {
         "skills": ("web-api-hunting", "threat-modeling"),

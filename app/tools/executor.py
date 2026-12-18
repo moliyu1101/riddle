@@ -2022,6 +2022,31 @@ class ToolExecutor:
             saml_xml=saml_xml, reset_url=reset_url, set_cookie=set_cookie,
         )
 
+    def workflow_explore(
+        self,
+        url: str = "",
+        business_id: str = "",
+        include_write: bool = False,
+        max_cases: int = 6,
+    ) -> dict[str, Any]:
+        from app.tools.business_workflow import auto_workflow_explore
+
+        return auto_workflow_explore(
+            self, url=(url or self.target or "").strip(), business_id=business_id,
+            include_write=bool(include_write), max_cases=max_cases,
+        )
+
+    def exploit_chain_plan(
+        self,
+        findings: list[dict[str, Any]] | None = None,
+        target_host: str = "",
+    ) -> dict[str, Any]:
+        from app.tools.exploit_chain_planner import plan_exploit_chains
+
+        return plan_exploit_chains(
+            list(findings or []), target_host=(target_host or self.target or "").strip(),
+        )
+
     def audit_miniprogram(self, path: str) -> dict[str, Any]:
         from app.tools.miniprogram_auditor import audit_miniprogram_path
 
