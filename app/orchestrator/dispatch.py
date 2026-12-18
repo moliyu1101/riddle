@@ -346,6 +346,12 @@ class DispatchMixin:
             # 4. 派发审核（pending_review → reviewed）
             await self._dispatch_reviews(session, task)
 
+            # 4.5 自主总控持久化副作用队列（唤醒规划 / 自动收尾 / 重试退避）
+            try:
+                await self._run_autopilot_effects(session)
+            except Exception:
+                logger.debug("autopilot effects skipped task=%s", self.task_id[:8], exc_info=True)
+
             # 5. idle 标记（同时考量广度 Target 队列与纵深 ExplorationIntent 队列）
             queued = await self._count(session, "queued")
             inflight = await self._count_inflight(session)
@@ -362,9 +368,36 @@ class DispatchMixin:
                     task.status = "idle"
                     await session.commit()
                     await self._apply_goal_terminal_state(session, task)
+                    try:
+                        from app.orchestrator.autopilot import enqueue_effect
+
+                        enqueue_effect("finalize_task", self.task_id, {"task_id": self.task_id})
+                    except Exception:
+                        logger.debug("autopilot finalize enqueue skipped task=%s", self.task_id[:8], exc_info=True)
             elif task.status in ("idle", "incomplete") and (has_pending_work or busy):
                 task.status = "running"
                 await session.commit()
+
+    async def _run_autopilot_effects(self, session: AsyncSession) -> None:
+        """处理 Autopilot 持久化副作用：唤醒 Planner、自动收尾（证据包/清理报告）。"""
+        from app.orchestrator.autopilot import run_due_effects
+
+        def _wake_planner(payload: dict) -> dict:
+            self.trigger_planner_wakeup()
+            return {"ok": True}
+
+        def _finalize_task(payload: dict) -> dict:
+            from app.fusion.evidence_pack import finalize_task_bundle
+
+            res = finalize_task_bundle(str(payload.get("task_id") or self.task_id))
+            return {"ok": bool(res.get("ok", True)), "error": str(res.get("error") or "")}
+
+        res = run_due_effects({"wake_planner": _wake_planner, "finalize_task": _finalize_task})
+        if res.get("processed"):
+            logger.info(
+                "TaskRunner[%s] autopilot effects processed=%s ok=%s failed=%s",
+                self.task_id, res.get("processed"), res.get("succeeded"), res.get("failed"),
+            )
 
     async def _count(self, session: AsyncSession, status: str) -> int:
         from sqlalchemy import func

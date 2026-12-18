@@ -659,6 +659,35 @@ async def report_task_docx(task_id: str, session: AsyncSession = Depends(get_ses
     )
 
 
+@router.post("/report/task/{task_id}/finalize")
+async def report_task_finalize(task_id: str, session: AsyncSession = Depends(get_session)):
+    """自动收尾：生成任务证据包（报告 + blob + 复现脚本 + 清理报告 + HMAC 清单）并落盘。"""
+    task = await session.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    from app.fusion import evidence_pack
+
+    return await asyncio.to_thread(evidence_pack.finalize_task_bundle, task_id)
+
+
+@router.get("/report/task/{task_id}/evidence-pack")
+async def report_task_evidence_pack(task_id: str, session: AsyncSession = Depends(get_session)):
+    """下载任务可验证证据包 zip（含 manifest 签名与逐文件 sha256）。"""
+    task = await session.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    from app.fusion import evidence_pack
+
+    res = await asyncio.to_thread(evidence_pack.build_task_bundle_bytes, task_id)
+    data = res["zip_bytes"]
+    ascii_name = f"riddle-evidence-pack-{task_id[:8]}.zip"
+    return Response(
+        content=data,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{ascii_name}"'},
+    )
+
+
 async def _build_task_report_model(session: AsyncSession, task_id: str) -> tuple[dict, Task | None]:
     task = await session.get(Task, task_id)
     if task is None:

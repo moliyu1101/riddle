@@ -159,6 +159,23 @@ class DeepTrackMixin:
     async def _tick_deep_track(self, session: AsyncSession, task: Task, effective_cap: int) -> None:
         """纵深轨单拍推进：吸收根目标 -> 按需唤醒 Planner -> 认领并并发派发 open 意图。"""
         self._reap_intent_workers()
+        try:
+            from app.orchestrator.autopilot import recover_stale_intents
+
+            rec = recover_stale_intents(self.task_id)
+            if rec.get("recovered") or rec.get("blocked"):
+                await self._log(
+                    session,
+                    "planner",
+                    "autopilot_recover_intents",
+                    f"Autopilot 回收失联意图：重置待派发 {rec.get('recovered', 0)} 条，阻塞止损 {rec.get('blocked', 0)} 条",
+                    level="warn",
+                    recovered=rec.get("recovered", 0),
+                    blocked=rec.get("blocked", 0),
+                    intent_ids=rec.get("intent_ids") or [],
+                )
+        except Exception:
+            logger.debug("autopilot stale-intent recovery skipped task=%s", self.task_id[:8], exc_info=True)
         mode = normalize_track_mode(task.track_mode)
 
         # 纯纵深模式下，队列里的初始手动目标作为根资产由 Planner 拆解多维意图，不再走单线程广度直扫

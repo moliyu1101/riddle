@@ -41,7 +41,7 @@ from app.fusion.task_drafts import (
     stage_task_attachment,
     upsert_task_template,
 )
-from app.orchestrator.autopilot import evaluate_autopilot_watchdog
+from app.orchestrator.autopilot import evaluate_autopilot_controller, evaluate_autopilot_watchdog, list_effects
 from app.security import resolve_role, token_from_headers
 from app.tools.apk_auditor import MAX_APK_BYTES, audit_apk_bytes, audit_apk_file
 from app.tools.firmware_auditor import (
@@ -260,7 +260,14 @@ async def inspect_uploaded_image_api(
 @router.get("/tasks/{task_id}/autopilot")
 async def get_task_autopilot_status_api(task_id: str, request: Request) -> dict[str, Any]:
     _require_non_observer(request)
-    return await asyncio.to_thread(evaluate_autopilot_watchdog, task_id, auto_apply=False)
+    out = await asyncio.to_thread(evaluate_autopilot_watchdog, task_id, auto_apply=False)
+    try:
+        ctl = await asyncio.to_thread(evaluate_autopilot_controller, task_id, auto_apply=False)
+        out["controller"] = ctl.get("stage") or {}
+        out["effects"] = await asyncio.to_thread(list_effects, status="pending", limit=20)
+    except Exception:
+        pass
+    return out
 
 
 @router.get("/tasks/{task_id}/archive/export")

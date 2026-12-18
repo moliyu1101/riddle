@@ -196,3 +196,408 @@ def evaluate_autopilot_watchdog(
 def reset_autopilot_state(task_id: str) -> None:
     with _WATCHDOG_LOCK:
         _TASK_STATE.pop(task_id, None)
+
+
+# ===========================================================================
+# Autopilot 总控控制面：持久化副作用队列 / 阶段判定 / 失联意图回收 / 自愈评估
+# ===========================================================================
+
+from datetime import timedelta as _timedelta
+from typing import Callable as _Callable
+
+_EFFECT_BACKOFF_SECONDS = (5, 15, 30, 60, 120)
+_EFFECTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS autopilot_effects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    effect_key TEXT NOT NULL,
+    payload TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 5,
+    next_attempt_at TEXT NOT NULL DEFAULT '',
+    last_error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_autopilot_effects_due ON autopilot_effects(status, next_attempt_at);
+"""
+
+
+def _effects_conn(db_path: str | Path | None = None) -> sqlite3.Connection:
+    path = _resolve_db_path(db_path)
+    conn = sqlite3.connect(path, timeout=6.0)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(_EFFECTS_SCHEMA)
+    return conn
+
+
+def _parse_db_dt(raw: Any) -> datetime | None:
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            dt = datetime.strptime(text[:26], "%Y-%m-%d %H:%M:%S.%f")
+        except ValueError:
+            return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def enqueue_effect(
+    kind: str,
+    effect_key: str,
+    payload: dict[str, Any] | None = None,
+    *,
+    db_path: str | Path | None = None,
+    max_attempts: int = 5,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """写入一条持久化副作用（同 kind+key 在 pending/running 期间幂等去重）。"""
+    k = str(kind or "").strip()[:64]
+    key = str(effect_key or "").strip()[:160]
+    if not k or not key:
+        return {"ok": False, "error": "kind / effect_key 不能为空"}
+    try:
+        conn = _effects_conn(db_path)
+    except Exception as exc:
+        return {"ok": False, "error": f"数据库不可用：{type(exc).__name__}"}
+    cur = now or datetime.now(timezone.utc)
+    now_s = cur.isoformat()
+    body = json.dumps(payload or {}, ensure_ascii=False)
+    try:
+        row = conn.execute(
+            "SELECT id, status FROM autopilot_effects WHERE kind = ? AND effect_key = ?"
+            " AND status IN ('pending','running') ORDER BY id DESC LIMIT 1",
+            (k, key),
+        ).fetchone()
+        if row is not None:
+            conn.execute(
+                "UPDATE autopilot_effects SET payload = ?, updated_at = ? WHERE id = ?",
+                (body, now_s, row["id"]),
+            )
+            conn.commit()
+            return {"ok": True, "deduped": True, "id": int(row["id"]), "status": str(row["status"])}
+        cur_exec = conn.execute(
+            "INSERT INTO autopilot_effects (kind, effect_key, payload, status, attempts, max_attempts,"
+            " next_attempt_at, last_error, created_at, updated_at) VALUES (?, ?, ?, 'pending', 0, ?, ?, '', ?, ?)",
+            (k, key, body, max(1, int(max_attempts or 5)), now_s, now_s, now_s),
+        )
+        conn.commit()
+        return {"ok": True, "deduped": False, "id": int(cur_exec.lastrowid), "status": "pending"}
+    finally:
+        conn.close()
+
+
+def run_due_effects(
+    handlers: dict[str, _Callable[[dict[str, Any]], Any]],
+    *,
+    db_path: str | Path | None = None,
+    now: datetime | None = None,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """执行到期的持久化副作用；失败按指数退避重试，超过 max_attempts 标记 failed。"""
+    try:
+        conn = _effects_conn(db_path)
+    except Exception as exc:
+        return {"ok": False, "error": f"数据库不可用：{type(exc).__name__}", "processed": 0}
+    cur = now or datetime.now(timezone.utc)
+    now_s = cur.isoformat()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM autopilot_effects WHERE status = 'pending' AND next_attempt_at <= ?"
+            " ORDER BY created_at ASC, id ASC LIMIT ?",
+            (now_s, max(1, min(int(limit or 10), 100))),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    succeeded = 0
+    failed = 0
+    deferred = 0
+    results: list[dict[str, Any]] = []
+    for row in rows:
+        eid = int(row["id"])
+        kind = str(row["kind"])
+        try:
+            payload = json.loads(row["payload"] or "{}")
+            if not isinstance(payload, dict):
+                payload = {}
+        except Exception:
+            payload = {}
+        handler = handlers.get(kind)
+        ok = False
+        defer_s = 0
+        err = ""
+        if handler is None:
+            err = f"no handler for {kind}"
+        else:
+            try:
+                res = handler(payload)
+                if isinstance(res, dict) and res.get("defer"):
+                    defer_s = max(1, int(float(res.get("defer") or 1)))
+                    ok = True
+                elif isinstance(res, dict):
+                    ok = bool(res.get("ok", True))
+                    err = str(res.get("error") or "")
+                else:
+                    ok = bool(res)
+            except Exception as exc:  # noqa: BLE001
+                err = f"{type(exc).__name__}: {exc}"[:300]
+        conn = _effects_conn(db_path)
+        try:
+            if defer_s > 0:
+                deferred += 1
+                nxt = (cur + _timedelta(seconds=defer_s)).isoformat()
+                conn.execute(
+                    "UPDATE autopilot_effects SET status = 'pending', next_attempt_at = ?, updated_at = ? WHERE id = ?",
+                    (nxt, now_s, eid),
+                )
+            elif ok:
+                succeeded += 1
+                conn.execute(
+                    "UPDATE autopilot_effects SET status = 'done', last_error = '', updated_at = ? WHERE id = ?",
+                    (now_s, eid),
+                )
+            else:
+                failed += 1
+                attempts = int(row["attempts"] or 0) + 1
+                max_att = int(row["max_attempts"] or 5)
+                if attempts >= max_att:
+                    conn.execute(
+                        "UPDATE autopilot_effects SET status = 'failed', attempts = ?, last_error = ?, updated_at = ?"
+                        " WHERE id = ?",
+                        (attempts, err[:300], now_s, eid),
+                    )
+                else:
+                    backoff = _EFFECT_BACKOFF_SECONDS[min(attempts - 1, len(_EFFECT_BACKOFF_SECONDS) - 1)]
+                    nxt = (cur + _timedelta(seconds=backoff)).isoformat()
+                    conn.execute(
+                        "UPDATE autopilot_effects SET status = 'pending', attempts = ?, next_attempt_at = ?,"
+                        " last_error = ?, updated_at = ? WHERE id = ?",
+                        (attempts, nxt, err[:300], now_s, eid),
+                    )
+            conn.commit()
+        finally:
+            conn.close()
+        results.append({
+            "id": eid, "kind": kind, "effect_key": str(row["effect_key"]),
+            "ok": bool(ok) and defer_s == 0, "deferred": defer_s > 0, "error": err[:200],
+        })
+    return {
+        "ok": True,
+        "processed": len(rows),
+        "succeeded": succeeded,
+        "failed": failed,
+        "deferred": deferred,
+        "results": results,
+    }
+
+
+def list_effects(
+    *,
+    db_path: str | Path | None = None,
+    status: str = "",
+    kind: str = "",
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    try:
+        conn = _effects_conn(db_path)
+    except Exception:
+        return []
+    try:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status:
+            clauses.append("status = ?")
+            params.append(status)
+        if kind:
+            clauses.append("kind = ?")
+            params.append(kind)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        rows = conn.execute(
+            f"SELECT * FROM autopilot_effects{where} ORDER BY id DESC LIMIT ?",
+            [*params, max(1, min(int(limit or 50), 200))],
+        ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                payload = json.loads(r["payload"] or "{}")
+            except Exception:
+                payload = {}
+            out.append({
+                "id": int(r["id"]), "kind": r["kind"], "effect_key": r["effect_key"],
+                "payload": payload, "status": r["status"], "attempts": int(r["attempts"] or 0),
+                "max_attempts": int(r["max_attempts"] or 0), "next_attempt_at": r["next_attempt_at"] or "",
+                "last_error": r["last_error"] or "", "created_at": r["created_at"] or "",
+                "updated_at": r["updated_at"] or "",
+            })
+        return out
+    finally:
+        conn.close()
+
+
+def recover_stale_intents(
+    task_id: str,
+    *,
+    stale_seconds: int = 900,
+    max_attempts: int = 4,
+    db_path: str | Path | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """看门狗回收：把长时间无进展的 running 探索意图重置 open，多次失败则 blocked。"""
+    if not task_id:
+        return {"ok": False, "recovered": 0, "blocked": 0, "intent_ids": []}
+    target_db = _resolve_db_path(db_path)
+    if not Path(target_db).exists():
+        return {"ok": True, "recovered": 0, "blocked": 0, "intent_ids": []}
+    cur = now or datetime.now(timezone.utc)
+    cutoff = cur - _timedelta(seconds=max(30, int(stale_seconds or 900)))
+    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if "exploration_intents" not in tables:
+            return {"ok": True, "recovered": 0, "blocked": 0, "intent_ids": []}
+        rows = conn.execute(
+            "SELECT id, updated_at, attempt_count FROM exploration_intents WHERE task_id = ? AND state = 'running'",
+            (task_id,),
+        ).fetchall()
+        recovered = 0
+        blocked = 0
+        ids: list[str] = []
+        for r in rows:
+            dt = _parse_db_dt(r["updated_at"])
+            if dt is not None and dt > cutoff:
+                continue
+            attempt = int(r["attempt_count"] or 0) + 1
+            ids.append(str(r["id"]))
+            if attempt >= max(2, int(max_attempts or 4)):
+                conn.execute(
+                    "UPDATE exploration_intents SET state = 'blocked', attempt_count = ?, assigned_worker = '',"
+                    " result_summary = ?, updated_at = ? WHERE id = ?",
+                    (attempt, "Autopilot 回收：多次超时未完成，已自动阻塞止损",
+                     cur.strftime("%Y-%m-%d %H:%M:%S.%f"), r["id"]),
+                )
+                blocked += 1
+            else:
+                conn.execute(
+                    "UPDATE exploration_intents SET state = 'open', attempt_count = ?, assigned_worker = '',"
+                    " result_summary = ?, updated_at = ? WHERE id = ?",
+                    (attempt, "Autopilot 回收：长时间无进展已重置待派发",
+                     cur.strftime("%Y-%m-%d %H:%M:%S.%f"), r["id"]),
+                )
+                recovered += 1
+        if ids:
+            conn.commit()
+        return {"ok": True, "recovered": recovered, "blocked": blocked, "intent_ids": ids}
+    finally:
+        conn.close()
+
+
+def controller_snapshot(task_id: str, *, db_path: str | Path | None = None) -> dict[str, Any]:
+    """计算任务控制面阶段与队列水位（只读）。"""
+    out: dict[str, Any] = {"task_id": task_id, "task_status": "", "stage": "missing", "counts": {}}
+    if not task_id:
+        return out
+    target_db = _resolve_db_path(db_path)
+    if not Path(target_db).exists():
+        return out
+    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if "tasks" not in tables:
+            return out
+        trow = conn.execute("SELECT status, track_mode FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if trow is None:
+            return out
+        task_status = str(trow["status"] or "")
+        out["task_status"] = task_status
+        counts: dict[str, int] = {}
+        if "targets" in tables:
+            for r in conn.execute(
+                "SELECT status, COUNT(*) AS c FROM targets WHERE task_id = ? GROUP BY status", (task_id,)
+            ).fetchall():
+                counts[f"targets_{r['status']}"] = int(r["c"] or 0)
+        if "exploration_intents" in tables:
+            for r in conn.execute(
+                "SELECT state, COUNT(*) AS c FROM exploration_intents WHERE task_id = ? GROUP BY state", (task_id,)
+            ).fetchall():
+                counts[f"intents_{r['state']}"] = int(r["c"] or 0)
+        if "findings" in tables:
+            frow = conn.execute(
+                "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'pending_review' THEN 1 ELSE 0 END) AS pending"
+                " FROM findings WHERE task_id = ? AND status != 'superseded'",
+                (task_id,),
+            ).fetchone()
+            counts["findings_total"] = int(frow["total"] or 0) if frow else 0
+            counts["findings_pending_review"] = int(frow["pending"] or 0) if frow else 0
+        out["counts"] = counts
+        if task_status in ("paused", "stopped"):
+            stage = task_status
+        elif task_status == "created":
+            stage = "idle"
+        else:
+            active = (
+                counts.get("targets_queued", 0) > 0
+                or counts.get("targets_assigned", 0) > 0
+                or counts.get("targets_scanning", 0) > 0
+                or counts.get("intents_open", 0) > 0
+                or counts.get("intents_running", 0) > 0
+            )
+            if active:
+                stage = "working"
+            elif counts.get("findings_pending_review", 0) > 0:
+                stage = "waiting_review"
+            elif task_status == "running":
+                stage = "working"
+            elif task_status == "incomplete":
+                stage = "incomplete"
+            elif task_status == "idle":
+                stage = "idle"
+            else:
+                stage = task_status or "idle"
+        out["stage"] = stage
+        return out
+    finally:
+        conn.close()
+
+
+def evaluate_autopilot_controller(
+    task_id: str,
+    *,
+    auto_apply: bool = True,
+    db_path: str | Path | None = None,
+    stale_seconds: int = 900,
+) -> dict[str, Any]:
+    """Autopilot 总控评估：回收失联意图 + 进展熵看门狗 + 阶段快照 + 自动收尾入队。"""
+    snap = controller_snapshot(task_id, db_path=db_path)
+    actions: list[dict[str, Any]] = []
+    rec: dict[str, Any] = {"ok": True, "recovered": 0, "blocked": 0, "intent_ids": []}
+    if auto_apply and snap.get("task_status") not in ("", "paused", "stopped", "created"):
+        rec = recover_stale_intents(task_id, stale_seconds=stale_seconds, db_path=db_path)
+        if rec.get("recovered") or rec.get("blocked"):
+            actions.append({"kind": "recover_intents", **rec})
+    wd: dict[str, Any] = {}
+    if snap.get("task_status") not in ("", "missing"):
+        try:
+            wd = evaluate_autopilot_watchdog(task_id, auto_apply=auto_apply, db_path=db_path)
+        except Exception:
+            wd = {}
+    if auto_apply and snap.get("stage") in ("idle", "incomplete") and snap.get("task_status") in ("idle", "incomplete"):
+        eff = enqueue_effect("finalize_task", task_id, {"task_id": task_id}, db_path=db_path)
+        if eff.get("ok") and not eff.get("deduped"):
+            actions.append({"kind": "finalize_task_enqueued", "effect_id": eff.get("id")})
+    return {
+        "ok": True,
+        "task_id": task_id,
+        "stage": snap,
+        "recovered_intents": rec,
+        "watchdog": wd,
+        "actions": actions,
+    }
