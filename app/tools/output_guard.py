@@ -31,6 +31,7 @@ _EXTERNAL_TOOLS = frozenset({
     "auth_specialist",
     "workflow_explore",
     "exploit_chain_plan",
+    "internal_recon_execute",
     "audit_apk_package",
     "service_auth_check",
     "mcp_call_tool",

@@ -36,6 +36,15 @@ type TlsServerCert = {
   fingerprint_sha256?: string;
   not_after?: string;
 };
+type ReconApproval = {
+  id: string;
+  host: string;
+  task_id?: string;
+  status: string;
+  expires_at?: string;
+  note?: string;
+  plan?: { steps?: Array<{ step_id: string; service: string; port: number }> };
+};
 
 export default function GovernancePage() {
   const t = useT();
@@ -47,6 +56,7 @@ export default function GovernancePage() {
   const [tlsInfo, setTlsInfo] = React.useState<TlsCaInfo | null>(null);
   const [tlsHost, setTlsHost] = React.useState("localhost");
   const [tlsServerResult, setTlsServerResult] = React.useState<TlsServerCert | null>(null);
+  const [reconApprovals, setReconApprovals] = React.useState<ReconApproval[]>([]);
   const [loading, setLoading] = React.useState(false);
 
   // quota form
@@ -71,13 +81,14 @@ export default function GovernancePage() {
   const load = React.useCallback(async () => {
     setLoading(true);
     try {
-      const [op, qs, recs, sp, doc, tls] = await Promise.all([
+      const [op, qs, recs, sp, doc, tls, recon] = await Promise.all([
         riddleFetch<OpsecPolicy>("/p2/opsec/policy").catch(() => null),
         riddleFetch<{ items: QuotaRow[] }>("/p2/llm/quotas").catch(() => ({ items: [] })),
         riddleFetch<{ items: RecordRow[] }>("/p2/llm/records?limit=10").catch(() => ({ items: [] })),
         riddleFetch<ScopePolicy>("/p4/scope/auto-approve/policy").catch(() => null),
         riddleFetch<{ items: DoctorItem[] }>("/p2/toolchain/doctor").catch(() => ({ items: [] })),
         riddleFetch<TlsCaInfo>("/p2/tls/ca?include_pem=false").catch(() => null),
+        riddleFetch<{ items: ReconApproval[] }>("/p4/internal-recon/approvals").catch(() => ({ items: [] })),
       ]);
       setOpsec(op);
       setQuotas(qs.items || []);
@@ -85,6 +96,7 @@ export default function GovernancePage() {
       setScopePolicy(sp);
       setMissingTools((doc.items || []).filter((x) => !x.installed).slice(0, 20));
       setTlsInfo(tls);
+      setReconApprovals(recon.items || []);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "加载失败");
     } finally {
@@ -218,6 +230,36 @@ export default function GovernancePage() {
       toast.success("自签服务证书已生成");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "生成自签证书失败");
+    }
+  }
+
+  async function decideReconApproval(id: string, approve: boolean) {
+    try {
+      await riddleFetch(`/p4/internal-recon/approvals/${encodeURIComponent(id)}/decide`, {
+        method: "POST",
+        body: JSON.stringify({ approve, note: approve ? "人工审批通过" : "人工拒绝" }),
+      });
+      toast.success(approve ? "已批准，可在有效期内执行" : "已拒绝");
+      await load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "审批失败");
+    }
+  }
+
+  async function executeReconApproval(id: string) {
+    try {
+      const res = await riddleFetch<{ ok?: boolean; executed_count?: number; error?: string }>(
+        `/p4/internal-recon/approvals/${encodeURIComponent(id)}/execute`,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      if (res.ok === false) {
+        toast.error(res.error || "执行失败");
+        return;
+      }
+      toast.success(`执行完成：${res.executed_count ?? 0} 个动作`);
+      await load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "执行失败");
     }
   }
 
@@ -360,6 +402,44 @@ export default function GovernancePage() {
                 <div className="font-mono break-all text-muted-foreground">SHA256: {tlsServerResult.fingerprint_sha256 || "-"}</div>
               </div>
             ) : null}
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-2">
+          <CardHeader>
+            <CardTitle className="text-base">内网侦察人工审批台账</CardTitle>
+            <CardDescription>智能体申请的执行计划需人工批准后才能在有效期内执行（执行仍受 Program Profile/护栏约束）</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {reconApprovals.length === 0 && <p className="text-sm text-muted-foreground">暂无内网侦察审批申请</p>}
+            {reconApprovals.map((a) => (
+              <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={a.status === "approved" ? "default" : a.status === "pending" ? "outline" : "secondary"}>
+                      {a.status}
+                    </Badge>
+                    <span className="font-mono text-xs">{a.host}</span>
+                    <span className="text-xs text-muted-foreground">{a.plan?.steps?.length ?? 0} 个步骤</span>
+                    {a.expires_at ? <span className="text-xs text-muted-foreground">有效期至 {a.expires_at}</span> : null}
+                  </div>
+                  <div className="mt-1 truncate text-xs text-muted-foreground">
+                    {(a.plan?.steps || []).map((s) => `${s.service}:${s.port}`).join(" · ") || "-"}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {a.status === "pending" ? (
+                    <>
+                      <Button size="sm" variant="outline" onClick={() => void decideReconApproval(a.id, true)}>批准</Button>
+                      <Button size="sm" variant="outline" onClick={() => void decideReconApproval(a.id, false)}>拒绝</Button>
+                    </>
+                  ) : null}
+                  {a.status === "approved" ? (
+                    <Button size="sm" onClick={() => void executeReconApproval(a.id)}>执行计划</Button>
+                  ) : null}
+                </div>
+              </div>
+            ))}
           </CardContent>
         </Card>
 

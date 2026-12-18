@@ -239,6 +239,57 @@ TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "internal_recon_plan",
+            "description": "内网只读侦察与横向路径建议：根据主机开放端口与 AD 审计结果生成只读/confirm 门控的下一步计划（SMB/LDAP/Kerberos/WinRM/RDP/SSH/常见数据库），包含工具、证据标准与停止条件，不自动爆破或写入。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "host": {"type": "string", "description": "内网主机/IP/主机名"},
+                    "ports": {"type": "array", "items": {"type": "integer"}, "description": "已探测开放端口列表"},
+                    "ad_result": {"type": "object", "description": "可选：audit_ad_domain 返回结果"},
+                    "credentials_roles": {"type": "array", "items": {"type": "string"}, "description": "可选：凭据保险库角色名列表"},
+                },
+                "required": ["host"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "internal_recon_request",
+            "description": "内网侦察审批申请：生成受控执行计划（含可执行动作与证据标准）并写入人工审批台账，返回 approval_id；在人工审批通过前不会执行任何动作。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "host": {"type": "string", "description": "内网主机/IP/主机名（留空使用当前目标）"},
+                    "ports": {"type": "array", "items": {"type": "integer"}, "description": "已探测开放端口列表"},
+                    "ad_result": {"type": "object", "description": "可选：audit_ad_domain 返回结果"},
+                    "credentials_roles": {"type": "array", "items": {"type": "string"}, "description": "可选：凭据保险库角色名列表"},
+                    "ttl_seconds": {"type": "integer", "description": "审批有效秒数（默认 3600）", "default": 3600},
+                },
+                "required": ["host"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "internal_recon_execute",
+            "description": "内网侦察审批后执行：仅当 approval_id 已通过人工审批且未过期时，按计划执行受控只读/验证动作（协议枚举、认证态只读枚举、授权凭据 SSH 只读命令等），仍受 Program Profile/护栏约束。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "approval_id": {"type": "string", "description": "internal_recon_request 返回的审批 ID"},
+                    "step_ids": {"type": "array", "items": {"type": "string"}, "description": "可选：仅执行指定 step_id 列表"},
+                    "credentials": {"type": "object", "description": "可选：执行期临时传入授权凭据（username/password/key_path/database/command），不落台账"},
+                },
+                "required": ["approval_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "login_form_scan",
             "description": "登录入口/表单侦察：探测常见登录路径，识别表单字段与验证码，给登录构造建议。定位登录入口后：无验证码可直接 credential_brute 弱口令验证；有验证码则人工过验证码后提供 Cookie。",
             "parameters": {

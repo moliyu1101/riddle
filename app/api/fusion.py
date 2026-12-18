@@ -688,6 +688,21 @@ async def report_task_evidence_pack(task_id: str, session: AsyncSession = Depend
     )
 
 
+@router.get("/report/task/{task_id}/src-drafts")
+async def report_task_src_drafts(
+    task_id: str,
+    include_pending: bool = Query(default=False),
+    session: AsyncSession = Depends(get_session),
+):
+    """生成任务 SRC 提交草稿列表（默认仅 accepted 且未被人工拒绝；仅草稿不自动外发）。"""
+    task = await session.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    from app.fusion import src_draft
+
+    return await asyncio.to_thread(src_draft.build_task_src_drafts, task_id, include_pending=include_pending)
+
+
 async def _build_task_report_model(session: AsyncSession, task_id: str) -> tuple[dict, Task | None]:
     task = await session.get(Task, task_id)
     if task is None:

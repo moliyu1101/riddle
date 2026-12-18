@@ -2047,6 +2047,49 @@ class ToolExecutor:
             list(findings or []), target_host=(target_host or self.target or "").strip(),
         )
 
+    def internal_recon_plan(
+        self,
+        host: str = "",
+        ports: list[int] | None = None,
+        ad_result: dict[str, Any] | None = None,
+        credentials_roles: list[str] | None = None,
+    ) -> dict[str, Any]:
+        from app.tools.internal_recon import plan_internal_recon
+
+        return plan_internal_recon(
+            host=str(host or self.target or "").strip(), ports=ports, ad_result=ad_result,
+            credentials_roles=credentials_roles,
+        )
+
+    def internal_recon_request(
+        self,
+        host: str = "",
+        ports: list[int] | None = None,
+        ad_result: dict[str, Any] | None = None,
+        credentials_roles: list[str] | None = None,
+        ttl_seconds: int = 3600,
+    ) -> dict[str, Any]:
+        from app.tools.internal_recon import request_internal_recon_approval
+
+        return request_internal_recon_approval(
+            str(host or self.target or "").strip(), task_id=self.task_id, ports=ports,
+            ad_result=ad_result, credentials_roles=credentials_roles, ttl_seconds=ttl_seconds,
+            db_path=self.db_path_override,
+        )
+
+    def internal_recon_execute(
+        self,
+        approval_id: str,
+        step_ids: list[str] | None = None,
+        credentials: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        from app.tools.internal_recon import execute_internal_recon
+
+        return execute_internal_recon(
+            str(approval_id or "").strip(), step_ids=step_ids, credentials=credentials,
+            db_path=self.db_path_override, executor=self,
+        )
+
     def audit_miniprogram(self, path: str) -> dict[str, Any]:
         from app.tools.miniprogram_auditor import audit_miniprogram_path
 

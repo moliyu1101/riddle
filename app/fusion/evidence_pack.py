@@ -229,6 +229,19 @@ def build_task_bundle_bytes(task_id: str, *, db_path: str | None = None) -> dict
     files["report/task_report_model.json"] = json.dumps(model, ensure_ascii=False, indent=2, default=str).encode("utf-8")
     files["report/task_summary.md"] = _build_summary_md(task, findings, model).encode("utf-8")
     files["findings.json"] = json.dumps(findings, ensure_ascii=False, indent=2, default=str).encode("utf-8")
+    try:
+        from app.fusion import src_draft
+
+        drafts = [src_draft.build_src_draft(f, f.get("review") or {}) for f in findings]
+        files["report/src_submission_drafts.json"] = json.dumps(
+            {"task_id": task_id, "count": len(drafts), "items": drafts, "disclaimer": "草稿不自动提交，请人工确认"},
+            ensure_ascii=False, indent=2, default=str,
+        ).encode("utf-8")
+        files["report/src_submission_drafts.md"] = (
+            "\n\n---\n\n".join(str(d.get("markdown") or "") for d in drafts) or "（暂无漏洞草稿）\n"
+        ).encode("utf-8")
+    except Exception:
+        pass
     files["traffic.json"] = json.dumps(traffic, ensure_ascii=False, indent=2, default=str).encode("utf-8")
     cleanup = _cleanup_report(task_id, db_path)
     files["cleanup_report.json"] = json.dumps(cleanup, ensure_ascii=False, indent=2, default=str).encode("utf-8")

@@ -130,7 +130,7 @@ ROUTE_BINDINGS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "active_directory_domain": {
         "skills": ("active-directory-audit", "redteam-ops"),
-        "preferred_tools": ("audit_ad_domain", "protocol_enumerate", "active_protocol_enum", "ssh_exec"),
+        "preferred_tools": ("internal_recon_plan", "internal_recon_request", "internal_recon_execute", "audit_ad_domain", "protocol_enumerate", "active_protocol_enum", "ssh_exec"),
     },
     "ai_llm_app": {
         "skills": ("ai-llm-app-audit", "web-api-hunting"),

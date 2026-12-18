@@ -1092,3 +1092,79 @@ async def c2_forward_sweep(request: Request):
     from app.tools import c2_transfer
 
     return await asyncio.to_thread(c2_transfer.sweep_expired_forwards)
+
+
+# ---------------------------------------------------------------------------
+# 12. 内网侦察人工审批与审批后执行
+# ---------------------------------------------------------------------------
+
+class InternalReconRequestBody(BaseModel):
+    host: str
+    task_id: str = ""
+    ports: list[int] = Field(default_factory=list)
+    ad_result: dict[str, Any] | None = None
+    credentials_roles: list[str] = Field(default_factory=list)
+    ttl_seconds: int = 3600
+
+
+class InternalReconDecisionBody(BaseModel):
+    approve: bool = False
+    note: str = ""
+    ttl_seconds: int | None = None
+
+
+class InternalReconExecuteBody(BaseModel):
+    step_ids: list[str] = Field(default_factory=list)
+    credentials: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/internal-recon/request")
+async def internal_recon_request(body: InternalReconRequestBody, request: Request):
+    _require_non_observer(request)
+    from app.tools import internal_recon
+
+    return await asyncio.to_thread(
+        internal_recon.request_internal_recon_approval,
+        body.host, task_id=body.task_id, ports=body.ports, ad_result=body.ad_result,
+        credentials_roles=body.credentials_roles, ttl_seconds=body.ttl_seconds,
+    )
+
+
+@router.get("/internal-recon/approvals")
+async def internal_recon_approvals(request: Request, status: str = ""):
+    _require_non_observer(request)
+    from app.tools import internal_recon
+
+    items = await asyncio.to_thread(internal_recon.list_internal_recon_approvals, status=status)
+    return {"ok": True, "items": items, "count": len(items)}
+
+
+@router.post("/internal-recon/approvals/{approval_id}/decide")
+async def internal_recon_decide(approval_id: str, body: InternalReconDecisionBody, request: Request):
+    _require_non_observer(request)
+    from app.tools import internal_recon
+
+    return await asyncio.to_thread(
+        internal_recon.decide_internal_recon_approval, approval_id,
+        approve=body.approve, note=body.note, ttl_seconds=body.ttl_seconds,
+    )
+
+
+@router.post("/internal-recon/approvals/{approval_id}/execute")
+async def internal_recon_execute(approval_id: str, body: InternalReconExecuteBody, request: Request):
+    _require_non_observer(request)
+    from app.tools import internal_recon
+
+    return await asyncio.to_thread(
+        internal_recon.execute_internal_recon, approval_id,
+        step_ids=body.step_ids or None, credentials=body.credentials or None,
+    )
+
+
+@router.post("/autonomy/sweep")
+async def autonomy_sweep(request: Request):
+    """执行一次持续自治巡检（失联意图回收/空闲自动收尾入队/过期租约与审批清理/错误目标重排）。"""
+    _require_non_observer(request)
+    from app.orchestrator.autonomy_watch import run_autonomy_sweep
+
+    return await asyncio.to_thread(run_autonomy_sweep)

@@ -2232,6 +2232,41 @@ class Worker:
                 findings=findings, target_host=str(args.get("target_host") or ""),
             )
 
+        if name == "internal_recon_plan":
+            self._mark_tool_used(name, rnd)
+            host = str(args.get("host") or "").strip() or self.target
+            self._emit("tool_internal_recon_plan", round=rnd, host=host[:160])
+            return self.executor.internal_recon_plan(
+                host=host,
+                ports=args.get("ports") if isinstance(args.get("ports"), list) else None,
+                ad_result=args.get("ad_result") if isinstance(args.get("ad_result"), dict) else None,
+                credentials_roles=args.get("credentials_roles") if isinstance(args.get("credentials_roles"), list) else None,
+            )
+
+        if name == "internal_recon_request":
+            self._mark_tool_used(name, rnd)
+            host = str(args.get("host") or "").strip() or self.target
+            self._emit("tool_internal_recon_request", round=rnd, host=host[:160])
+            return self.executor.internal_recon_request(
+                host=host,
+                ports=args.get("ports") if isinstance(args.get("ports"), list) else None,
+                ad_result=args.get("ad_result") if isinstance(args.get("ad_result"), dict) else None,
+                credentials_roles=args.get("credentials_roles") if isinstance(args.get("credentials_roles"), list) else None,
+                ttl_seconds=int(args.get("ttl_seconds") or 3600),
+            )
+
+        if name == "internal_recon_execute":
+            self._mark_tool_used(name, rnd)
+            approval_id = str(args.get("approval_id") or "").strip()
+            if not approval_id:
+                return self._tool_arg_error("internal_recon_execute", "approval_id", "必须传入 approval_id。")
+            self._emit("tool_internal_recon_execute", round=rnd, approval_id=approval_id[:32])
+            return self.executor.internal_recon_execute(
+                approval_id=approval_id,
+                step_ids=args.get("step_ids") if isinstance(args.get("step_ids"), list) else None,
+                credentials=args.get("credentials") if isinstance(args.get("credentials"), dict) else None,
+            )
+
         if name == "audit_miniprogram":
             self._mark_tool_used(name, rnd)
             pkg_path = (args.get("path") or "").strip()
