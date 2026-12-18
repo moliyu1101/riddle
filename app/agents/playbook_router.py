@@ -82,7 +82,7 @@ ROUTE_BINDINGS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "api_authorization": {
         "skills": ("web-api-hunting", "threat-modeling"),
-        "preferred_tools": ("contract_test_matrix", "http_request", "http_batch", "audit_api_contracts", "diff_response", "login_session"),
+        "preferred_tools": ("auth_specialist", "contract_test_matrix", "http_request", "http_batch", "audit_api_contracts", "diff_response", "login_session"),
     },
     "component_exposure": {
         "skills": ("java-middleware-hunting", "cve-reproduction"),
@@ -106,7 +106,7 @@ ROUTE_BINDINGS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "auth_gateway_post_login": {
         "skills": ("web-api-hunting", "business-fraud-testing"),
-        "preferred_tools": ("login_session", "session_login", "http_request", "http_batch"),
+        "preferred_tools": ("auth_specialist", "login_session", "session_login", "http_request", "http_batch"),
     },
     "generic_admin_api": {
         "skills": ("web-api-hunting", "threat-modeling"),

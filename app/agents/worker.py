@@ -2192,6 +2192,22 @@ class Worker:
                 max_endpoints=int(args.get("max_endpoints") or 20),
             )
 
+        if name == "auth_specialist":
+            self._mark_tool_used(name, rnd)
+            self._emit(
+                "tool_auth_specialist", round=rnd,
+                has_jwt=bool(args.get("jwt_token")), has_oauth=bool(args.get("oauth_url")),
+                has_saml=bool(args.get("saml_xml")), has_reset=bool(args.get("reset_url")),
+            )
+            return self.executor.auth_specialist(
+                jwt_token=str(args.get("jwt_token") or ""),
+                oauth_url=str(args.get("oauth_url") or ""),
+                target_host=str(args.get("target_host") or ""),
+                saml_xml=str(args.get("saml_xml") or ""),
+                reset_url=str(args.get("reset_url") or ""),
+                set_cookie=str(args.get("set_cookie") or ""),
+            )
+
         if name == "audit_miniprogram":
             self._mark_tool_used(name, rnd)
             pkg_path = (args.get("path") or "").strip()

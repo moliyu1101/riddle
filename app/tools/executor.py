@@ -2005,6 +2005,23 @@ class ToolExecutor:
             max_endpoints=max_endpoints,
         )
 
+    def auth_specialist(
+        self,
+        jwt_token: str = "",
+        oauth_url: str = "",
+        target_host: str = "",
+        saml_xml: str = "",
+        reset_url: str = "",
+        set_cookie: str = "",
+    ) -> dict[str, Any]:
+        from app.tools.auth_specialist import auto_auth_specialist
+
+        return auto_auth_specialist(
+            jwt_token=jwt_token, oauth_url=oauth_url,
+            target_host=(target_host or self.target or "").strip(),
+            saml_xml=saml_xml, reset_url=reset_url, set_cookie=set_cookie,
+        )
+
     def audit_miniprogram(self, path: str) -> dict[str, Any]:
         from app.tools.miniprogram_auditor import audit_miniprogram_path
 

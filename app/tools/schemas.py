@@ -190,6 +190,24 @@ TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "auth_specialist",
+            "description": "认证专项自动检查器：离线分析 JWT（alg=none/弱密钥/kid/jku/过期）、OAuth/OIDC 授权参数（state/redirect_uri/nonce/PKCE）、SAML 响应结构（签名/多断言/过期/Audience）、密码重置 token 强度与 Set-Cookie 会话属性，输出结构化风险线索与验证建议。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "jwt_token": {"type": "string", "description": "可选：待分析的 JWT（可带 Bearer 前缀）"},
+                    "oauth_url": {"type": "string", "description": "可选：OAuth2/OIDC 授权请求 URL"},
+                    "target_host": {"type": "string", "description": "可选：目标主机，用于判断 redirect_uri 是否外部域"},
+                    "saml_xml": {"type": "string", "description": "可选：SAMLResponse XML 文本"},
+                    "reset_url": {"type": "string", "description": "可选：密码重置/邀请链接"},
+                    "set_cookie": {"type": "string", "description": "可选：Set-Cookie 响应头（多行用换行分隔）"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "login_form_scan",
             "description": "登录入口/表单侦察：探测常见登录路径，识别表单字段与验证码，给登录构造建议。定位登录入口后：无验证码可直接 credential_brute 弱口令验证；有验证码则人工过验证码后提供 Cookie。",
             "parameters": {
