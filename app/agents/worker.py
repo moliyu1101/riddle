@@ -187,12 +187,31 @@ class Worker:
     def _emit(self, kind: str, **data: Any) -> None:
         self.on_event(kind, data)
 
+    def _route_binding(self) -> dict[str, Any]:
+        route = (self.target_meta or {}).get("playbook_route") or {}
+        if not isinstance(route, dict) or not route.get("route_id"):
+            return {}
+        binding = route.get("binding")
+        if isinstance(binding, dict) and binding:
+            return binding
+        try:
+            from app.agents.playbook_router import binding_for_route
+
+            return binding_for_route(str(route.get("route_id") or ""))
+        except Exception:
+            return {}
+
     def _initial_js_tool_enabled(self) -> bool:
         if worker_config.js_tool_always_on:
             return True
         meta = self.target_meta or {}
         if (meta.get("site_collab_route") or {}).get("js_first"):
             return True
+        try:
+            if "analyze_javascript" in (self._route_binding().get("preferred_tools") or []):
+                return True
+        except Exception:
+            pass
         text = "\n".join([
             self.target,
             str(meta.get("title") or ""),
@@ -576,6 +595,21 @@ class Worker:
             )
         except Exception:
             pass
+        try:
+            route_obj = (self.target_meta or {}).get("playbook_route") or {}
+            if isinstance(route_obj, dict) and route_obj.get("route_id"):
+                from app.agents.playbook_router import render_route_binding_block
+
+                _rb = render_route_binding_block(route_obj)
+                if _rb:
+                    base_sys = f"{base_sys}\n\n{_rb}".strip()
+                    self._emit(
+                        "playbook_binding",
+                        route_id=str(route_obj.get("route_id") or ""),
+                        binding=route_obj.get("binding") or {},
+                    )
+        except Exception:
+            pass
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": base_sys + _shell_env_hint()},
             {"role": "user", "content": _WORKER_STATIC_PREFIX},
@@ -695,6 +729,15 @@ class Worker:
                     )
                 except Exception:
                     pass
+                _binding = self._route_binding()
+                _pref_tools = [str(x) for x in (_binding.get("preferred_tools") or []) if str(x)] if _binding else []
+                if _pref_tools:
+                    try:
+                        from app.agents.playbook_router import prioritize_tools_by_binding
+
+                        tools = prioritize_tools_by_binding(tools, _pref_tools)
+                    except Exception:
+                        pass
                 self._all_tools_cache = list(tools)
                 try:
                     from app.agents.tool_visibility import apply_tool_visibility
@@ -705,7 +748,10 @@ class Worker:
                     _vq = " ".join(
                         x for x in (str(self.target or ""), _intent_title, str(_meta.get("priority_reason") or "")) if x
                     )
-                    tools = apply_tool_visibility(tools, query_text=_vq, unlocked=getattr(self, "_unlocked_tools", None))
+                    _unlocked = set(getattr(self, "_unlocked_tools", None) or set())
+                    if _pref_tools:
+                        _unlocked |= set(_pref_tools)
+                    tools = apply_tool_visibility(tools, query_text=_vq, unlocked=_unlocked)
                 except Exception:
                     pass
                 send_messages = compact_messages(messages, rounds)

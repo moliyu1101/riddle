@@ -41,6 +41,7 @@ class RoutePlan:
             "avoid": list(self.avoid),
             "finish_hint": self.finish_hint,
             "alternates": list(self.alternates),
+            "binding": binding_for_route(self.route_id),
         }
 
 
@@ -72,6 +73,114 @@ _API_PATH_RE = re.compile(
     )
     """
 )
+
+# 路线 → 装配绑定：路由命中后实际注入对应技能包目录并置顶/解锁优先工具。
+ROUTE_BINDINGS: dict[str, dict[str, tuple[str, ...]]] = {
+    "directed_deepen": {
+        "skills": ("web-api-hunting", "threat-modeling", "src-acceptance"),
+        "preferred_tools": ("http_request", "http_batch", "diff_response", "browser_action", "verify_known_vuln"),
+    },
+    "api_authorization": {
+        "skills": ("web-api-hunting", "threat-modeling"),
+        "preferred_tools": ("http_request", "http_batch", "audit_api_contracts", "diff_response", "login_session"),
+    },
+    "component_exposure": {
+        "skills": ("java-middleware-hunting", "cve-reproduction"),
+        "preferred_tools": ("http_request", "http_batch", "protocol_enumerate", "service_auth_check", "verify_known_vuln"),
+    },
+    "devops_control_plane": {
+        "skills": ("cloud-k8s-audit", "cloud-ide-audit"),
+        "preferred_tools": ("http_request", "http_batch", "audit_k8s_cluster", "protocol_enumerate"),
+    },
+    "secret_storage_exposure": {
+        "skills": ("cloud-k8s-audit", "web-api-hunting"),
+        "preferred_tools": ("http_request", "http_batch", "analyze_javascript", "browser_action"),
+    },
+    "spa_js_api": {
+        "skills": ("web-api-hunting", "osint-recon"),
+        "preferred_tools": ("browser_action", "analyze_javascript", "http_batch", "http_request"),
+    },
+    "upload_business_idor": {
+        "skills": ("web-api-hunting", "business-fraud-testing"),
+        "preferred_tools": ("upload_probe", "http_request", "http_batch", "browser_action", "diff_response"),
+    },
+    "auth_gateway_post_login": {
+        "skills": ("web-api-hunting", "business-fraud-testing"),
+        "preferred_tools": ("login_session", "session_login", "http_request", "http_batch"),
+    },
+    "generic_admin_api": {
+        "skills": ("web-api-hunting", "threat-modeling"),
+        "preferred_tools": ("http_request", "http_batch", "diff_response", "sqli_probe", "injection_probe"),
+    },
+    "static_low_value": {
+        "skills": ("osint-recon",),
+        "preferred_tools": ("fofa_lookup", "fingerprint", "crawl_links", "http_batch"),
+    },
+    "miniprogram_backend": {
+        "skills": ("miniprogram-audit", "web-api-hunting"),
+        "preferred_tools": ("audit_miniprogram", "http_request", "http_batch"),
+    },
+    "apk_mobile_backend": {
+        "skills": ("mobile-apk-reverse", "web-api-hunting"),
+        "preferred_tools": ("audit_apk_package", "http_request", "http_batch"),
+    },
+    "cloud_k8s_cluster": {
+        "skills": ("cloud-k8s-audit", "cloud-ide-audit"),
+        "preferred_tools": ("audit_k8s_cluster", "http_request", "http_batch", "protocol_enumerate"),
+    },
+    "active_directory_domain": {
+        "skills": ("active-directory-audit", "redteam-ops"),
+        "preferred_tools": ("audit_ad_domain", "protocol_enumerate", "active_protocol_enum", "ssh_exec"),
+    },
+    "ai_llm_app": {
+        "skills": ("ai-llm-app-audit", "web-api-hunting"),
+        "preferred_tools": ("http_request", "http_batch", "injection_probe", "diff_response"),
+    },
+    "firmware_iot_device": {
+        "skills": ("firmware-device-audit", "rea-binary-reversing"),
+        "preferred_tools": ("audit_firmware_image", "protocol_enumerate", "active_protocol_enum", "http_request"),
+    },
+}
+_DEFAULT_ROUTE_BINDING: dict[str, tuple[str, ...]] = {
+    "skills": ("threat-modeling",),
+    "preferred_tools": ("http_request", "http_batch"),
+}
+
+
+def binding_for_route(route_id: str) -> dict[str, list[str]]:
+    """返回路线对应的技能包与优先工具绑定（未知路线回落通用默认绑定）。"""
+    raw = ROUTE_BINDINGS.get(str(route_id or "").strip()) or _DEFAULT_ROUTE_BINDING
+    return {
+        "skills": list(raw.get("skills") or ()),
+        "preferred_tools": list(raw.get("preferred_tools") or ()),
+    }
+
+
+def prioritize_tools_by_binding(
+    tools: list[dict], preferred_tools: list[str] | tuple[str, ...] | None
+) -> list[dict]:
+    """把路线优先工具稳定置顶（不丢弃其它工具，保持原有相对顺序）。"""
+    pref = [str(x) for x in (preferred_tools or []) if str(x)]
+    if not pref or not tools:
+        return list(tools or [])
+    rank = {name: idx for idx, name in enumerate(pref)}
+    head: list[dict] = []
+    tail: list[dict] = []
+    for t in tools:
+        fn = t.get("function") if isinstance(t, dict) and isinstance(t.get("function"), dict) else t
+        name = str(fn.get("name") or "") if isinstance(fn, dict) else ""
+        if name in rank:
+            head.append(t)
+        else:
+            tail.append(t)
+    head.sort(
+        key=lambda t: rank.get(
+            str(((t.get("function") if isinstance(t, dict) and isinstance(t.get("function"), dict) else t) or {}).get("name") or ""),
+            999,
+        )
+    )
+    return head + tail
+
 
 # 路线集合：定向深挖 + 几类通用攻击面 + 兜底/快速收敛。
 _ROUTES: tuple[_RouteDef, ...] = (
@@ -607,6 +716,35 @@ def render_playbook_block(plan: RoutePlan) -> str:
     lines.append(f"- 快速收敛：{plan.finish_hint}")
     if plan.alternates:
         lines.append(f"- 若首选路线无攻击面，再切：{' / '.join(plan.alternates[:3])}")
+    return "\n".join(lines) + "\n\n"
+
+
+def render_route_binding_block(plan: RoutePlan | dict | None, *, skills_dir=None) -> str:
+    """渲染路线装配绑定提示块：实际绑定技能包目录 + 优先工具 + 收敛条件。"""
+    if plan is None:
+        return ""
+    route = plan.as_dict() if isinstance(plan, RoutePlan) else dict(plan or {})
+    rid = str(route.get("route_id") or "").strip()
+    if not rid:
+        return ""
+    binding = route.get("binding") if isinstance(route.get("binding"), dict) else binding_for_route(rid)
+    skills = [str(s) for s in (binding.get("skills") or []) if str(s)]
+    tools = [str(t) for t in (binding.get("preferred_tools") or []) if str(t)]
+    lines = [f"# 打法路由装配绑定（{route.get('label') or rid} · {rid}）"]
+    if tools:
+        lines.append("- 优先工具（已置顶/强制可见）：" + "、".join(f"`{t}`" for t in tools[:10]))
+    if skills:
+        try:
+            from app.fusion.skill_packages import build_bound_skills_prompt_index
+
+            idx = build_bound_skills_prompt_index(skills, skills_dir=skills_dir)
+            if idx:
+                lines.append(idx)
+            else:
+                lines.append("- 绑定技能包：" + "、".join(f"`{s}`" for s in skills))
+        except Exception:
+            lines.append("- 绑定技能包：" + "、".join(f"`{s}`" for s in skills))
+    lines.append(f"- 快速收敛条件：{route.get('finish_hint') or '无实证危害时诚实收敛'}")
     return "\n".join(lines) + "\n\n"
 
 
