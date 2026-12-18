@@ -26,6 +26,7 @@ _EXTERNAL_TOOLS = frozenset({
     "crawl_links",
     "analyze_javascript",
     "audit_api_contracts",
+    "contract_test_matrix",
     "audit_miniprogram",
     "audit_apk_package",
     "service_auth_check",

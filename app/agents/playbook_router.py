@@ -82,7 +82,7 @@ ROUTE_BINDINGS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "api_authorization": {
         "skills": ("web-api-hunting", "threat-modeling"),
-        "preferred_tools": ("http_request", "http_batch", "audit_api_contracts", "diff_response", "login_session"),
+        "preferred_tools": ("contract_test_matrix", "http_request", "http_batch", "audit_api_contracts", "diff_response", "login_session"),
     },
     "component_exposure": {
         "skills": ("java-middleware-hunting", "cve-reproduction"),

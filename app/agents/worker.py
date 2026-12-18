@@ -2177,6 +2177,21 @@ class Worker:
             self._emit("tool_audit_contracts", round=rnd, url=url[:200])
             return self.executor.audit_api_contracts(url=url, spec_text=spec_text)
 
+        if name == "contract_test_matrix":
+            self._mark_tool_used(name, rnd)
+            url = (args.get("url") or "").strip()
+            spec_text = args.get("spec_text") or ""
+            if not url and not spec_text:
+                url = self.target
+            self._emit("tool_contract_test_matrix", round=rnd, url=url[:200])
+            return self.executor.contract_test_matrix(
+                url=url,
+                spec_text=spec_text,
+                include_write=bool(args.get("include_write", False)),
+                max_cases=int(args.get("max_cases") or 12),
+                max_endpoints=int(args.get("max_endpoints") or 20),
+            )
+
         if name == "audit_miniprogram":
             self._mark_tool_used(name, rnd)
             pkg_path = (args.get("path") or "").strip()

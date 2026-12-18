@@ -869,6 +869,23 @@ SESSION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "contract_test_matrix",
+            "description": "契约驱动自动测试矩阵：自动解析 OpenAPI/JS 接口清单并生成执行未授权访问探测、对象 ID 边界变异与参数探针（写方法默认跳过，受 Program Profile/限速/出网守卫约束），返回候选线索用于进一步取证。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "站点根地址、OpenAPI JSON URL、JS 文件 URL（留空使用当前目标）"},
+                    "spec_text": {"type": "string", "description": "可选：已获取的 OpenAPI/SourceMap JSON 文本"},
+                    "include_write": {"type": "boolean", "description": "是否允许执行写方法用例（默认 false，仅在明确授权写操作时置 true）", "default": False},
+                    "max_cases": {"type": "integer", "description": "最多执行用例数（默认 12，上限 50）", "default": 12},
+                    "max_endpoints": {"type": "integer", "description": "最多纳入接口数（默认 20）", "default": 20},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "audit_miniprogram",
             "description": "小程序包（.wxapkg 或解包目录）静态接口、云函数与敏感配置审计器：自动提取页面路由、后端 API 地址、云函数名与硬编码密钥，并将后端接口自动写入双图资产库。",
             "parameters": {

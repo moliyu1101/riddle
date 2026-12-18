@@ -1986,6 +1986,25 @@ class ToolExecutor:
             db_path=self.db_path_override,
         )
 
+    def contract_test_matrix(
+        self,
+        url: str = "",
+        spec_text: str = "",
+        include_write: bool = False,
+        max_cases: int = 12,
+        max_endpoints: int = 20,
+    ) -> dict[str, Any]:
+        from app.tools.api_test_matrix import auto_contract_matrix
+
+        return auto_contract_matrix(
+            self,
+            url=(url or self.target or "").strip(),
+            spec_text=spec_text or "",
+            include_write=bool(include_write),
+            max_cases=max_cases,
+            max_endpoints=max_endpoints,
+        )
+
     def audit_miniprogram(self, path: str) -> dict[str, Any]:
         from app.tools.miniprogram_auditor import audit_miniprogram_path
 
