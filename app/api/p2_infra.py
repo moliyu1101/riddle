@@ -447,3 +447,19 @@ async def post_tls_self_signed(body: TlsSelfSignedBody, request: Request):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"ok": True, **res}
+
+
+class EgressSelectBody(BaseModel):
+    task_id: str = ""
+    force_pool: bool | None = None
+    ssh_jump: dict[str, Any] | None = None
+
+
+@router.post("/egress/auto-select")
+async def post_egress_auto_select(body: EgressSelectBody, request: Request):
+    """自动选择任务出口（代理池 > SSH 跳板 SOCKS5 > 直连）并记录出口回执。"""
+    from app.tools.egress_auto import auto_select_task_egress
+
+    return await asyncio.to_thread(
+        auto_select_task_egress, body.task_id, force_pool=body.force_pool, ssh_jump=body.ssh_jump,
+    )

@@ -972,3 +972,123 @@ async def c2_beacon_report(body: dict[str, Any]):
         str((body or {}).get("task_id") or ""),
         env,
     )
+
+
+# ---------------------------------------------------------------------------
+# 11. C2 文件分块传输与端口转发租约
+# ---------------------------------------------------------------------------
+
+class C2FilePushBody(BaseModel):
+    filename: str = "file.bin"
+    data_b64: str = ""
+    chunk_size: int = 4096
+
+
+class C2FilePullBody(BaseModel):
+    filename: str = "file.bin"
+    chunk_size: int = 4096
+    expected_sha256: str = ""
+    expected_size: int = 0
+
+
+class C2FileChunkBody(BaseModel):
+    transfer_id: str
+    index: int = 0
+    data_b64: str = ""
+    total_chunks: int = 0
+
+
+class C2ForwardBody(BaseModel):
+    remote_host: str = "127.0.0.1"
+    remote_port: int = 80
+    listen_port: int = 0
+    ttl_seconds: int = 1800
+    confirm: bool = False
+
+
+@router.post("/c2/implants/{implant_id}/files/push")
+async def c2_file_push(implant_id: str, body: C2FilePushBody, request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_transfer
+
+    return await asyncio.to_thread(
+        c2_transfer.push_file, implant_id, body.filename, body.data_b64, chunk_size=body.chunk_size,
+    )
+
+
+@router.post("/c2/implants/{implant_id}/files/pull")
+async def c2_file_pull(implant_id: str, body: C2FilePullBody, request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_transfer
+
+    return await asyncio.to_thread(
+        c2_transfer.request_pull, implant_id, body.filename, chunk_size=body.chunk_size,
+        expected_sha256=body.expected_sha256, expected_size=body.expected_size,
+    )
+
+
+@router.post("/c2/files/chunks")
+async def c2_file_chunk(body: C2FileChunkBody, request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_transfer
+
+    return await asyncio.to_thread(
+        c2_transfer.submit_chunk, body.transfer_id, body.index, body.data_b64,
+        total_chunks=body.total_chunks or None,
+    )
+
+
+@router.get("/c2/implants/{implant_id}/files")
+async def c2_file_list(implant_id: str, request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_transfer
+
+    items = await asyncio.to_thread(c2_transfer.list_transfers, implant_id)
+    return {"ok": True, "items": items, "count": len(items)}
+
+
+@router.get("/c2/files/{transfer_id}")
+async def c2_file_get(transfer_id: str, request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_transfer
+
+    item = await asyncio.to_thread(c2_transfer.get_transfer, transfer_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="传输任务不存在")
+    return {"ok": True, "transfer": item}
+
+
+@router.post("/c2/implants/{implant_id}/forwards")
+async def c2_forward_create(implant_id: str, body: C2ForwardBody, request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_transfer
+
+    return await asyncio.to_thread(
+        c2_transfer.create_port_forward, implant_id, body.remote_host, body.remote_port,
+        listen_port=body.listen_port, ttl_seconds=body.ttl_seconds, confirm=body.confirm,
+    )
+
+
+@router.get("/c2/implants/{implant_id}/forwards")
+async def c2_forward_list(implant_id: str, request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_transfer
+
+    items = await asyncio.to_thread(c2_transfer.list_port_forwards, implant_id)
+    return {"ok": True, "items": items, "count": len(items)}
+
+
+@router.post("/c2/forwards/{forward_id}/stop")
+async def c2_forward_stop(forward_id: str, request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_transfer
+
+    return await asyncio.to_thread(c2_transfer.stop_port_forward, forward_id, reason="manual")
+
+
+@router.post("/c2/forwards/sweep")
+async def c2_forward_sweep(request: Request):
+    _require_non_observer(request)
+    from app.tools import c2_transfer
+
+    return await asyncio.to_thread(c2_transfer.sweep_expired_forwards)
