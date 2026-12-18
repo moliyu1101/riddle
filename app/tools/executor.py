@@ -2501,6 +2501,7 @@ class ToolExecutor:
         login_url: str = "",
         username: str = "",
         password: str = "",
+        totp_secret: str = "",
     ) -> dict[str, Any]:
         """登录态自动化：自动登录并保持会话。"""
         try:
@@ -2508,7 +2509,9 @@ class ToolExecutor:
         except CommandBlocked as e:
             return {"ok": False, "blocked": True, "error": str(e)}
         try:
-            return _login_session(self, login_url=login_url, username=username, password=password)
+            return _login_session(
+                self, login_url=login_url, username=username, password=password, totp_secret=totp_secret,
+            )
         except Exception as e:
             return {"ok": False, "error": f"login_session 异常: {type(e).__name__}: {e}"}
 

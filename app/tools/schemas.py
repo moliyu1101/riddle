@@ -181,6 +181,7 @@ TOOL_SCHEMAS = [
                     "login_url": {"type": "string", "description": "登录页或登录 API URL"},
                     "username": {"type": "string", "description": "账号"},
                     "password": {"type": "string", "description": "密码"},
+                    "totp_secret": {"type": "string", "description": "可选：Base32 TOTP 种子（2FA 二次验证时自动计算动态码）"},
                 },
                 "required": ["login_url", "username", "password"],
             },

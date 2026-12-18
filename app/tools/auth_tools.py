@@ -291,6 +291,7 @@ def login_session(
     login_url: str = "",
     username: str = "",
     password: str = "",
+    totp_secret: str = "",
 ) -> dict[str, Any]:
     """登录态自动化：自动登录并保持会话，后续 http_request 自动携带。"""
     url = _strip(login_url)
@@ -301,7 +302,9 @@ def login_session(
     from app.agents.auth_bootstrap import try_user_login
 
     session_snap = executor.snapshot_session()
-    res = try_user_login(executor, url, _strip(username), _strip(password))
+    res = try_user_login(
+        executor, url, _strip(username), _strip(password), totp_secret=_strip(totp_secret),
+    )
     if res.get("ok"):
         cookies = sorted(getattr(executor, "_session_cookies", {}).keys())
         return {

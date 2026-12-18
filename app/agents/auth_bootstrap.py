@@ -52,6 +52,10 @@ def normalize_binding(raw: dict | None) -> dict[str, Any]:
     cookie = _strip(src.get("cookie"))
     authorization = _strip(src.get("authorization") or src.get("Authorization"))
     login_url = _strip(src.get("login_url"))
+    totp_secret = _strip(src.get("totp_secret") or src.get("totp"))
+    username_field = _strip(src.get("username_field")) or "username"
+    password_field = _strip(src.get("password_field")) or "password"
+    totp_field = _strip(src.get("totp_field")) or "totp"
     note = _strip(src.get("note"))
     blob = _strip(src.get("raw"))
 
@@ -68,6 +72,10 @@ def normalize_binding(raw: dict | None) -> dict[str, Any]:
         m = _BEARER_RE.search(blob)
         if m and not authorization:
             authorization = f"Bearer {m.group(1)}"
+        if not totp_secret:
+            m = re.search(r"(?im)^\s*(?:totp(?:_secret)?|otp_secret)\s*[:=]\s*([A-Z2-7][A-Z2-7=\s-]{10,64})\s*$", blob)
+            if m:
+                totp_secret = m.group(1).strip()
         m = _USER_PASS_LINE.search(blob)
         if m and not (username and password):
             username, password = m.group(1), m.group(2)
@@ -95,6 +103,8 @@ def normalize_binding(raw: dict | None) -> dict[str, Any]:
         kinds.append("bearer")
     if username and password:
         kinds.append("password")
+    if totp_secret:
+        kinds.append("totp")
 
     return {
         "target": target,
@@ -103,6 +113,10 @@ def normalize_binding(raw: dict | None) -> dict[str, Any]:
         "cookie": cookie,
         "authorization": authorization,
         "login_url": login_url,
+        "totp_secret": totp_secret,
+        "username_field": username_field,
+        "password_field": password_field,
+        "totp_field": totp_field,
         "note": note,
         "cookies": cookies,
         "headers": headers,
@@ -338,6 +352,7 @@ def _merge_contexts(items: list[dict]) -> dict[str, Any]:
     headers: dict[str, str] = {}
     kinds: list[str] = []
     username = password = login_url = ""
+    totp_secret = totp_field = username_field = password_field = ""
     for it in items:
         cookies.update(it.get("cookies") or {})
         headers.update(it.get("headers") or {})
@@ -345,6 +360,14 @@ def _merge_contexts(items: list[dict]) -> dict[str, Any]:
             username, password = it["username"], it["password"]
         if it.get("login_url"):
             login_url = it["login_url"]
+        if it.get("totp_secret"):
+            totp_secret = it["totp_secret"]
+        if it.get("totp_field"):
+            totp_field = it["totp_field"]
+        if it.get("username_field"):
+            username_field = it["username_field"]
+        if it.get("password_field"):
+            password_field = it["password_field"]
         for k in it.get("kinds") or []:
             if k not in kinds:
                 kinds.append(k)
@@ -354,6 +377,10 @@ def _merge_contexts(items: list[dict]) -> dict[str, Any]:
         "cookies": cookies,
         "headers": headers,
         "login_url": login_url,
+        "totp_secret": totp_secret,
+        "totp_field": totp_field or "totp",
+        "username_field": username_field or "username",
+        "password_field": password_field or "password",
         "kinds": kinds,
         "cookie_names": sorted(cookies.keys()),
         "header_names": sorted(headers.keys()),
@@ -433,6 +460,8 @@ def bootstrap_auth(executor: Any, auth_context: dict | None, base_url: str) -> A
     username = _strip(ctx.get("username"))
     password = _strip(ctx.get("password"))
     login_url = _strip(ctx.get("login_url"))
+    totp_secret = _strip(ctx.get("totp_secret"))
+    totp_field = _strip(ctx.get("totp_field")) or "totp"
 
     if not kinds:
         if cookies:
@@ -471,7 +500,7 @@ def bootstrap_auth(executor: Any, auth_context: dict | None, base_url: str) -> A
         )
 
     # 3) 账密登录
-    login_res = try_user_login(executor, base_url, username, password, login_url)
+    login_res = try_user_login(executor, base_url, username, password, login_url, totp_secret=totp_secret, totp_field=totp_field)
     status = "login_ok" if login_res.get("ok") else "login_fail"
     return AuthAttemptResult(
         used=True, matched=True, status=status, kinds=kinds,
@@ -488,8 +517,10 @@ def try_user_login(
     username: str,
     password: str,
     login_url: str = "",
+    totp_secret: str = "",
+    totp_field: str = "totp",
 ) -> dict[str, Any]:
-    """Best-effort 表单登录；成功则会话 jar 已吸收 Set-Cookie。"""
+    """Best-effort 表单登录（自动处理隐藏字段与 TOTP 2FA）；成功则会话 jar 已吸收 Set-Cookie。"""
     base = _strip(base_url)
     if not base:
         return {"ok": False, "reason": "无目标 URL"}
@@ -497,6 +528,29 @@ def try_user_login(
     base = ensure_scheme(base)  # 裸合法 IPv6 补方括号(http://[2001:db8::1])，避免登录候选 URL 非法
     _p = safe_urlparse(base)
     origin = f"{_p.scheme or 'http'}://{_p.netloc}" if _p.netloc else base
+
+    def _totp_now() -> str:
+        if not _strip(totp_secret):
+            return ""
+        try:
+            from app.vault import generate_totp
+
+            return generate_totp(_strip(totp_secret))
+        except Exception:
+            return ""
+
+    _otp_keys = ("otp", "totp", "mfa", "2fa", "google", "authenticator", "verifycode", "verify_code")
+
+    def _find_otp_field(fields: dict[str, str]) -> str:
+        tf = _strip(totp_field).lower()
+        for k in fields:
+            if k.lower() == tf:
+                return k
+        for k in fields:
+            kl = k.lower()
+            if any(tok in kl for tok in _otp_keys):
+                return k
+        return ""
 
     candidates: list[str] = []
     if login_url:
@@ -520,17 +574,21 @@ def try_user_login(
             body = body.decode("utf-8", "ignore")
         form = _extract_login_form(body, page_url)
         if not form:
-            # JSON 风格：直接 POST 常见字段
+            # JSON 风格：直接 POST 常见字段（含 TOTP）
             for api_path in ("/api/login", "/api/user/login", "/api/auth/login", "/login"):
                 api_url = urljoin(origin + "/", api_path.lstrip("/"))
                 if api_url in seen:
                     continue
                 seen.add(api_url)
+                payload: dict[str, Any] = {
+                    "username": username, "password": password,
+                    "userName": username, "account": username,
+                }
+                code = _totp_now()
+                if code:
+                    payload.update({"totp": code, "otp": code, "totp_code": code, "mfa_code": code})
                 post = executor.http_request(
-                    api_url, method="POST",
-                    json_body={"username": username, "password": password,
-                               "userName": username, "account": username},
-                    follow_redirects=True, timeout=15,
+                    api_url, method="POST", json_body=payload, follow_redirects=True, timeout=15,
                 )
                 verdict = _judge_login_success(executor, post, origin)
                 if verdict.get("ok"):
@@ -553,17 +611,42 @@ def try_user_login(
         data[user_keys[0]] = username
         data[pass_keys[0]] = password
 
-        body_enc = "&".join(f"{_q(k)}={_q(v)}" for k, v in data.items())
-        post = executor.http_request(
-            post_url, method="POST",
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-            data=body_enc,
-            follow_redirects=True, timeout=20,
-        )
-        verdict = _judge_login_success(executor, post, origin, form_url=page_url)
+        code = _totp_now()
+        otp_filled_key = ""
+        if code:
+            otp_filled_key = _find_otp_field(data)
+            if otp_filled_key:
+                data[otp_filled_key] = code
+
+        def _submit_form(fields: dict[str, str]) -> dict:
+            body_enc = "&".join(f"{_q(k)}={_q(v)}" for k, v in fields.items())
+            post = executor.http_request(
+                post_url, method="POST",
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                data=body_enc,
+                follow_redirects=True, timeout=20,
+            )
+            return _judge_login_success(executor, post, origin, form_url=page_url)
+
+        verdict = _submit_form(data)
         if verdict.get("ok"):
             return verdict
         last_reason = verdict.get("reason") or last_reason
+
+        # 第一步登录后进入二次验证页面：OTP 单字段提交（同 URL）再试一次
+        reason_l = str(verdict.get("reason") or "").lower()
+        if _strip(totp_secret) and not otp_filled_key and any(
+            tok in reason_l for tok in ("otp", "totp", "验证码", "二次", "两步", "mfa", "2fa", "verify")
+        ):
+            code2 = _totp_now()
+            if code2:
+                fields2 = dict(data)
+                fields2[_strip(totp_field) or "totp"] = code2
+                fields2["otp"] = code2
+                verdict2 = _submit_form(fields2)
+                if verdict2.get("ok"):
+                    return verdict2
+                last_reason = verdict2.get("reason") or last_reason
 
     return {"ok": False, "reason": last_reason}
 

@@ -1845,7 +1845,10 @@ class Worker:
                     "必须传登录 URL、账号、密码；无明确目标就别空调用。",
                 )
             self._emit("tool_login_session", round=rnd, login_url=login_url[:200], username=username[:60])
-            return self.executor.login_session(login_url=login_url, username=username, password=password)
+            return self.executor.login_session(
+                login_url=login_url, username=username, password=password,
+                totp_secret=(args.get("totp_secret") or "").strip(),
+            )
 
         if name == "login_form_scan":
             self._mark_tool_used(name, rnd)
