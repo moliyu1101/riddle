@@ -185,6 +185,7 @@ npm --prefix frontend run dev
 | `RIDDLE_EVIDENCE_DIR` | 不可变证据 blob 存储目录（默认数据库同级 `evidence_blobs/`） |
 | `RIDDLE_SCOPE_AUTO_APPROVE` | 范围自主扩面三档策略：`off` / `covered` / `all` |
 | `RIDDLE_EGRESS_GUARD` | 子进程出网守卫：`auto`（Program Profile 存在时代理不可用即 fail-closed）/ `1` 强制开启 / `0` 关闭 |
+| `RIDDLE_AUTONOMY_SWEEP_SECONDS` | 持续自治巡检周期（秒，默认 `120`；`0` 关闭）：失联意图回收 / 空闲自动收尾入队 / 过期租约与审批清理 / 临时失败目标重排 |
 
 > **登录与三权分立说明**
 > - 未配置任何令牌时，本地可直接免密进入控制台（默认全权限）。
@@ -215,6 +216,10 @@ npm --prefix frontend run dev
 | 监听租约 | `POST /api/p4/c2/listener/start`（支持 `ttl_seconds`）· `POST /api/p4/c2/listener/sweep` · `POST /api/p4/c2/listener/firewall-plan` |
 | 治理与资源 | `GET /api/p2/resource` · `GET /api/p2/traffic/idscan` · `GET /api/p2/evidence/blob/{sha256}` · `GET|POST|DELETE /api/p2/llm/quotas`（支持 `profile`）· `GET /api/p2/llm/records?profile=` |
 | 情报流 | `GET /api/fusion/intel/recent?sort=risk|epss|cvss|recent&kev_only=&min_epss=` · `POST /api/fusion/intel/sync` · `POST /api/fusion/intel/match` |
+| 自动收尾与交付 | `POST /api/fusion/report/task/{task_id}/finalize` · `GET /api/fusion/report/task/{task_id}/evidence-pack` · `GET /api/fusion/report/task/{task_id}/src-drafts` |
+| C2 文件与隧道 | `POST /api/p4/c2/implants/{id}/files/push|pull` · `POST /api/p4/c2/files/chunks` · `GET /api/p4/c2/files/{transfer_id}` · `POST|GET /api/p4/c2/implants/{id}/forwards` · `POST /api/p4/c2/forwards/{id}/stop` · `POST /api/p4/c2/forwards/sweep` |
+| 内网审批执行 | `POST /api/p4/internal-recon/request` · `GET /api/p4/internal-recon/approvals` · `POST /api/p4/internal-recon/approvals/{id}/decide` · `POST /api/p4/internal-recon/approvals/{id}/execute` |
+| 自动选路与巡检 | `POST /api/p2/egress/auto-select` · `POST /api/p4/autonomy/sweep` · `GET /api/p4/tasks/{task_id}/autopilot`（含控制面阶段与待处理 effects） |
 
 ---
 
