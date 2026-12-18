@@ -143,6 +143,13 @@ async def lifespan(app: FastAPI):
     memory_task = asyncio.create_task(run_periodic_memory_reclaim())
     backup_task = asyncio.create_task(run_periodic_backup())
     intel_sync_task = asyncio.create_task(run_periodic_intel_sync())
+    autonomy_task = None
+    try:
+        from app.orchestrator.autonomy_watch import run_periodic_autonomy_sweep
+
+        autonomy_task = asyncio.create_task(run_periodic_autonomy_sweep())
+    except Exception:
+        pass
     mcp_health_task = None
     try:
         from app.tools.mcp_client import check_all_mcp_healths, mcp_health_check_allowed
@@ -204,6 +211,9 @@ async def lifespan(app: FastAPI):
         backup_task.cancel()
         intel_sync_task.cancel()
         wait_list = [lag_monitor, cleanup_task, memory_task, backup_task, intel_sync_task]
+        if autonomy_task is not None:
+            autonomy_task.cancel()
+            wait_list.append(autonomy_task)
         if notify_queue_task is not None:
             notify_queue_task.cancel()
             wait_list.append(notify_queue_task)
