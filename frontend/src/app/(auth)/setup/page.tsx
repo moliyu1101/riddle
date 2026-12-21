@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-
 import { useRouter } from "next/navigation";
+import { AlertTriangle, ArrowRight, KeyRound, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,8 +17,6 @@ export default function SetupPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(true);
-  // 查不到初始化状态时不能默认当成"未初始化"——那样会把初始化表单摆给一个
-  // 其实已经设过密码的实例，用户照着填就会覆盖掉原密码。此时关闭入口。
   const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
@@ -49,7 +47,7 @@ export default function SetupPage() {
     try {
       const { token } = await api.initPassword(password);
       auth.setToken(token);
-      router.replace("/function/tasks");
+      router.replace("/dashboard");
     } catch (err) {
       setError(err instanceof Error ? err.message : "初始化失败");
     } finally {
@@ -60,57 +58,83 @@ export default function SetupPage() {
   if (checking) return null;
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-muted/40 p-6">
-      {/* 与登录页同形态：居中单卡片，不带任何可哈希的图片资源 */}
-      <div className="w-full max-w-sm">
-        <div className="space-y-10 rounded-2xl border bg-card p-8 shadow-lg lg:p-10">
-          <div className="space-y-4 text-center">
-            <h2 className="font-medium text-2xl tracking-tight">{unavailable ? "无法确认初始化状态" : "初始化密码"}</h2>
-            <p className="mx-auto max-w-xl text-muted-foreground">
+    <div className="ops-grid-bg relative flex min-h-screen items-center justify-center bg-background px-4 py-12">
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(600px circle at 50% 10%, color-mix(in oklch, var(--primary) 10%, transparent), transparent 65%)",
+        }}
+      />
+      <div className="riddle-fade relative w-full max-w-[380px] rounded-2xl border border-border/80 bg-card/92 p-7 shadow-lg backdrop-blur-md">
+        <div className="mb-6 flex flex-col items-center gap-3 text-center">
+          <div className="flex size-11 items-center justify-center rounded-xl border border-primary/25 bg-primary/10 text-primary">
+            <KeyRound className="size-5" />
+          </div>
+          <div className="space-y-1">
+            <h1 className="font-semibold text-lg tracking-tight">
+              {unavailable ? "无法确认初始化状态" : "初始化访问口令"}
+            </h1>
+            <p className="text-muted-foreground text-xs leading-relaxed">
               {unavailable
-                ? "后端或数据库暂时不可用。为避免覆盖实例上已有的密码，初始化入口已临时关闭——请恢复服务后重试。"
-                : "首次使用，请为账户设置一个登录密码（至少 8 位）"}
+                ? "后端或数据库暂时不可用，为避免覆盖已有口令已临时关闭入口。"
+                : "首次部署，请设置一个至少 8 位的访问口令"}
             </p>
           </div>
-          {unavailable ? (
-            <div className="flex flex-col gap-4">
-              {error && <p className="text-center text-destructive text-sm">{error}</p>}
-              <Button type="button" className="w-full" onClick={() => window.location.reload()}>
-                重试
-              </Button>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="password">新密码</Label>
-                <Input
-                  id="password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="至少 8 位"
-                  autoFocus
-                  autoComplete="new-password"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="confirm">确认密码</Label>
-                <Input
-                  id="confirm"
-                  type="password"
-                  value={confirm}
-                  onChange={(e) => setConfirm(e.target.value)}
-                  placeholder="再次输入密码"
-                  autoComplete="new-password"
-                />
-              </div>
-              {error && <p className="text-destructive text-sm">{error}</p>}
-              <Button type="submit" className="w-full" disabled={loading || !password || !confirm}>
-                {loading ? "保存中..." : "设置密码并登录"}
-              </Button>
-            </form>
-          )}
         </div>
+
+        {unavailable ? (
+          <div className="space-y-3">
+            {error ? (
+              <div className="flex items-center gap-2 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-destructive text-xs">
+                <AlertTriangle className="size-3.5 shrink-0" />
+                <span>{error}</span>
+              </div>
+            ) : null}
+            <Button type="button" className="h-10 w-full" onClick={() => window.location.reload()}>
+              重新检测
+            </Button>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="setup-password" className="text-xs font-medium">新口令</Label>
+              <Input
+                id="setup-password"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="至少 8 位"
+                autoFocus
+                autoComplete="new-password"
+                className="h-10 bg-background"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="setup-confirm" className="text-xs font-medium">确认口令</Label>
+              <Input
+                id="setup-confirm"
+                type="password"
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+                placeholder="再次输入口令"
+                autoComplete="new-password"
+                className="h-10 bg-background"
+              />
+            </div>
+            {error ? (
+              <div className="flex items-center gap-2 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-destructive text-xs">
+                <AlertTriangle className="size-3.5 shrink-0" />
+                <span>{error}</span>
+              </div>
+            ) : null}
+            <Button type="submit" className="h-10 w-full gap-1.5 font-medium" disabled={loading || !password || !confirm}>
+              {loading ? <Loader2 className="size-4 animate-spin" /> : null}
+              设置并进入工作台
+              {!loading ? <ArrowRight className="size-4" /> : null}
+            </Button>
+          </form>
+        )}
       </div>
     </div>
   );
