@@ -824,6 +824,35 @@ async def distill_finding_to_kb(
         await session.commit()
         await refresh_kb_cache(session)
 
+    # Dual-write distilled finding into Riddle 1.0 self-evolving VectorExperienceStore
+    try:
+        from app.knowledge_memory.evolution import sanitize_experience_text
+        from app.knowledge_memory.vector_store import VectorExperienceStore, log_evolution_event
+
+        store = VectorExperienceStore()
+        host = str(synth.get("source_host") or "")
+        rec = store.store_experience(
+            kind=str(synth.get("vuln_type") or "distilled")[:48],
+            fingerprint=str(match_key)[:120],
+            preconditions={},
+            method_summary=sanitize_experience_text(str(synth.get("summary") or ""), host=host),
+            payload_template=sanitize_experience_text(str(getattr(finding, "poc", "") or ""), host=host),
+            success_criteria="结合实际业务数据/权限越界证据复核",
+            polarity="positive",
+            origin="distilled",
+            source_task_id=str(finding.task_id or ""),
+            host=host,
+        )
+        log_evolution_event(
+            "distill_positive",
+            f"漏洞成果同步蒸馏入条件经验库：{synth.get('vuln_type')}",
+            source_task_id=str(finding.task_id or ""),
+            experience_id=rec["id"],
+            target_ref=str(match_key),
+        )
+    except Exception:
+        pass
+
     pl = it.payload or {}
     return {
         "id": it.id,

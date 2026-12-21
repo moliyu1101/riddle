@@ -169,18 +169,32 @@ _PROBES: dict[str, list[dict[str, Any]]] = {
 }
 
 
-def get_verify_actions(name: str) -> list[dict[str, Any]] | None:
-    """按漏洞名取结构化探针；命中注册表返回探针列表，否则 None（回落到 verify 文本）。"""
+def get_verify_actions(name: str, *, include_dynamic: bool = True, db_path: str | None = None) -> list[dict[str, Any]] | None:
+    """按漏洞名取结构化探针：静态内置 + 经验库动态沉淀/情报编译探针。"""
     if not name:
         return None
+    out: list[dict[str, Any]] = []
     actions = _PROBES.get(name)
     if actions:
-        return [dict(a) for a in actions][:_MAX_PROBES]
-    # 宽松匹配：漏洞名与注册表键互相包含
-    for key, acts in _PROBES.items():
-        if key in name or name in key:
-            return [dict(a) for a in acts][:_MAX_PROBES]
-    return None
+        out.extend(dict(a) for a in actions)
+    else:
+        for key, acts in _PROBES.items():
+            if key in name or name in key:
+                out.extend(dict(a) for a in acts)
+                break
+    if include_dynamic:
+        try:
+            from app.knowledge_memory.vector_store import VectorExperienceStore
+
+            dyn = VectorExperienceStore(db_path=db_path).list_dynamic_probes(name)
+            seen_paths = {str(a.get("path") or "") for a in out}
+            for d in dyn:
+                if d.get("path") and d["path"] not in seen_paths:
+                    out.append(d)
+                    seen_paths.add(d["path"])
+        except Exception:
+            pass
+    return out[:_MAX_PROBES] if out else None
 
 
 def has_structured_probes(name: str) -> bool:

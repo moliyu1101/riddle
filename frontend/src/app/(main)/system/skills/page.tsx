@@ -2,16 +2,21 @@
 
 import * as React from "react";
 import {
+  Activity,
+  ArrowUpRight,
   BookOpen,
+  Brain,
   Download,
   FilePlus,
   FileText,
+  Lock,
   Plus,
   RefreshCw,
   Save,
   Search,
   Sparkles,
   Trash2,
+  Unlock,
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -44,7 +49,24 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { type SkillPackageItem, riddleApi } from "@/lib/riddle-api";
+import { type EvolutionOverviewResponse, type ExperienceItem, v3Api } from "@/lib/v3-api";
 import { cn } from "@/lib/utils";
+
+const POLARITY_META: Record<string, { label: string; className: string }> = {
+  positive: { label: "正向技法", className: "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" },
+  negative: { label: "负向避坑", className: "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300" },
+  evasion: { label: "WAF 绕过", className: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300" },
+};
+
+const EVO_EVENT_LABELS: Record<string, string> = {
+  distill_positive: "正向经验蒸馏",
+  distill_negative: "负向避坑沉淀",
+  distill_evasion: "WAF 绕过沉淀",
+  skill_promoted: "自动晋升技能包",
+  pruned: "低效经验淘汰",
+  cve_compiled: "CVE 情报编译",
+  tool_forged: "自主工具锻造",
+};
 
 const KB_CATEGORY_LABELS: Record<string, string> = {
   rules: "方法论规则",
@@ -85,6 +107,33 @@ export default function SkillsStudioPage() {
   const [editKbKeyword, setEditKbKeyword] = React.useState("");
   const [editKbContent, setEditKbContent] = React.useState("");
   const [editKbEnabled, setEditKbEnabled] = React.useState(true);
+
+  // Self-evolving vector memory & evolution timeline
+  const [evoOverview, setEvoOverview] = React.useState<EvolutionOverviewResponse | null>(null);
+  const [experiences, setExperiences] = React.useState<ExperienceItem[]>([]);
+  const [expPolarity, setExpPolarity] = React.useState<"all" | "positive" | "negative" | "evasion">("all");
+  const [expQuery, setExpQuery] = React.useState("");
+  const [recallQuery, setRecallQuery] = React.useState("");
+  const [recallResults, setRecallResults] = React.useState<ExperienceItem[]>([]);
+  const [compilingIntel, setCompilingIntel] = React.useState(false);
+
+  const loadEvolution = React.useCallback(async () => {
+    try {
+      const [ov, ex] = await Promise.all([
+        v3Api.getEvolutionOverview(),
+        v3Api.listExperiences({
+          polarity: expPolarity === "all" ? undefined : expPolarity,
+          q: expQuery.trim() || undefined,
+        }),
+      ]);
+      setEvoOverview(ov);
+      setExperiences(ex.items ?? []);
+    } catch {}
+  }, [expPolarity, expQuery]);
+
+  React.useEffect(() => {
+    void loadEvolution();
+  }, [loadEvolution]);
 
   const loadSkills = React.useCallback(async () => {
     try {
@@ -254,6 +303,12 @@ export default function SkillsStudioPage() {
         <TabsList className="bg-muted/45 p-1">
           <TabsTrigger value="skills" className="h-7 gap-1.5 px-3 text-xs">
             <Sparkles className="size-3.5" /> 技能包 ({skills.length})
+          </TabsTrigger>
+          <TabsTrigger value="memory" className="h-7 gap-1.5 px-3 text-xs">
+            <Brain className="size-3.5" /> 条件经验库 ({evoOverview?.counts.total ?? experiences.length})
+          </TabsTrigger>
+          <TabsTrigger value="evolution" className="h-7 gap-1.5 px-3 text-xs">
+            <Activity className="size-3.5" /> 进化轨迹 ({evoOverview?.events.length ?? 0})
           </TabsTrigger>
           <TabsTrigger value="knowledge" className="h-7 gap-1.5 px-3 text-xs">
             <BookOpen className="size-3.5" /> 蒸馏知识 ({kbItems.length})
@@ -473,6 +528,203 @@ export default function SkillsStudioPage() {
                   </div>
                 );
               })}
+            </div>
+          )}
+        </TabsContent>
+
+        <TabsContent value="memory" className="space-y-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+            <div className="rounded-xl border border-border/75 bg-card px-3.5 py-2.5">
+              <div className="text-[11px] text-muted-foreground">正向技法</div>
+              <div className="mt-0.5 font-semibold text-lg tabular-nums">{evoOverview?.counts.positive ?? 0}</div>
+            </div>
+            <div className="rounded-xl border border-border/75 bg-card px-3.5 py-2.5">
+              <div className="text-[11px] text-muted-foreground">负向避坑</div>
+              <div className="mt-0.5 font-semibold text-lg tabular-nums">{evoOverview?.counts.negative ?? 0}</div>
+            </div>
+            <div className="rounded-xl border border-border/75 bg-card px-3.5 py-2.5">
+              <div className="text-[11px] text-muted-foreground">WAF 绕过</div>
+              <div className="mt-0.5 font-semibold text-lg tabular-nums">{evoOverview?.counts.evasion ?? 0}</div>
+            </div>
+            <div className="rounded-xl border border-border/75 bg-card px-3.5 py-2.5">
+              <div className="text-[11px] text-muted-foreground">已自动晋升技能</div>
+              <div className="mt-0.5 font-semibold text-lg tabular-nums">{evoOverview?.counts.promoted_skills ?? 0}</div>
+            </div>
+            <div className="rounded-xl border border-border/75 bg-card px-3.5 py-2.5">
+              <div className="text-[11px] text-muted-foreground">已自动淘汰</div>
+              <div className="mt-0.5 font-semibold text-lg tabular-nums">{evoOverview?.counts.archived ?? 0}</div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 rounded-lg bg-muted/50 p-0.5 text-[11px]">
+              {(["all", "positive", "negative", "evasion"] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setExpPolarity(p)}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 font-medium transition-colors",
+                    expPolarity === p ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {p === "all" ? "全部" : POLARITY_META[p].label}
+                </button>
+              ))}
+            </div>
+            <div className="relative min-w-[200px] flex-1 max-w-xs">
+              <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground" />
+              <Input value={expQuery} onChange={(e) => setExpQuery(e.target.value)} placeholder="按指纹/摘要检索…" className="h-8 pl-8 text-xs" />
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-auto h-8 gap-1.5 text-xs"
+              disabled={compilingIntel}
+              onClick={async () => {
+                setCompilingIntel(true);
+                try {
+                  const res = await v3Api.compileVulnIntel();
+                  toast.success(`已编译 ${res.compiled} 条高危情报为可执行经验（跳过 ${res.skipped}）`);
+                  await loadEvolution();
+                } catch (err) {
+                  toast.error(`编译失败：${err instanceof Error ? err.message : String(err)}`);
+                } finally {
+                  setCompilingIntel(false);
+                }
+              }}
+            >
+              <Sparkles className="size-3.5" /> {compilingIntel ? "编译中…" : "编译高危情报"}
+            </Button>
+          </div>
+
+          <div className="rounded-xl border border-border/75 bg-muted/15 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                value={recallQuery}
+                onChange={(e) => setRecallQuery(e.target.value)}
+                placeholder="在线语义召回调试（例如：nacos 认证绕过 / idor 越权）…"
+                className="h-8 flex-1 bg-background text-xs"
+              />
+              <Button
+                size="sm"
+                className="h-8 text-xs"
+                onClick={async () => {
+                  if (!recallQuery.trim()) return;
+                  const res = await v3Api.recallExperiences({ query: recallQuery.trim(), top_k: 5 });
+                  setRecallResults(res.items ?? []);
+                  if ((res.items ?? []).length === 0) toast.info("未命中满足相似度的经验");
+                }}
+              >
+                测试召回
+              </Button>
+            </div>
+            {recallResults.length > 0 ? (
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                {recallResults.map((r) => (
+                  <div key={r.id} className="rounded-lg border border-border/70 bg-background p-2.5 text-xs space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-mono font-semibold">{r.fingerprint || r.kind}</span>
+                      <Badge variant="outline" className="font-mono text-[10px]">得分 {(r.score ?? 0).toFixed(2)}</Badge>
+                    </div>
+                    <p className="line-clamp-2 text-[11px] text-muted-foreground">{r.method_summary}</p>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+
+          {experiences.length === 0 ? (
+            <EmptyCanvas icon={Brain} title="暂无条件经验" description="蜂群完成盲测复核或编译高危情报后将自动沉淀至此。" />
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {experiences.map((e) => {
+                const pm = POLARITY_META[e.polarity] ?? POLARITY_META.positive;
+                const relPct = Math.round(e.reliability * 100);
+                return (
+                  <div key={e.id} className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-card p-4 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="outline" className={cn("h-4 px-1.5 text-[10px]", pm.className)}>{pm.label}</Badge>
+                          <span className="truncate font-mono font-semibold">{e.fingerprint || e.kind}</span>
+                          {e.status === "promoted" ? <Badge className="h-4 px-1.5 text-[10px]">已晋升技能</Badge> : null}
+                          {e.status === "archived" ? <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">已淘汰</Badge> : null}
+                        </div>
+                        <p className="line-clamp-2 text-[11px] text-muted-foreground">{e.method_summary}</p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="size-7"
+                          title={e.locked ? "已锁定（不受自动淘汰）" : "点击锁定"}
+                          onClick={async () => {
+                            await v3Api.lockExperience(e.id, !e.locked);
+                            toast.success(e.locked ? "已解锁" : "已锁定保护");
+                            await loadEvolution();
+                          }}
+                        >
+                          {e.locked ? <Lock className="size-3.5 text-primary" /> : <Unlock className="size-3.5 text-muted-foreground" />}
+                        </Button>
+                        {e.polarity === "positive" && e.status === "active" ? (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="size-7"
+                            title="立即晋升为技能包"
+                            onClick={async () => {
+                              try {
+                                const res = await v3Api.promoteExperience(e.id);
+                                toast.success(`已晋升为技能包 ${res.skill_name}`);
+                                await Promise.all([loadEvolution(), loadSkills()]);
+                              } catch (err) {
+                                toast.error(`晋升失败：${err instanceof Error ? err.message : String(err)}`);
+                              }
+                            }}
+                          >
+                            <ArrowUpRight className="size-3.5" />
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[10px] text-muted-foreground tabular-nums">
+                        <span>可靠性 {relPct}%（成功 {e.success_count} · 失败 {e.fail_count} · 跨目标 {e.distinct_hosts?.length ?? 0}）</span>
+                        <span className="font-mono">{e.origin}</span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                        <div className={cn("h-full rounded-full", relPct >= 70 ? "bg-emerald-500" : relPct >= 40 ? "bg-amber-500" : "bg-rose-500")} style={{ width: `${relPct}%` }} />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </TabsContent>
+
+        <TabsContent value="evolution" className="space-y-3">
+          <div className="flex items-center justify-between">
+            <p className="text-xs text-muted-foreground">全程自动记录蒸馏、奖惩结算、达尔文淘汰、技能自动晋升、情报编译与工具锻造。</p>
+            <Button variant="outline" size="sm" className="h-7 gap-1 text-xs" onClick={() => void loadEvolution()}>
+              <RefreshCw className="size-3" /> 刷新
+            </Button>
+          </div>
+          {(evoOverview?.events ?? []).length === 0 ? (
+            <EmptyCanvas icon={Activity} title="暂无进化事件" description="启用自进化后，每次蜂群完成盲测复核或编译情报均会留痕。" />
+          ) : (
+            <div className="divide-y divide-border/60 rounded-xl border border-border/80 bg-card">
+              {(evoOverview?.events ?? []).map((ev) => (
+                <div key={ev.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-xs">
+                  <Badge variant="outline" className="shrink-0 font-mono text-[10px]">
+                    {EVO_EVENT_LABELS[ev.kind] ?? ev.kind}
+                  </Badge>
+                  <span className="min-w-0 flex-1 truncate font-medium">{ev.summary}</span>
+                  {ev.target_ref ? <span className="font-mono text-[11px] text-muted-foreground">{ev.target_ref}</span> : null}
+                  <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{ev.created_at.slice(0, 19).replace("T", " ")}</span>
+                </div>
+              ))}
             </div>
           )}
         </TabsContent>
