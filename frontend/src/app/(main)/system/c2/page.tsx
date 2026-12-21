@@ -1,16 +1,17 @@
 "use client";
 
 import * as React from "react";
-import { CheckCircle2, Copy, Loader2, Play, RefreshCw, Square, Terminal, XCircle } from "lucide-react";
+import { CheckCircle2, Copy, Crosshair, Loader2, Play, RefreshCw, Square, Terminal, XCircle } from "lucide-react";
 import { toast } from "sonner";
 
+import { MetricStrip, WorkspacePage } from "@/components/riddle-ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { riddleFetch } from "@/lib/riddle-api";
-import { useT } from "@/lib/i18n";
 
 type ListenerItem = {
   listener_id: string;
@@ -20,25 +21,16 @@ type ListenerItem = {
   callback_endpoint: string;
   active: boolean;
   sessions: number;
-  last_session_id: string;
-  created_at: string;
   lease_seconds?: number;
-  expires_at?: string;
   remaining_seconds?: number;
 };
 
 type SessionItem = {
   id: string;
-  listener_id: string;
-  task_id: string;
   remote_addr: string;
   bytes_received: number;
-  preview: string;
-  proof_sha256: string;
   status: string;
   approved: number;
-  created_at: string;
-  updated_at: string;
 };
 
 type NotifyQueueItem = {
@@ -51,21 +43,12 @@ type NotifyQueueItem = {
   created_at: string;
 };
 
-type PayloadResult = {
-  ok: boolean;
-  payload?: string;
-  checks?: string[];
-  error?: string;
-};
-
 export default function C2LabPage() {
-  const t = useT();
   const [listeners, setListeners] = React.useState<ListenerItem[]>([]);
   const [sessions, setSessions] = React.useState<SessionItem[]>([]);
   const [queue, setQueue] = React.useState<NotifyQueueItem[]>([]);
   const [loading, setLoading] = React.useState(false);
 
-  // listener form
   const [mode, setMode] = React.useState("direct");
   const [taskId, setTaskId] = React.useState("");
   const [port, setPort] = React.useState("0");
@@ -74,14 +57,12 @@ export default function C2LabPage() {
   const [ttlSeconds, setTtlSeconds] = React.useState("0");
   const [confirmListen, setConfirmListen] = React.useState(false);
 
-  // payload form
   const [kind, setKind] = React.useState("bash");
   const [pHost, setPHost] = React.useState("");
   const [pPort, setPPort] = React.useState("4444");
   const [encode, setEncode] = React.useState("raw");
   const [payloadOut, setPayloadOut] = React.useState("");
 
-  // command console
   const [cmdBySession, setCmdBySession] = React.useState<Record<string, string>>({});
   const [outBySession, setOutBySession] = React.useState<Record<string, string>>({});
   const [runningCmd, setRunningCmd] = React.useState("");
@@ -108,354 +89,293 @@ export default function C2LabPage() {
     void refresh();
   }, [refresh]);
 
-  async function startListener() {
+  const startListener = async () => {
     if (!confirmListen) {
-      toast.error("开启回连监听属于平台能力边界变更，请先勾选人工确认");
+      toast.error("请先勾选授权确认");
       return;
     }
-    try {
-      const res = await riddleFetch<{ ok: boolean; error?: string; listener_id?: string; expires_at?: string }>("/p4/c2/listener/start", {
-        method: "POST",
-        body: JSON.stringify({
-          mode,
-          task_id: taskId,
-          port: Number(port || 0),
-          manual_endpoint: manualEndpoint,
-          advertise_host: advertiseHost,
-          ttl_seconds: Number(ttlSeconds || 0),
-          confirm: true,
-        }),
-      });
-      if (!res.ok) {
-        toast.error(res.error || "启动失败");
-        return;
-      }
-      toast.success(
-        res.expires_at ? `监听已启动：${res.listener_id}，租约到期 ${res.expires_at}` : `监听已启动：${res.listener_id}`,
-      );
-      await refresh();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "启动失败");
-    }
-  }
-
-  async function stopListener(listenerId: string) {
-    try {
-      const res = await riddleFetch<{ ok: boolean; error?: string }>("/p4/c2/listener/stop", {
-        method: "POST",
-        body: JSON.stringify({ listener_id: listenerId }),
-      });
-      if (!res.ok) {
-        toast.error(res.error || "停止失败");
-        return;
-      }
-      toast.success("监听已停止");
-      await refresh();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "停止失败");
-    }
-  }
-
-  async function generatePayload() {
-    try {
-      const res = await riddleFetch<PayloadResult>("/p4/c2/payload", {
-        method: "POST",
-        body: JSON.stringify({ kind, host: pHost, port: Number(pPort || 0), encode }),
-      });
-      if (!res.ok) {
-        toast.error(res.error || "生成失败");
-        setPayloadOut("");
-        return;
-      }
-      setPayloadOut(res.payload || "");
-      toast.success("载荷已生成（仅用于授权目标）");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "生成失败");
-    }
-  }
-
-  async function approveSession(id: string, approved: boolean) {
-    try {
-      await riddleFetch(`/p4/c2/sessions/${encodeURIComponent(id)}/approve`, {
-        method: "POST",
-        body: JSON.stringify({ approved }),
-      });
-      toast.success(approved ? "会话已审批" : "已撤销审批");
-      await refresh();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "操作失败");
-    }
-  }
-
-  async function runCommand(id: string) {
-    const command = (cmdBySession[id] || "").trim();
-    if (!command) {
-      toast.error("请输入要执行的命令");
+    const res = await riddleFetch<{ ok: boolean; error?: string; listener_id?: string }>("/p4/c2/listener/start", {
+      method: "POST",
+      body: JSON.stringify({
+        mode,
+        task_id: taskId,
+        port: Number(port || 0),
+        manual_endpoint: manualEndpoint,
+        advertise_host: advertiseHost,
+        ttl_seconds: Number(ttlSeconds || 0),
+        confirm: true,
+      }),
+    });
+    if (!res.ok) {
+      toast.error(res.error || "启动失败");
       return;
     }
-    setRunningCmd(id);
-    try {
-      const res = await riddleFetch<{ ok: boolean; output?: string; error?: string; approval_required?: boolean }>(
-        `/p4/c2/sessions/${encodeURIComponent(id)}/command`,
-        { method: "POST", body: JSON.stringify({ command, wait: 2.0 }) },
-      );
-      if (!res.ok) {
-        toast.error(res.error || "命令执行失败");
-        return;
-      }
-      setOutBySession((prev) => ({ ...prev, [id]: res.output || "(无输出)" }));
-      await refresh();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "命令执行失败");
-    } finally {
-      setRunningCmd("");
-    }
-  }
-
-  async function copyText(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast.success("已复制");
-    } catch {
-      toast.error("复制失败");
-    }
-  }
+    toast.success(`监听已启动：${res.listener_id}`);
+    await refresh();
+  };
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-auto p-4 md:p-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold">{t("C2 实验台与通知队列")}</h1>
-          <p className="text-sm text-muted-foreground">
-            {t("回连监听（direct / ssh / manual）· Payload Lab · 会话审批与命令台 · 通知队列（仅限授权测试）")}
-          </p>
-        </div>
+    <WorkspacePage
+      title="C2 实验台"
+      badge="LAB"
+      description="受控回连监听、授权载荷生成与审批会话控制台。"
+      actions={
         <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={loading}>
-          {loading ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+          {loading ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <RefreshCw className="mr-1.5 size-3.5" />}
           刷新
         </Button>
-      </div>
+      }
+    >
+      <MetricStrip
+        items={[
+          { label: "活跃监听", value: listeners.filter((l) => l.active).length, icon: Crosshair, hint: `累计 ${listeners.length}` },
+          { label: "回连会话", value: sessions.length, icon: Terminal, hint: `已审批 ${sessions.filter((s) => s.approved).length}` },
+          { label: "通知队列", value: queue.length, icon: CheckCircle2, hint: "异步告警投递状态" },
+        ]}
+      />
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">回连监听</CardTitle>
-            <CardDescription>监听默认绑定 127.0.0.1；开启需人工确认；收到会话后需审批才可下发命令</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label>模式</Label>
-                <select
-                  className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm"
-                  value={mode}
-                  onChange={(e) => setMode(e.target.value)}
-                >
-                  <option value="direct">direct（本机直连）</option>
-                  <option value="ssh">ssh（复用 OOB 隧道）</option>
-                  <option value="manual">manual（手工转发）</option>
-                </select>
+      <Tabs defaultValue="listeners" className="space-y-4">
+        <TabsList className="bg-muted/45 p-1">
+          <TabsTrigger value="listeners" className="h-7 px-3 text-xs">监听与载荷</TabsTrigger>
+          <TabsTrigger value="sessions" className="h-7 px-3 text-xs">会话控制台 ({sessions.length})</TabsTrigger>
+          <TabsTrigger value="queue" className="h-7 px-3 text-xs">通知队列 ({queue.length})</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="listeners" className="grid gap-4 lg:grid-cols-2">
+          <div className="space-y-3 rounded-xl border border-border/80 bg-card p-5 text-xs">
+            <h2 className="font-semibold text-sm">回连监听</h2>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <Label className="text-xs">模式</Label>
+                <Select value={mode} onValueChange={setMode}>
+                  <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="direct">direct（本机）</SelectItem>
+                    <SelectItem value="ssh">ssh（复用隧道）</SelectItem>
+                    <SelectItem value="manual">manual（手工转发）</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
-              <div>
-                <Label>端口（0=随机）</Label>
-                <Input value={port} onChange={(e) => setPort(e.target.value)} />
+              <div className="space-y-1">
+                <Label className="text-xs">端口（0=随机）</Label>
+                <Input className="h-8 text-xs" value={port} onChange={(e) => setPort(e.target.value)} />
               </div>
-              <div>
-                <Label>任务 ID（可选）</Label>
-                <Input value={taskId} onChange={(e) => setTaskId(e.target.value)} />
+              <div className="space-y-1">
+                <Label className="text-xs">任务 ID</Label>
+                <Input className="h-8 text-xs" value={taskId} onChange={(e) => setTaskId(e.target.value)} />
               </div>
-              <div>
-                <Label>对外通告 Host（direct 可选）</Label>
-                <Input value={advertiseHost} onChange={(e) => setAdvertiseHost(e.target.value)} />
+              <div className="space-y-1">
+                <Label className="text-xs">通告 Host</Label>
+                <Input className="h-8 text-xs" value={advertiseHost} onChange={(e) => setAdvertiseHost(e.target.value)} />
               </div>
-              <div>
-                <Label>租约秒数（0=不自动停止）</Label>
-                <Input value={ttlSeconds} onChange={(e) => setTtlSeconds(e.target.value)} placeholder="如 1800" />
+              <div className="space-y-1">
+                <Label className="text-xs">租约秒数</Label>
+                <Input className="h-8 text-xs" value={ttlSeconds} onChange={(e) => setTtlSeconds(e.target.value)} />
               </div>
+              {mode === "manual" ? (
+                <div className="space-y-1">
+                  <Label className="text-xs">手工回调地址</Label>
+                  <Input className="h-8 text-xs" value={manualEndpoint} onChange={(e) => setManualEndpoint(e.target.value)} placeholder="203.0.113.5:4444" />
+                </div>
+              ) : null}
             </div>
-            {mode === "manual" && (
-              <div>
-                <Label>手工回调地址（host:port）</Label>
-                <Input value={manualEndpoint} onChange={(e) => setManualEndpoint(e.target.value)} placeholder="203.0.113.5:4444" />
-              </div>
-            )}
-            <label className="flex items-center gap-2 text-sm">
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
               <input type="checkbox" checked={confirmListen} onChange={(e) => setConfirmListen(e.target.checked)} />
-              我已确认这是授权测试目标，开启监听属于平台能力边界变更
+              确认仅用于已授权评估目标
             </label>
             <Button size="sm" onClick={() => void startListener()}>
-              <Play className="size-4" /> 启动监听
+              <Play className="mr-1.5 size-3.5" /> 启动监听
             </Button>
 
-            <div className="space-y-2">
-              {listeners.length === 0 && <p className="text-sm text-muted-foreground">暂无监听</p>}
-              {listeners.map((l) => (
-                <div key={l.listener_id} className="flex items-center justify-between rounded-md border p-2 text-sm">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <Badge variant={l.active ? "default" : "secondary"}>{l.active ? "运行中" : "已停止"}</Badge>
-                      <span className="font-mono text-xs">{l.listener_id}</span>
-                      <span className="text-muted-foreground">{l.mode}</span>
-                    </div>
-                    <div className="truncate text-xs text-muted-foreground">
-                      绑定 {l.bind} → 回调 {l.callback_endpoint}（会话 {l.sessions}）
-                    </div>
-                    {l.lease_seconds ? (
-                      <div className="truncate text-xs text-amber-600 dark:text-amber-400">
-                        租约 {l.lease_seconds}s
-                        {l.active && typeof l.remaining_seconds === "number" ? ` · 剩余 ${l.remaining_seconds}s` : ""}
-                        {l.expires_at ? ` · 到期 ${l.expires_at}` : ""}
+            <div className="space-y-2 border-t border-border/60 pt-3">
+              {listeners.length === 0 ? (
+                <p className="text-muted-foreground">暂无监听实例</p>
+              ) : (
+                listeners.map((l) => (
+                  <div key={l.listener_id} className="flex items-center justify-between gap-2 rounded-lg border bg-muted/15 p-2.5">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <Badge variant={l.active ? "default" : "secondary"} className="text-[10px]">{l.active ? "运行中" : "已停止"}</Badge>
+                        <span className="truncate font-mono">{l.listener_id}</span>
                       </div>
+                      <div className="truncate font-mono text-[11px] text-muted-foreground">
+                        {l.bind} → {l.callback_endpoint} ({l.sessions})
+                      </div>
+                    </div>
+                    {l.active ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs"
+                        onClick={async () => {
+                          await riddleFetch("/p4/c2/listener/stop", { method: "POST", body: JSON.stringify({ listener_id: l.listener_id }) });
+                          toast.success("已停止");
+                          await refresh();
+                        }}
+                      >
+                        <Square className="mr-1 size-3" /> 停止
+                      </Button>
                     ) : null}
                   </div>
-                  {l.active && (
-                    <Button variant="outline" size="sm" onClick={() => void stopListener(l.listener_id)}>
-                      <Square className="size-3" /> 停止
-                    </Button>
-                  )}
-                </div>
-              ))}
+                ))
+              )}
             </div>
-          </CardContent>
-        </Card>
+          </div>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Payload Lab</CardTitle>
-            <CardDescription>生成回连载荷（仅用于授权目标验证；host 白名单校验防模板注入）</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label>类型</Label>
-                <select
-                  className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm"
-                  value={kind}
-                  onChange={(e) => setKind(e.target.value)}
-                >
-                  {["bash", "bash_196", "python3", "nc", "socat", "perl", "php", "ruby", "powershell"].map((k) => (
-                    <option key={k} value={k}>{k}</option>
-                  ))}
-                </select>
+          <div className="space-y-3 rounded-xl border border-border/80 bg-card p-5 text-xs">
+            <h2 className="font-semibold text-sm">Payload 生成器</h2>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <Label className="text-xs">类型</Label>
+                <Select value={kind} onValueChange={setKind}>
+                  <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {["bash", "bash_196", "python3", "nc", "socat", "perl", "php", "ruby", "powershell"].map((k) => (
+                      <SelectItem key={k} value={k}>{k}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-              <div>
-                <Label>编码</Label>
-                <select
-                  className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm"
-                  value={encode}
-                  onChange={(e) => setEncode(e.target.value)}
-                >
-                  <option value="raw">raw</option>
-                  <option value="base64">base64</option>
-                  <option value="url">url</option>
-                </select>
+              <div className="space-y-1">
+                <Label className="text-xs">编码</Label>
+                <Select value={encode} onValueChange={setEncode}>
+                  <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="raw">raw</SelectItem>
+                    <SelectItem value="base64">base64</SelectItem>
+                    <SelectItem value="url">url</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
-              <div>
-                <Label>回调 Host</Label>
-                <Input value={pHost} onChange={(e) => setPHost(e.target.value)} placeholder="203.0.113.7" />
+              <div className="space-y-1">
+                <Label className="text-xs">回调 Host</Label>
+                <Input className="h-8 font-mono text-xs" value={pHost} onChange={(e) => setPHost(e.target.value)} placeholder="203.0.113.7" />
               </div>
-              <div>
-                <Label>回调端口</Label>
-                <Input value={pPort} onChange={(e) => setPPort(e.target.value)} />
+              <div className="space-y-1">
+                <Label className="text-xs">端口</Label>
+                <Input className="h-8 font-mono text-xs" value={pPort} onChange={(e) => setPPort(e.target.value)} />
               </div>
             </div>
-            <Button size="sm" onClick={() => void generatePayload()}>生成载荷</Button>
-            {payloadOut && (
-              <div className="rounded-md border bg-muted/40 p-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-muted-foreground">载荷命令</span>
-                  <Button variant="ghost" size="sm" onClick={() => void copyText(payloadOut)}>
+            <Button
+              size="sm"
+              onClick={async () => {
+                const res = await riddleFetch<{ ok: boolean; payload?: string; error?: string }>("/p4/c2/payload", {
+                  method: "POST",
+                  body: JSON.stringify({ kind, host: pHost, port: Number(pPort || 0), encode }),
+                });
+                if (!res.ok) toast.error(res.error || "生成失败");
+                else setPayloadOut(res.payload || "");
+              }}
+            >
+              生成载荷
+            </Button>
+            {payloadOut ? (
+              <div className="rounded-lg border bg-muted/20 p-3">
+                <div className="mb-1 flex items-center justify-between">
+                  <span className="text-muted-foreground">输出命令</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 gap-1 text-[11px]"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(payloadOut);
+                      toast.success("已复制");
+                    }}
+                  >
                     <Copy className="size-3" /> 复制
                   </Button>
                 </div>
-                <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all text-xs">{payloadOut}</pre>
+                <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px]">{payloadOut}</pre>
               </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+            ) : null}
+          </div>
+        </TabsContent>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">回连会话与命令台</CardTitle>
-          <CardDescription>需先在会话上点「审批通过」，之后才可下发命令并回读输出</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {sessions.length === 0 && <p className="text-sm text-muted-foreground">暂无回连会话</p>}
-          {sessions.map((s) => (
-            <div key={s.id} className="space-y-2 rounded-md border p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <Badge variant={s.status === "active" ? "default" : "secondary"}>{s.status}</Badge>
-                  <Badge variant={s.approved ? "default" : "outline"}>
-                    {s.approved ? "已审批" : "未审批"}
-                  </Badge>
-                  <span className="font-mono text-xs">{s.id}</span>
-                  <span className="text-muted-foreground">远端 {s.remote_addr}</span>
-                  <span className="text-muted-foreground">{s.bytes_received} bytes</span>
+        <TabsContent value="sessions" className="space-y-3">
+          {sessions.length === 0 ? (
+            <div className="rounded-xl border border-dashed p-10 text-center text-xs text-muted-foreground">暂无回连会话</div>
+          ) : (
+            sessions.map((s) => (
+              <div key={s.id} className="space-y-2 rounded-xl border border-border/80 bg-card p-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={s.status === "active" ? "default" : "secondary"}>{s.status}</Badge>
+                    <Badge variant={s.approved ? "default" : "outline"}>{s.approved ? "已审批" : "待审批"}</Badge>
+                    <span className="font-mono">{s.id}</span>
+                    <span className="text-muted-foreground">{s.remote_addr} · {s.bytes_received} B</span>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 gap-1 text-xs"
+                    onClick={async () => {
+                      await riddleFetch(`/p4/c2/sessions/${encodeURIComponent(s.id)}/approve`, {
+                        method: "POST",
+                        body: JSON.stringify({ approved: !s.approved }),
+                      });
+                      await refresh();
+                    }}
+                  >
+                    {s.approved ? <XCircle className="size-3" /> : <CheckCircle2 className="size-3" />}
+                    {s.approved ? "撤销审批" : "审批通过"}
+                  </Button>
                 </div>
-                <div className="flex items-center gap-2">
-                  {s.approved ? (
-                    <Button variant="outline" size="sm" onClick={() => void approveSession(s.id, false)}>
-                      <XCircle className="size-3" /> 撤销审批
+                {s.approved ? (
+                  <div className="flex gap-2">
+                    <Input
+                      className="h-8 font-mono text-xs"
+                      placeholder="输入命令…"
+                      value={cmdBySession[s.id] || ""}
+                      onChange={(e) => setCmdBySession((p) => ({ ...p, [s.id]: e.target.value }))}
+                    />
+                    <Button
+                      size="sm"
+                      className="h-8 text-xs"
+                      disabled={runningCmd === s.id}
+                      onClick={async () => {
+                        setRunningCmd(s.id);
+                        try {
+                          const res = await riddleFetch<{ ok: boolean; output?: string; error?: string }>(
+                            `/p4/c2/sessions/${encodeURIComponent(s.id)}/command`,
+                            { method: "POST", body: JSON.stringify({ command: cmdBySession[s.id] || "", wait: 2.0 }) },
+                          );
+                          if (!res.ok) toast.error(res.error || "执行失败");
+                          else setOutBySession((p) => ({ ...p, [s.id]: res.output || "(无输出)" }));
+                        } finally {
+                          setRunningCmd("");
+                        }
+                      }}
+                    >
+                      执行
                     </Button>
-                  ) : (
-                    <Button size="sm" onClick={() => void approveSession(s.id, true)}>
-                      <CheckCircle2 className="size-3" /> 审批通过
-                    </Button>
-                  )}
-                </div>
+                  </div>
+                ) : null}
+                {outBySession[s.id] ? (
+                  <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted/30 p-3 font-mono text-[11px]">
+                    {outBySession[s.id]}
+                  </pre>
+                ) : null}
               </div>
-              {s.preview && (
-                <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-all rounded bg-muted/40 p-2 text-xs">
-                  {s.preview}
-                </pre>
-              )}
-              <div className="flex items-center gap-2">
-                <Terminal className="size-4 text-muted-foreground" />
-                <Input
-                  placeholder="输入命令（需会话已审批且在线），如 id"
-                  value={cmdBySession[s.id] || ""}
-                  onChange={(e) => setCmdBySession((prev) => ({ ...prev, [s.id]: e.target.value }))}
-                />
-                <Button size="sm" disabled={runningCmd === s.id} onClick={() => void runCommand(s.id)}>
-                  {runningCmd === s.id ? <Loader2 className="size-3 animate-spin" /> : <Play className="size-3" />}
-                  执行
-                </Button>
-              </div>
-              {outBySession[s.id] && (
-                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-black/85 p-2 text-xs text-green-300">
-                  {outBySession[s.id]}
-                </pre>
-              )}
-            </div>
-          ))}
-        </CardContent>
-      </Card>
+            ))
+          )}
+        </TabsContent>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">通知队列（outbox）</CardTitle>
-          <CardDescription>告警通知持久化队列：失败按指数退避重试，5 次失败标记 failed</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-2">
-          {queue.length === 0 && <p className="text-sm text-muted-foreground">暂无通知记录</p>}
-          {queue.map((q) => (
-            <div key={q.id} className="flex items-center justify-between rounded-md border p-2 text-sm">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <Badge variant={q.status === "sent" ? "default" : q.status === "failed" ? "destructive" : "secondary"}>
-                    {q.status}
-                  </Badge>
-                  <span className="truncate">{q.title}</span>
+        <TabsContent value="queue" className="space-y-2">
+          {queue.length === 0 ? (
+            <div className="rounded-xl border border-dashed p-10 text-center text-xs text-muted-foreground">通知队列为空</div>
+          ) : (
+            queue.map((q) => (
+              <div key={q.id} className="flex items-center justify-between gap-2 rounded-xl border bg-card px-4 py-3 text-xs">
+                <div className="min-w-0">
+                  <div className="truncate font-medium">{q.title}</div>
+                  <div className="text-[11px] text-muted-foreground">{q.event_type} · 尝试 {q.attempts} 次 {q.last_error ? `· ${q.last_error}` : ""}</div>
                 </div>
-                {q.last_error && <div className="truncate text-xs text-muted-foreground">{q.last_error}</div>}
+                <Badge variant={q.status === "sent" ? "default" : "secondary"}>{q.status}</Badge>
               </div>
-              <span className="text-xs text-muted-foreground">尝试 {q.attempts} 次</span>
-            </div>
-          ))}
-        </CardContent>
-      </Card>
-    </div>
+            ))
+          )}
+        </TabsContent>
+      </Tabs>
+    </WorkspacePage>
   );
 }

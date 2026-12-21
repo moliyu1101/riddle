@@ -1,248 +1,270 @@
 "use client";
 
 import * as React from "react";
-import { Loader2, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Loader2, Play, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { EmptyCanvas, SplitPane, WorkspacePage } from "@/components/riddle-ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { riddleFetch } from "@/lib/riddle-api";
-import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 
 type WebshellItem = {
   id: string;
   task_id: string;
   url: string;
-  kind: string;
   param_name: string;
   password_set: boolean;
   status: string;
   note: string;
   last_output_preview: string;
-  last_test_at: string;
 };
 
 export default function WebshellPage() {
-  const t = useT();
   const [items, setItems] = React.useState<WebshellItem[]>([]);
+  const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
+  const [addOpen, setAddOpen] = React.useState(false);
+
   const [url, setUrl] = React.useState("");
   const [taskId, setTaskId] = React.useState("");
   const [paramName, setParamName] = React.useState("cmd");
   const [password, setPassword] = React.useState("");
   const [passwordParam, setPasswordParam] = React.useState("");
   const [note, setNote] = React.useState("");
+
   const [execConfirm, setExecConfirm] = React.useState(false);
-  const [cmdBy, setCmdBy] = React.useState<Record<string, string>>({});
+  const [cmdInput, setCmdInput] = React.useState("");
   const [outBy, setOutBy] = React.useState<Record<string, string>>({});
-  const [busy, setBusy] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
 
   const load = React.useCallback(async () => {
     setLoading(true);
     try {
       const res = await riddleFetch<{ ok: boolean; items: WebshellItem[] }>("/p4/webshell?limit=50");
-      setItems(res.items || []);
+      const list = res.items || [];
+      setItems(list);
+      if (list.length > 0 && !selectedId) setSelectedId(list[0].id);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "加载失败");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [selectedId]);
 
   React.useEffect(() => {
     void load();
   }, [load]);
 
-  async function register() {
-    try {
-      const res = await riddleFetch<{ ok: boolean; error?: string }>("/p4/webshell", {
-        method: "POST",
-        body: JSON.stringify({
-          url,
-          task_id: taskId,
-          param_name: paramName || "cmd",
-          password,
-          password_param: passwordParam,
-          note,
-        }),
-      });
-      if (!res.ok) {
-        toast.error(res.error || "登记失败");
-        return;
-      }
-      toast.success("Webshell 已登记");
-      setUrl("");
-      setPassword("");
-      setNote("");
-      await load();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "登记失败");
-    }
-  }
+  const active = items.find((i) => i.id === selectedId) ?? null;
 
-  async function test(id: string) {
-    setBusy(id);
-    try {
-      const res = await riddleFetch<{ ok: boolean; error?: string; marker_matched?: boolean; evidence?: string }>(
-        `/p4/webshell/${encodeURIComponent(id)}/test`,
-        { method: "POST" },
-      );
-      if (!res.ok) {
-        toast.error(res.error || "测试失败");
-        return;
-      }
-      toast[res.marker_matched ? "success" : "error"](res.marker_matched ? "连通性正常（标记命中）" : "连通性异常（标记未命中）");
-      setOutBy((p) => ({ ...p, [id]: String(res.evidence || "") }));
-      await load();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "测试失败");
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function exec(id: string) {
-    if (!execConfirm) {
-      toast.error("请先勾选授权执行确认");
+  const handleRegister = async () => {
+    if (!url.trim()) return;
+    const res = await riddleFetch<{ ok: boolean; error?: string }>("/p4/webshell", {
+      method: "POST",
+      body: JSON.stringify({ url: url.trim(), task_id: taskId.trim(), param_name: paramName || "cmd", password, password_param: passwordParam, note }),
+    });
+    if (!res.ok) {
+      toast.error(res.error || "登记失败");
       return;
     }
-    setBusy(id);
-    try {
-      const res = await riddleFetch<{ ok: boolean; error?: string; output?: string }>(
-        `/p4/webshell/${encodeURIComponent(id)}/exec`,
-        { method: "POST", body: JSON.stringify({ command: cmdBy[id] || "", confirm: true }) },
-      );
-      if (!res.ok) {
-        toast.error(res.error || "执行失败");
-        return;
-      }
-      setOutBy((p) => ({ ...p, [id]: res.output || "(无输出)" }));
-      await load();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "执行失败");
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function remove(id: string) {
-    try {
-      await riddleFetch(`/p4/webshell/${encodeURIComponent(id)}`, { method: "DELETE" });
-      toast.success("已删除");
-      await load();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "删除失败");
-    }
-  }
+    toast.success("已加密登记");
+    setAddOpen(false);
+    setUrl("");
+    setPassword("");
+    setNote("");
+    await load();
+  };
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-auto p-4 md:p-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold">{t("Webshell 台账")}</h1>
-          <p className="text-sm text-muted-foreground">{t("口令加密落库 · 连通性测试 · confirm 门控命令执行（仅限授权目标）")}</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
-          {loading ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />} 刷新
-        </Button>
-      </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">登记 Webshell</CardTitle>
-          <CardDescription>口令将使用保险库密钥认证加密存储，列表与接口不回显</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-3 md:grid-cols-3">
-          <div className="md:col-span-2">
-            <Label>URL</Label>
-            <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://target.example.com/shell.php" />
+    <WorkspacePage
+      title="Webshell 台账"
+      badge="VAULT"
+      description="口令加密落库，支持连通性校验与授权确认门控命令执行。"
+      actions={
+        <>
+          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
+            <RefreshCw className={cn("mr-1.5 size-3.5", loading && "animate-spin")} /> 刷新
+          </Button>
+          <Button size="sm" onClick={() => setAddOpen(true)}>
+            <Plus className="mr-1.5 size-3.5" /> 登记节点
+          </Button>
+        </>
+      }
+    >
+      <SplitPane
+        className="min-h-[500px] lg:grid-cols-[320px_minmax(0,1fr)]"
+        left={
+          <div className="min-h-0 flex-1 divide-y divide-border/50 overflow-y-auto">
+            {items.length === 0 ? (
+              <div className="p-6">
+                <EmptyCanvas icon={Server} title="暂无记录" description="点击右上角「登记节点」添加授权测试节点。" />
+              </div>
+            ) : (
+              items.map((it) => (
+                <button
+                  key={it.id}
+                  type="button"
+                  onClick={() => setSelectedId(it.id)}
+                  className={cn(
+                    "flex w-full flex-col gap-1 px-3.5 py-3 text-left transition-colors",
+                    selectedId === it.id ? "bg-primary/8" : "hover:bg-muted/40",
+                  )}
+                >
+                  <div className="flex items-center gap-2">
+                    <Badge variant={it.status === "ok" ? "default" : it.status === "fail" ? "destructive" : "secondary"} className="text-[10px]">
+                      {it.status}
+                    </Badge>
+                    <span className="truncate font-mono text-[11px]">{it.url}</span>
+                  </div>
+                  <div className="text-[10px] text-muted-foreground">
+                    {it.password_set ? "口令已加密" : "无口令"} {it.task_id ? `· 任务 ${it.task_id.slice(0, 8)}` : ""}
+                  </div>
+                </button>
+              ))
+            )}
           </div>
-          <div>
-            <Label>任务 ID（可选）</Label>
-            <Input value={taskId} onChange={(e) => setTaskId(e.target.value)} />
-          </div>
-          <div>
-            <Label>命令参数名</Label>
-            <Input value={paramName} onChange={(e) => setParamName(e.target.value)} />
-          </div>
-          <div>
-            <Label>连接口令（可选）</Label>
-            <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          </div>
-          <div>
-            <Label>口令参数名（可选）</Label>
-            <Input value={passwordParam} onChange={(e) => setPasswordParam(e.target.value)} placeholder="pass" />
-          </div>
-          <div className="md:col-span-2">
-            <Label>备注</Label>
-            <Input value={note} onChange={(e) => setNote(e.target.value)} />
-          </div>
-          <div className="flex items-end">
-            <Button onClick={() => void register()} disabled={!url}>
-              <Plus className="size-4" /> 登记
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={execConfirm} onChange={(e) => setExecConfirm(e.target.checked)} />
-        我确认仅对授权目标执行命令，并接受执行留痕
-      </label>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">台账列表</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {items.length === 0 && <p className="text-sm text-muted-foreground">暂无 Webshell 记录</p>}
-          {items.map((it) => (
-            <div key={it.id} className="space-y-2 rounded-md border p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <Badge variant={it.status === "ok" ? "default" : it.status === "fail" ? "destructive" : "secondary"}>
-                    {it.status}
-                  </Badge>
-                  <span className="break-all font-mono text-xs">{it.url}</span>
-                  {it.task_id && <span className="text-xs text-muted-foreground">任务 {it.task_id}</span>}
-                  <span className="text-xs text-muted-foreground">{it.password_set ? "口令已加密保存" : "无口令"}</span>
+        }
+        right={
+          !active ? (
+            <div className="flex flex-1 items-center justify-center p-10 text-xs text-muted-foreground">
+              选择左侧节点执行连通性测试或命令交互。
+            </div>
+          ) : (
+            <div className="flex flex-1 flex-col gap-4 p-5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
+                <div className="min-w-0">
+                  <div className="break-all font-mono font-semibold text-sm">{active.url}</div>
+                  {active.note ? <div className="text-muted-foreground">{active.note}</div> : null}
                 </div>
-                <div className="flex items-center gap-2">
-                  <Button variant="outline" size="sm" disabled={busy === it.id} onClick={() => void test(it.id)}>
-                    {busy === it.id ? <Loader2 className="size-3 animate-spin" /> : <Play className="size-3" />} 测试连通
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const res = await riddleFetch<{ ok: boolean; error?: string; marker_matched?: boolean; evidence?: string }>(
+                          `/p4/webshell/${encodeURIComponent(active.id)}/test`,
+                          { method: "POST" },
+                        );
+                        if (!res.ok) toast.error(res.error || "测试失败");
+                        else {
+                          toast[res.marker_matched ? "success" : "error"](res.marker_matched ? "连通正常" : "标记未命中");
+                          setOutBy((p) => ({ ...p, [active.id]: String(res.evidence || "") }));
+                        }
+                        await load();
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    {busy ? <Loader2 className="mr-1 size-3 animate-spin" /> : <Play className="mr-1 size-3" />} 测活
                   </Button>
-                  <Button variant="outline" size="sm" onClick={() => void remove(it.id)}>
-                    <Trash2 className="size-3" /> 删除
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-7 text-destructive"
+                    onClick={async () => {
+                      await riddleFetch(`/p4/webshell/${encodeURIComponent(active.id)}`, { method: "DELETE" });
+                      toast.success("已删除");
+                      setSelectedId(null);
+                      await load();
+                    }}
+                  >
+                    <Trash2 className="size-3.5" />
                   </Button>
                 </div>
               </div>
-              {it.last_output_preview && (
-                <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-all rounded bg-muted/40 p-2 text-xs">
-                  {it.last_output_preview}
-                </pre>
-              )}
-              <div className="flex items-center gap-2">
-                <Input
-                  placeholder="输入命令（需勾选上方授权确认），如 id"
-                  value={cmdBy[it.id] || ""}
-                  onChange={(e) => setCmdBy((p) => ({ ...p, [it.id]: e.target.value }))}
-                />
-                <Button size="sm" disabled={busy === it.id || !execConfirm} onClick={() => void exec(it.id)}>
+
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                <input type="checkbox" checked={execConfirm} onChange={(e) => setExecConfirm(e.target.checked)} />
+                确认仅对授权目标执行命令并记录审计轨迹
+              </label>
+
+              <div className="flex gap-2">
+                <Input className="h-8 font-mono text-xs" placeholder="输入命令，如 id" value={cmdInput} onChange={(e) => setCmdInput(e.target.value)} />
+                <Button
+                  size="sm"
+                  className="h-8 text-xs"
+                  disabled={busy || !execConfirm || !cmdInput.trim()}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      const res = await riddleFetch<{ ok: boolean; error?: string; output?: string }>(
+                        `/p4/webshell/${encodeURIComponent(active.id)}/exec`,
+                        { method: "POST", body: JSON.stringify({ command: cmdInput, confirm: true }) },
+                      );
+                      if (!res.ok) toast.error(res.error || "执行失败");
+                      else setOutBy((p) => ({ ...p, [active.id]: res.output || "(无输出)" }));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
                   执行
                 </Button>
               </div>
-              {outBy[it.id] && (
-                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-black/85 p-2 text-xs text-green-300">
-                  {outBy[it.id]}
-                </pre>
-              )}
+
+              <pre className="min-h-[260px] flex-1 overflow-auto whitespace-pre-wrap break-all rounded-xl border bg-muted/20 p-4 font-mono text-[11px]">
+                {outBy[active.id] || active.last_output_preview || "（暂无输出）"}
+              </pre>
             </div>
-          ))}
-        </CardContent>
-      </Card>
-    </div>
+          )
+        }
+      />
+
+      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>登记 Webshell 节点</DialogTitle>
+            <DialogDescription>口令经 AES 加密落库，接口不回显明文。</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3 text-xs sm:grid-cols-2">
+            <div className="space-y-1 sm:col-span-2">
+              <Label className="text-xs">URL *</Label>
+              <Input className="font-mono text-xs" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://target.example.com/shell.php" />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">命令参数名</Label>
+              <Input value={paramName} onChange={(e) => setParamName(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">连接口令</Label>
+              <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">口令参数名</Label>
+              <Input value={passwordParam} onChange={(e) => setPasswordParam(e.target.value)} placeholder="pass" />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">关联任务 ID</Label>
+              <Input value={taskId} onChange={(e) => setTaskId(e.target.value)} />
+            </div>
+            <div className="space-y-1 sm:col-span-2">
+              <Label className="text-xs">备注</Label>
+              <Input value={note} onChange={(e) => setNote(e.target.value)} />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAddOpen(false)}>取消</Button>
+            <Button disabled={!url.trim()} onClick={() => void handleRegister()}>登记</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </WorkspacePage>
   );
 }
