@@ -7,7 +7,6 @@ import {
   AlertTriangle,
   AppWindow,
   BookmarkPlus,
-  Bot,
   Building2,
   Check,
   ChevronRight,
@@ -30,6 +29,7 @@ import {
   Sparkles,
   Target,
   Trash2,
+  Upload,
   Wand2,
   Wrench,
   X,
@@ -38,7 +38,6 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -67,7 +66,6 @@ import {
   type StagedTaskAttachmentItem,
   type TaskCategory,
   type TaskTemplateItem,
-  type TrackMode,
   riddleApi,
 } from "@/lib/riddle-api";
 import { cn } from "@/lib/utils";
@@ -107,39 +105,34 @@ const CATEGORY_CARDS: Array<{
   title: string;
   summary: string;
   accept: string;
-  agentFlow: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   {
     id: "web_src",
     title: "Web / API",
-    summary: "站点、API 接口与源码挖掘",
+    summary: "站点、接口与源码评估",
     accept: ".zip,.json,.map,.png,.jpg,.jpeg,.webp,.txt,.yaml,.yml",
-    agentFlow: "蜂群自动完成资产建模、并发探测、能力解锁与独立盲测复核",
     icon: Globe,
   },
   {
     id: "mobile_app",
     title: "移动 APP",
-    summary: "上传 .apk 自动逆向入队并挖掘",
+    summary: "上传 .apk 自动解包",
     accept: ".apk,.zip",
-    agentFlow: "自动解包提取服务端域名与 API 入队 → 蜂群并发验证与独立复核",
     icon: Smartphone,
   },
   {
     id: "miniprogram",
     title: "微信小程序",
-    summary: "上传 .wxapkg 自动解包入队并挖掘",
+    summary: "上传 .wxapkg 自动还原",
     accept: ".wxapkg,.zip",
-    agentFlow: "自动解包还原路由/云函数/API 入队 → 蜂群并发验证与独立复核",
     icon: AppWindow,
   },
   {
     id: "firmware_device",
-    title: "固件与网络设备",
-    summary: "上传固件自动逆向测绘，确认后验证",
+    title: "固件与设备",
+    summary: "提取指纹并确认范围",
     accept: ".bin,.img,.trx,.chk,.fw,.rom,.squashfs,.cpio,.tar,.gz,.tgz,.zip,.cfg,.conf",
-    agentFlow: "自动提取指纹与汇点 → 测绘检索公网设备 → 确认范围后复现验证",
     icon: Cpu,
   },
 ];
@@ -158,14 +151,14 @@ const VULN_DIRECTION_PRESETS = [
 ];
 
 const GUARD_OP_DEFS = [
-  { id: "db_dump", label: "脱库/拖库/删库", hint: "拦截 sqlmap --dump / DROP" },
-  { id: "db_delete", label: "删除数据", hint: "拦截 DELETE / rm -rf" },
-  { id: "db_write", label: "写入/篡改数据", hint: "拦截 INSERT / UPDATE" },
-  { id: "cache_clear", label: "清缓存", hint: "拦截 FLUSHALL / 清缓存" },
-  { id: "cred_change", label: "改密/重置凭证", hint: "拦截改密/重置口令" },
-  { id: "brute_force", label: "爆破/暴力破解", hint: "拦截 hydra / 大字典" },
-  { id: "dos", label: "压测/DoS/轰炸", hint: "拦截压测与短信轰炸" },
-  { id: "webshell", label: "落 webshell/后门", hint: "拦截木马与计划任务持久化" },
+  { id: "db_dump", label: "禁止脱库" },
+  { id: "db_delete", label: "禁止删数据" },
+  { id: "db_write", label: "禁止写数据" },
+  { id: "cache_clear", label: "禁止清缓存" },
+  { id: "cred_change", label: "禁止改密" },
+  { id: "brute_force", label: "禁止爆破" },
+  { id: "dos", label: "禁止压测/DoS" },
+  { id: "webshell", label: "禁止落木马" },
 ];
 
 const DEFAULT_GUARD_OPS = ["db_dump", "db_delete", "dos", "webshell"];
@@ -181,16 +174,16 @@ const ENGINES = [
 
 const QUERY_TEMPLATES: Record<SrcMode, Array<{ label: string; query: string }>> = {
   edusrc: [
-    { label: "高校统一身份认证", query: 'domain="edu.cn" && title="统一身份认证"' },
-    { label: "高校教务/选课系统", query: 'domain="edu.cn" && (title="教务" || body="正方教务")' },
-    { label: "高校 OA / 门户", query: 'domain="edu.cn" && (title="办公" || title="OA")' },
-    { label: "高校 WebVPN / SSLVPN", query: 'domain="edu.cn" && (title="WebVPN" || title="VPN")' },
+    { label: "统一身份认证", query: 'domain="edu.cn" && title="统一身份认证"' },
+    { label: "教务/选课", query: 'domain="edu.cn" && (title="教务" || body="正方教务")' },
+    { label: "OA / 门户", query: 'domain="edu.cn" && (title="办公" || title="OA")' },
+    { label: "WebVPN", query: 'domain="edu.cn" && (title="WebVPN" || title="VPN")' },
   ],
   enterprise: [
-    { label: "Swagger / API 文档", query: 'title="Swagger UI" || body="/v2/api-docs"' },
-    { label: "Spring Boot Actuator", query: 'body="actuator" && status_code="200"' },
-    { label: "企业管理后台", query: 'title="管理后台" && status_code="200"' },
-    { label: "泛微 / 致远 OA", query: 'app="泛微-协同办公OA" || app="致远互联-OA"' },
+    { label: "Swagger API", query: 'title="Swagger UI" || body="/v2/api-docs"' },
+    { label: "Actuator", query: 'body="actuator" && status_code="200"' },
+    { label: "管理后台", query: 'title="管理后台" && status_code="200"' },
+    { label: "泛微/致远 OA", query: 'app="泛微-协同办公OA" || app="致远互联-OA"' },
   ],
 };
 
@@ -200,10 +193,10 @@ const SOURCE_OPTIONS: Array<{
   desc: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: "fofa", title: "空间测绘", desc: "按语法自动检索资产", icon: Radar },
-  { id: "manual", title: "目标清单", desc: "粘贴域名 / IP / URL", icon: ListChecks },
-  { id: "both", title: "测绘 + 清单", desc: "双源合并去重入队", icon: Layers },
-  { id: "site", title: "单站多角色深挖", desc: "协同深挖单个站点", icon: Crosshair },
+  { id: "fofa", title: "空间测绘", desc: "按语法自动检索", icon: Radar },
+  { id: "manual", title: "目标清单", desc: "域名 / IP / URL", icon: ListChecks },
+  { id: "both", title: "测绘 + 清单", desc: "双源去重合并", icon: Layers },
+  { id: "site", title: "单站深挖", desc: "聚焦单一目标", icon: Crosshair },
 ];
 
 function fmtBytes(n: number): string {
@@ -245,22 +238,21 @@ export function CreateTaskDialog({
   const [savingTemplate, setSavingTemplate] = React.useState(false);
   const [customTools, setCustomTools] = React.useState<CustomToolItem[]>([]);
 
-  // 4 Categories & Core Mode
+  // Core inputs
   const [taskCategory, setTaskCategory] = React.useState<TaskCategory>("web_src");
   const [name, setName] = React.useState("");
   const [taskBrief, setTaskBrief] = React.useState("");
   const [srcType, setSrcType] = React.useState<SrcMode>("enterprise");
   const [isDraggingFiles, setIsDraggingFiles] = React.useState(false);
-  const [trackMode, setTrackMode] = React.useState<TrackMode>("hybrid");
 
-  // Draft Attachment Staging (deferred to Reverse Agent on task start!)
+  // Staged attachments
   const draftIdRef = React.useRef<string>(makeDraftId());
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [uploadingFiles, setUploadingFiles] = React.useState(false);
   const [attachments, setAttachments] = React.useState<StagedTaskAttachmentItem[]>([]);
 
-  // Web / API only: Asset Sources
-  const [targetSource, setTargetSource] = React.useState<TargetSourceMode>("fofa");
+  // Target discovery (Web / API)
+  const [targetSource, setTargetSource] = React.useState<TargetSourceMode>("manual");
   const [engine, setEngine] = React.useState("fofa");
   const [fofaQuery, setFofaQuery] = React.useState("");
   const [maxPages, setMaxPages] = React.useState(20);
@@ -268,13 +260,13 @@ export function CreateTaskDialog({
   const [manualText, setManualText] = React.useState("");
   const [skipSiteRecon, setSkipSiteRecon] = React.useState(false);
 
-  // Live parser states (only used when Web / API inputs are shown)
   const [queryParsed, setQueryParsed] = React.useState<ParseQueryResult | null>(null);
   const [targetsParsed, setTargetsParsed] = React.useState<ParseTargetsResult | null>(null);
 
-  // Credentials & Advanced Settings
+  // Guardrails, vault & advanced options
   const [selectedVulns, setSelectedVulns] = React.useState<string[]>([]);
   const [selectedCustomToolNames, setSelectedCustomToolNames] = React.useState<string[]>([]);
+  const [vaultOpen, setVaultOpen] = React.useState(false);
   const [enableVaultCreds, setEnableVaultCreds] = React.useState(false);
   const [vaultRoles, setVaultRoles] = React.useState<InlineVaultRole[]>([makeEmptyRole("user_a")]);
   const [batchAuthOpen, setBatchAuthOpen] = React.useState(false);
@@ -328,21 +320,16 @@ export function CreateTaskDialog({
     setStartImmediately(true);
     if (cat === "mobile_app") {
       setSrcType("enterprise");
-      setTrackMode("hybrid");
       setTargetSource("manual");
       setSelectedVulns(["未授权访问", "逻辑越权", "信息泄露", "SQL注入"]);
     } else if (cat === "miniprogram") {
       setSrcType("enterprise");
-      setTrackMode("hybrid");
       setTargetSource("manual");
       setSelectedVulns(["未授权访问", "逻辑越权", "信息泄露"]);
     } else if (cat === "firmware_device") {
       setSrcType("enterprise");
-      setTrackMode("hybrid");
       setTargetSource("manual");
       setSelectedVulns(["未授权访问", "认证绕过/弱口令", "RCE", "任意文件读取", "信息泄露"]);
-    } else {
-      setTargetSource("fofa");
     }
   };
 
@@ -370,17 +357,12 @@ export function CreateTaskDialog({
     if (editTask) {
       setName(editTask.name || "");
       setSrcType(editTask.src_type === "enterprise" ? "enterprise" : "edusrc");
-      const tm = editTask.track_mode;
-      setTrackMode(tm === "deep_pentest" || tm === "hybrid" ? tm : "src_sweep");
       const pp = (editTask.program_profile || {}) as ProgramProfile;
       const rawCat = String(pp.task_category || "web_src");
-      if (rawCat === "mobile_app" || rawCat === "miniprogram") {
-        setTaskCategory(rawCat);
-      } else if (rawCat === "firmware_device" || rawCat === "firmware" || rawCat === "net_device") {
-        setTaskCategory("firmware_device");
-      } else {
-        setTaskCategory("web_src");
-      }
+      if (rawCat === "mobile_app" || rawCat === "miniprogram") setTaskCategory(rawCat);
+      else if (rawCat === "firmware_device" || rawCat === "firmware" || rawCat === "net_device") setTaskCategory("firmware_device");
+      else setTaskCategory("web_src");
+
       setTaskBrief(pp.task_brief || "");
       setProfPlatform(pp.platform || "");
       setProfHandle(pp.handle || "");
@@ -419,10 +401,7 @@ export function CreateTaskDialog({
       return;
     }
     const timer = setTimeout(() => {
-      riddleApi
-        .parseQuery(engine, fofaQuery.trim(), srcType)
-        .then(setQueryParsed)
-        .catch(() => setQueryParsed(null));
+      riddleApi.parseQuery(engine, fofaQuery.trim(), srcType).then(setQueryParsed).catch(() => setQueryParsed(null));
     }, 420);
     return () => clearTimeout(timer);
   }, [open, taskCategory, engine, fofaQuery, srcType]);
@@ -433,10 +412,7 @@ export function CreateTaskDialog({
       return;
     }
     const timer = setTimeout(() => {
-      riddleApi
-        .parseTargets(manualText.trim())
-        .then(setTargetsParsed)
-        .catch(() => setTargetsParsed(null));
+      riddleApi.parseTargets(manualText.trim()).then(setTargetsParsed).catch(() => setTargetsParsed(null));
     }, 420);
     return () => clearTimeout(timer);
   }, [open, taskCategory, manualText]);
@@ -489,7 +465,7 @@ export function CreateTaskDialog({
       web_src: srcType === "edusrc" ? "EduSRC" : "WebAPI",
       mobile_app: "移动APP",
       miniprogram: "微信小程序",
-      firmware_device: "固件与设备",
+      firmware_device: "固件设备",
     };
     const sub = attachments[0]?.filename.replace(/\.[^.]+$/, "") || mm + dd;
     setName(`${catPrefix[taskCategory]}-${sub}`);
@@ -502,15 +478,9 @@ export function CreateTaskDialog({
     if (!tpl) return;
     const cfg = tpl.config || {};
     const rawCat = String(cfg.task_category || "");
-    if (rawCat === "web_src" || rawCat === "mobile_app" || rawCat === "miniprogram") {
-      setTaskCategory(rawCat);
-    } else if (rawCat === "firmware_device" || rawCat === "firmware" || rawCat === "net_device") {
-      setTaskCategory("firmware_device");
-    }
+    if (rawCat === "web_src" || rawCat === "mobile_app" || rawCat === "miniprogram") setTaskCategory(rawCat);
+    else if (rawCat === "firmware_device" || rawCat === "firmware" || rawCat === "net_device") setTaskCategory("firmware_device");
     if (cfg.src_type === "edusrc" || cfg.src_type === "enterprise") setSrcType(cfg.src_type);
-    if (cfg.track_mode === "src_sweep" || cfg.track_mode === "deep_pentest" || cfg.track_mode === "hybrid") {
-      setTrackMode(cfg.track_mode);
-    }
     if (Array.isArray(cfg.vuln_types)) setSelectedVulns(cfg.vuln_types.map(String));
     if (Array.isArray(cfg.guard_ops)) setGuardOps(cfg.guard_ops.map(String));
     if (typeof cfg.src_rules === "string") setSrcRules(cfg.src_rules);
@@ -520,17 +490,17 @@ export function CreateTaskDialog({
   };
 
   const handleSaveAsTemplate = async () => {
-    const tplName = window.prompt("请输入要保存的任务模板名称：", name.trim() || "自定义挖掘模板");
+    const tplName = window.prompt("请输入模板名称：", name.trim() || "自定义评估模板");
     if (!tplName || !tplName.trim()) return;
     setSavingTemplate(true);
     try {
       const res = await riddleApi.saveTaskTemplate({
         name: tplName.trim(),
-        description: taskBrief.trim().slice(0, 120) || `${taskCategory} / ${trackMode}`,
+        description: taskBrief.trim().slice(0, 120) || taskCategory,
         config: {
           task_category: taskCategory,
           src_type: srcType,
-          track_mode: trackMode,
+          track_mode: "hybrid",
           vuln_types: selectedVulns,
           guard_ops: guardOps,
           src_rules: srcRules,
@@ -551,18 +521,17 @@ export function CreateTaskDialog({
   const handleDeleteSelectedTemplate = async () => {
     const tpl = templates.find((t) => t.id === selectedTemplateId);
     if (!tpl || tpl.builtin) return;
-    if (!window.confirm(`确定删除自定义模板「${tpl.name}」？`)) return;
+    if (!window.confirm(`确定删除模板「${tpl.name}」？`)) return;
     try {
       await riddleApi.deleteTaskTemplate(tpl.id);
       toast.success("模板已删除");
       setSelectedTemplateId("none");
       await loadAuxiliaryCatalogs();
     } catch (err) {
-      toast.error(`删除模板失败：${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`删除失败：${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
-  // Fast file upload staging — leaves all reverse analysis & target extraction to the Autonomous Agents!
   const handleUploadAttachments = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     const files = Array.from(fileList);
@@ -580,12 +549,11 @@ export function CreateTaskDialog({
         if (staged.kind === "firmware" && taskCategory === "web_src") setTaskCategory("firmware_device");
       }
       if (!name.trim() && files[0]) {
-        const stem = files[0].name.replace(/\.[^.]+$/, "");
-        setName(stem);
+        setName(files[0].name.replace(/\.[^.]+$/, ""));
       }
-      toast.success(`已挂载 ${files.length} 个文件，启动任务后将由逆向智能体自动解包处理`);
+      toast.success(`已挂载 ${files.length} 个附件`);
     } catch (err) {
-      toast.error(`文件上传失败：${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`上传失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setUploadingFiles(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -596,7 +564,7 @@ export function CreateTaskDialog({
     setSuggestingGoals(true);
     try {
       const res = await riddleApi.suggestGoals({
-        name: name.trim() || "多智能体挖掘",
+        name: name.trim() || "自主评估任务",
         src_type: srcType,
         vuln_types: selectedVulns,
         targets: manualLines,
@@ -613,7 +581,7 @@ export function CreateTaskDialog({
       setAutoGoals(true);
       toast.success(`已拆解 ${list.length} 条验收目标`);
     } catch (err) {
-      toast.error(`目标拆解失败：${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`拆解失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setSuggestingGoals(false);
     }
@@ -630,6 +598,7 @@ export function CreateTaskDialog({
     setManualText("");
     setSkipSiteRecon(false);
     setSelectedVulns([]);
+    setVaultOpen(false);
     setEnableVaultCreds(false);
     setVaultRoles([makeEmptyRole("user_a")]);
     setAuthText("");
@@ -640,7 +609,6 @@ export function CreateTaskDialog({
     setGuardOps(DEFAULT_GUARD_OPS);
     setSrcRules("");
     setRulesForbidden(null);
-    setTrackMode("hybrid");
     setProfPlatform("");
     setProfHandle("");
     setProfRps(0);
@@ -665,17 +633,16 @@ export function CreateTaskDialog({
       toast.error("请输入任务名称或上传目标文件");
       return;
     }
-
     if (taskCategory === "mobile_app" && !isEdit && attachments.length === 0) {
-      toast.error("请上传需要测试的 Android .apk 安装包");
+      toast.error("请上传 Android .apk 安装包");
       return;
     }
     if (taskCategory === "miniprogram" && !isEdit && attachments.length === 0) {
-      toast.error("请上传需要测试的微信小程序 .wxapkg 代码包");
+      toast.error("请上传微信小程序 .wxapkg 代码包");
       return;
     }
     if (taskCategory === "firmware_device" && !isEdit && attachments.length === 0 && !taskBrief.trim()) {
-      toast.error("请上传固件/设备文件，或在任务说明中简述目标设备型号特征");
+      toast.error("请上传固件文件或简述设备型号特征");
       return;
     }
     if (taskCategory === "web_src" && !isEdit) {
@@ -694,8 +661,7 @@ export function CreateTaskDialog({
       let authBindings: AuthBindingInput[] = authParsed?.bindings ?? [];
       if (authText.trim() && authBindings.length === 0) {
         try {
-          const parsed = await riddleApi.parseAuthBatch(authText.trim());
-          authBindings = parsed.bindings ?? [];
+          authBindings = (await riddleApi.parseAuthBatch(authText.trim())).bindings ?? [];
         } catch {}
       }
 
@@ -726,9 +692,7 @@ export function CreateTaskDialog({
         task_category: taskCategory,
         category_meta: isEdit
           ? { ...(editTask?.program_profile?.category_meta || {}) }
-          : {
-              pipeline_stage: isAgentDrivenCategory ? "init" : "ready",
-            },
+          : { pipeline_stage: isAgentDrivenCategory ? "init" : "ready" },
         custom_tools: selectedCustomToolNames,
         task_brief: taskBrief.trim(),
         ...(budgetCfg ? { budget: budgetCfg } : {}),
@@ -739,7 +703,7 @@ export function CreateTaskDialog({
       const payload = {
         name: finalName,
         src_type: srcType,
-        track_mode: trackMode,
+        track_mode: "hybrid" as const,
         program_profile: programProfile,
         vuln_types: selectedVulns,
         src_rules: srcRules.trim(),
@@ -819,21 +783,20 @@ export function CreateTaskDialog({
 
       if (!isEdit && startImmediately) {
         await riddleApi.startTask(saved.id);
-        toast.success(`任务「${saved.name}」已启动，多智能体流水线开始自动执行`);
+        toast.success(`任务「${saved.name}」已创建并启动`);
       } else {
-        toast.success(isEdit ? `任务「${saved.name}」已保存` : `任务「${saved.name}」已创建`);
+        toast.success(isEdit ? `任务「${saved.name}」已更新` : `任务「${saved.name}」已创建`);
       }
 
       if (!isEdit) resetForm();
       onOpenChange(false);
       await onCreated(saved);
 
-      // 创建并启动非 Web 自动化任务时直接进入任务大屏查看多智能体逆向/测绘汇报
       if (!isEdit && startImmediately && isAgentDrivenCategory) {
         router.push(`/function/tasks/detail?id=${encodeURIComponent(saved.id)}`);
       }
     } catch (err) {
-      toast.error(`${isEdit ? "保存" : "创建"}任务失败：${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`${isEdit ? "保存" : "创建"}失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setCreating(false);
     }
@@ -841,39 +804,52 @@ export function CreateTaskDialog({
 
   const selectedTemplateObj = templates.find((t) => t.id === selectedTemplateId);
   const currentCatCard = CATEGORY_CARDS.find((c) => c.id === taskCategory) ?? CATEGORY_CARDS[0];
+  const validTargetSummary =
+    taskCategory !== "web_src"
+      ? attachments.length > 0
+        ? `${attachments.length} 个待解析附件`
+        : "由逆向引擎自动提取"
+      : targetSource === "fofa"
+        ? fofaQuery.trim()
+          ? `${engine.toUpperCase()} 测绘检索`
+          : "待填写测绘语法"
+        : targetSource === "both"
+          ? `${manualLines.length} 条清单 + ${engine.toUpperCase()}`
+          : `${targetsParsed?.valid ?? manualLines.length} 条目标`;
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="right"
-        className="!w-full !max-w-none flex flex-col gap-0 p-0 sm:!w-[50vw] sm:!max-w-[50vw]"
+        className="!w-full !max-w-none flex flex-col gap-0 p-0 sm:!max-w-[920px]"
       >
-        <SheetHeader className="shrink-0 space-y-3 border-b bg-muted/20 px-6 py-4">
-          <div className="flex items-start gap-3 pr-8">
-            <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+        {/* Top Studio Bar */}
+        <SheetHeader className="shrink-0 flex-row flex-wrap items-center justify-between gap-3 border-b border-border/75 bg-card/80 px-6 py-4 pr-12">
+          <div className="flex items-center gap-3">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
               <Target className="size-4" />
             </div>
-            <div className="min-w-0 flex-1">
-              <SheetTitle className="text-base font-semibold">
-                {isEdit ? `编辑任务 — ${editTask?.name}` : "新建挖掘任务"}
+            <div>
+              <SheetTitle className="font-semibold text-base leading-tight">
+                {isEdit ? `编辑任务 · ${editTask?.name}` : "新建评估任务"}
               </SheetTitle>
-              <SheetDescription className="text-xs">
-                配置目标范围、附件或测试凭据，后续资产发现、蜂群并发验证与独立复核均自动完成。
+              <SheetDescription className="text-xs leading-snug">
+                仅需填写授权范围与红线约束，后续探索、并发验证与独立复核自动执行。
               </SheetDescription>
             </div>
           </div>
 
           {!isEdit ? (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <Select value={selectedTemplateId} onValueChange={handleApplyTemplate}>
-                <SelectTrigger className="h-8 min-w-[220px] flex-1 bg-background text-xs">
-                  <SelectValue placeholder="选择预设模板或自定义模板…" />
+                <SelectTrigger className="h-8 w-[190px] bg-background text-xs">
+                  <SelectValue placeholder="套用模板…" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">按所选分类智能体默认策略</SelectItem>
+                  <SelectItem value="none">默认自主策略</SelectItem>
                   {templates.map((tpl) => (
                     <SelectItem key={tpl.id} value={tpl.id}>
-                      {tpl.builtin ? `[预设] ${tpl.name}` : `[自定义] ${tpl.name}`}
+                      {tpl.builtin ? `[预设] ${tpl.name}` : tpl.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -882,11 +858,13 @@ export function CreateTaskDialog({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-8 text-xs"
+                className="h-8 gap-1 px-2.5 text-xs"
                 disabled={savingTemplate}
                 onClick={() => void handleSaveAsTemplate()}
+                title="保存为模板"
               >
-                <BookmarkPlus className="mr-1 size-3.5" /> 存为模板
+                <BookmarkPlus className="size-3.5" />
+                <span className="hidden sm:inline">存模板</span>
               </Button>
               {selectedTemplateObj && !selectedTemplateObj.builtin ? (
                 <Button
@@ -903,185 +881,292 @@ export function CreateTaskDialog({
           ) : null}
         </SheetHeader>
 
+        {/* 2-Column Creation Studio */}
         <form
-          id="riddle-create-task-sheet-form"
+          id="riddle-create-task-studio"
           onSubmit={(e) => void handleSubmit(e)}
           className="flex min-h-0 flex-1 flex-col"
         >
-          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
-            {/* 1. 4 Task Categories */}
-            <div className="space-y-2">
-              <Label className="text-xs font-medium">任务分类</Label>
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                {CATEGORY_CARDS.map((cat) => {
-                  const active = taskCategory === cat.id;
-                  const Icon = cat.icon;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => handleSelectCategory(cat.id)}
-                      className={cn(
-                        "flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all",
-                        active
-                          ? "border-primary bg-primary/10 ring-1 ring-primary/30"
-                          : "border-border bg-background hover:bg-muted/40",
-                      )}
-                    >
-                      <div className="flex w-full items-center justify-between">
-                        <Icon className={cn("size-4", active ? "text-primary" : "text-muted-foreground")} />
-                        {active ? <Check className="size-3.5 text-primary" /> : null}
-                      </div>
-                      <div className="font-medium text-xs sm:text-sm">{cat.title}</div>
-                      <div className="text-[11px] leading-snug text-muted-foreground">{cat.summary}</div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
-                <Bot className="size-3.5 shrink-0 text-primary" />
-                <span>多智能体协同流程：{currentCatCard.agentFlow}</span>
-              </div>
-            </div>
-
-            {/* 2. Task Name + SRC Mode + Orchestration Track */}
-            <div className="space-y-3">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="riddle-task-name" className="text-xs font-medium">
-                    任务名称（上传文件后可自动填入）
-                  </Label>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 px-2 text-xs text-muted-foreground"
-                    onClick={handleAutoName}
-                  >
-                    <Wand2 className="mr-1 size-3" /> 自动命名
-                  </Button>
-                </div>
-                <Input
-                  id="riddle-task-name"
-                  placeholder={
-                    taskCategory === "firmware_device"
-                      ? "例如：无线路由器固件挖掘 / 边界网关设备测试"
-                      : taskCategory === "mobile_app"
-                        ? "例如：商城客户端 Android APP 挖掘"
-                        : taskCategory === "miniprogram"
-                          ? "例如：会员微信小程序挖掘"
-                          : "例如：授权业务系统挖掘"
-                  }
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="h-9"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-medium">合规标准与报告模板</Label>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { id: "edusrc" as const, label: "EduSRC 高校", icon: GraduationCap },
-                    { id: "enterprise" as const, label: "企业 / 授权项目", icon: Building2 },
-                  ].map((opt) => {
-                    const active = srcType === opt.id;
-                    const Icon = opt.icon;
+          <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_280px]">
+            {/* Left Primary Workspace */}
+            <div className="space-y-5 p-6 lg:border-r lg:border-border/70">
+              {/* 1. Category Tiles */}
+              <div className="space-y-2">
+                <Label className="text-xs font-medium text-muted-foreground">评估对象</Label>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {CATEGORY_CARDS.map((cat) => {
+                    const active = taskCategory === cat.id;
+                    const Icon = cat.icon;
                     return (
                       <button
-                        key={opt.id}
+                        key={cat.id}
                         type="button"
-                        onClick={() => setSrcType(opt.id)}
+                        onClick={() => handleSelectCategory(cat.id)}
                         className={cn(
-                          "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-all active:scale-[0.985]",
+                          "flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all",
                           active
-                            ? "border-primary bg-primary/10 text-primary shadow-2xs"
-                            : "border-border bg-background hover:bg-muted/40",
+                            ? "border-primary bg-primary/8 ring-1 ring-primary/25"
+                            : "border-border/80 bg-card hover:border-foreground/25 hover:bg-muted/35",
                         )}
                       >
-                        <Icon className="size-3.5 shrink-0" />
-                        <span>{opt.label}</span>
+                        <div className="flex w-full items-center justify-between">
+                          <Icon className={cn("size-4", active ? "text-primary" : "text-muted-foreground")} />
+                          {active ? <Check className="size-3.5 text-primary" /> : null}
+                        </div>
+                        <div className="font-medium text-xs">{cat.title}</div>
+                        <div className="line-clamp-1 text-[11px] text-muted-foreground">{cat.summary}</div>
                       </button>
                     );
                   })}
                 </div>
               </div>
-            </div>
 
-            {/* 3. File Upload (Drag & Drop) + Task Brief */}
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDraggingFiles(true);
-              }}
-              onDragLeave={() => setIsDraggingFiles(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setIsDraggingFiles(false);
-                if (e.dataTransfer.files?.length) {
-                  void handleUploadAttachments(e.dataTransfer.files);
-                }
-              }}
-              className={cn(
-                "space-y-3 rounded-xl border border-dashed p-4 transition-colors",
-                isDraggingFiles
-                  ? "border-primary bg-primary/5 ring-2 ring-primary/20"
-                  : "border-border bg-muted/15",
-              )}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <Label htmlFor="riddle-task-brief" className="text-xs font-medium">
-                    {taskCategory === "mobile_app"
-                      ? "上传 Android `.apk` 安装包（无需填写资产清单，逆向智能体解包后自动加入清单）"
-                      : taskCategory === "miniprogram"
-                        ? "上传微信小程序 `.wxapkg` 包（无需填写资产清单，逆向智能体解包后自动加入清单）"
-                        : taskCategory === "firmware_device"
-                          ? "上传固件镜像或填写设备说明（逆向智能体提取指纹后自动调用测绘，结果在任务中汇报供您确认）"
-                          : "任务背景说明与附件上传（可选挂载源码包 `.zip` / OpenAPI `.json`）"}
-                  </Label>
+              {/* 2. Name + Compliance Standard */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="riddle-task-name" className="text-xs font-medium">
+                      任务名称
+                    </Label>
+                    <button
+                      type="button"
+                      onClick={handleAutoName}
+                      className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-primary"
+                    >
+                      <Wand2 className="size-3" /> 自动命名
+                    </button>
+                  </div>
+                  <Input
+                    id="riddle-task-name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="例如：核心业务系统 Q4 安全评估"
+                    className="h-9 bg-background"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">合规标准</Label>
+                  <div className="flex h-9 items-center gap-1 rounded-lg bg-muted/50 p-1">
+                    {[
+                      { id: "enterprise" as const, label: "企业授权", icon: Building2 },
+                      { id: "edusrc" as const, label: "EduSRC", icon: GraduationCap },
+                    ].map((opt) => {
+                      const active = srcType === opt.id;
+                      const Icon = opt.icon;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setSrcType(opt.id)}
+                          className={cn(
+                            "inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-all",
+                            active
+                              ? "bg-background text-foreground shadow-xs"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          <Icon className="size-3" />
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  accept={currentCatCard.accept}
-                  className="hidden"
-                  onChange={(e) => void handleUploadAttachments(e.target.files)}
-                />
-                <Button
-                  type="button"
-                  variant={isAgentDrivenCategory ? "default" : "outline"}
-                  size="sm"
-                  className="h-8 text-xs"
-                  disabled={uploadingFiles}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  {uploadingFiles ? (
-                    <Loader2 className="mr-1.5 size-3.5 animate-spin" />
-                  ) : (
-                    <Paperclip className="mr-1.5 size-3.5" />
+              {/* 3. Target Source (Web/API) */}
+              {taskCategory === "web_src" ? (
+                <div className="space-y-3 rounded-xl border border-border/80 bg-muted/15 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Label className="text-xs font-medium">目标来源</Label>
+                    <div className="flex flex-wrap items-center gap-1 rounded-lg bg-muted/60 p-0.5">
+                      {SOURCE_OPTIONS.map((opt) => {
+                        const active = targetSource === opt.id;
+                        const Icon = opt.icon;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setTargetSource(opt.id)}
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-all",
+                              active
+                                ? "bg-background text-foreground shadow-xs"
+                                : "text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            <Icon className="size-3" />
+                            {opt.title}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {(targetSource === "fofa" || targetSource === "both") && (
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap gap-1">
+                          {ENGINES.map((eng) => {
+                            const active = engine === eng.id;
+                            const keySet = Boolean(settings?.engines?.[eng.id]?.key_set);
+                            return (
+                              <button
+                                key={eng.id}
+                                type="button"
+                                onClick={() => setEngine(eng.id)}
+                                className={cn(
+                                  "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-all",
+                                  active
+                                    ? "border-primary bg-primary text-primary-foreground"
+                                    : "border-border bg-background hover:bg-muted/60",
+                                )}
+                              >
+                                <span>{eng.label}</span>
+                                <span
+                                  className={cn(
+                                    "size-1.5 rounded-full",
+                                    keySet ? (active ? "bg-emerald-300" : "bg-emerald-500") : "bg-muted-foreground/35",
+                                  )}
+                                />
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {!selectedEngineConfigured && settings ? (
+                          <Link
+                            href="/system/settings"
+                            className="inline-flex items-center gap-1 text-[11px] text-amber-600 hover:underline dark:text-amber-400"
+                          >
+                            <AlertTriangle className="size-3" /> 配置 API Key
+                          </Link>
+                        ) : null}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1">
+                        {QUERY_TEMPLATES[srcType].map((tpl) => (
+                          <button
+                            key={tpl.label}
+                            type="button"
+                            onClick={() => setFofaQuery(tpl.query)}
+                            className="rounded-md border border-border/70 bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:border-primary/40 hover:text-foreground"
+                          >
+                            {tpl.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <Input
+                        value={fofaQuery}
+                        onChange={(e) => setFofaQuery(e.target.value)}
+                        placeholder='domain="example.com" && status_code="200"'
+                        className="h-9 bg-background font-mono text-xs"
+                      />
+
+                      {queryParsed ? (
+                        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-700 dark:text-emerald-300">
+                          {queryParsed.syntax_mismatch || queryParsed.issues?.[0] || queryParsed.summary || "查询语法校验通过"}
+                        </div>
+                      ) : null}
+                    </div>
                   )}
-                  {uploadingFiles
-                    ? "上传中…"
-                    : taskCategory === "mobile_app"
-                      ? "选择上传 .apk 安装包"
-                      : taskCategory === "miniprogram"
-                        ? "选择上传 .wxapkg 小程序包"
-                        : taskCategory === "firmware_device"
-                          ? "选择上传固件 / 设备包 (.bin/.img/.trx/.tar.gz/.zip)"
-                          : "上传附件（可选）"}
-                </Button>
+
+                  {targetSource !== "fofa" && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] text-muted-foreground">
+                          每行一条授权 URL / 域名 / IP
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {targetsParsed ? (
+                            <Badge variant="secondary" className="h-5 text-[10px] font-normal">
+                              有效 {targetsParsed.valid} 条
+                            </Badge>
+                          ) : null}
+                          {manualLines.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => setManualText("")}
+                              className="text-[11px] text-muted-foreground hover:text-foreground"
+                            >
+                              清空
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                      <Textarea
+                        rows={4}
+                        value={manualText}
+                        onChange={(e) => setManualText(e.target.value)}
+                        placeholder={"https://app.example.com\nhttps://api.example.com"}
+                        className="bg-background font-mono text-xs leading-relaxed"
+                      />
+                    </div>
+                  )}
+                </div>
+              ) : null}
+
+              {/* 4. Drag & Drop Attachments + Brief */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDraggingFiles(true);
+                }}
+                onDragLeave={() => setIsDraggingFiles(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDraggingFiles(false);
+                  if (e.dataTransfer.files?.length) void handleUploadAttachments(e.dataTransfer.files);
+                }}
+                className={cn(
+                  "space-y-3 rounded-xl border border-dashed p-4 transition-colors",
+                  isDraggingFiles
+                    ? "border-primary bg-primary/5 ring-2 ring-primary/15"
+                    : "border-border/80 bg-muted/10",
+                )}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="font-medium text-xs">
+                      {isAgentDrivenCategory ? `上传${currentCatCard.title}安装包` : "附件与评估说明（可选）"}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      拖拽或选择源码包、OpenAPI、`.apk`、`.wxapkg` 或固件镜像，启动后自动解析。
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      accept={currentCatCard.accept}
+                      className="hidden"
+                      onChange={(e) => void handleUploadAttachments(e.target.files)}
+                    />
+                    <Button
+                      type="button"
+                      variant={isAgentDrivenCategory ? "default" : "outline"}
+                      size="sm"
+                      className="h-8 gap-1.5 text-xs"
+                      disabled={uploadingFiles}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      {uploadingFiles ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="size-3.5" />
+                      )}
+                      {uploadingFiles ? "上传中…" : "选择文件"}
+                    </Button>
+                  </div>
+                </div>
 
                 {taskCategory === "firmware_device" ? (
-                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <span>测绘智能体使用引擎：</span>
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <span>测绘检索语法引擎：</span>
                     <Select value={engine} onValueChange={setEngine}>
-                      <SelectTrigger className="h-8 w-28 bg-background text-xs uppercase">
+                      <SelectTrigger className="h-7 w-28 bg-background text-xs uppercase">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -1094,603 +1179,475 @@ export function CreateTaskDialog({
                     </Select>
                   </div>
                 ) : null}
+
+                {attachments.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {attachments.map((att) => (
+                      <div
+                        key={att.attachment_id}
+                        className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-2.5 py-1 text-xs"
+                      >
+                        <FileArchive className="size-3.5 text-primary" />
+                        <span className="max-w-[180px] truncate font-medium">{att.filename}</span>
+                        <span className="text-[11px] text-muted-foreground">{fmtBytes(att.size_bytes)}</span>
+                        <button
+                          type="button"
+                          className="text-muted-foreground hover:text-destructive"
+                          onClick={() =>
+                            setAttachments((prev) => prev.filter((x) => x.attachment_id !== att.attachment_id))
+                          }
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                <Textarea
+                  rows={2}
+                  value={taskBrief}
+                  onChange={(e) => setTaskBrief(e.target.value)}
+                  placeholder="补充业务重点、授权备注或目标特征描述（可选）…"
+                  className="bg-background text-xs leading-relaxed"
+                />
               </div>
 
-              {attachments.length > 0 ? (
-                <div className="space-y-1.5">
-                  {attachments.map((att) => (
-                    <div
-                      key={att.attachment_id}
-                      className="flex items-center justify-between gap-2 rounded-lg border bg-background px-3 py-2 text-xs"
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <FileArchive className="size-3.5 shrink-0 text-primary" />
-                        <span className="truncate font-medium">{att.filename}</span>
-                        <span className="shrink-0 text-[11px] text-muted-foreground">({fmtBytes(att.size_bytes)})</span>
-                        <Badge variant="secondary" className="hidden sm:inline-flex text-[10px]">
-                          待逆向智能体自动解包
-                        </Badge>
+              {/* 5. Collapsible Advanced Config */}
+              <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen} className="rounded-xl border border-border/75 bg-card">
+                <CollapsibleTrigger className="flex w-full items-center gap-2 px-4 py-3 text-left text-xs font-medium hover:bg-muted/30">
+                  <ChevronRight
+                    className={cn("size-3.5 text-muted-foreground transition-transform", advancedOpen && "rotate-90")}
+                  />
+                  <span>高级参数 · 关注方向 · 合规边界 · 预算</span>
+                  <span className="ml-auto font-mono text-[11px] font-normal text-muted-foreground">
+                    并发 {concurrency} · 深挖 {deepenCap}
+                  </span>
+                </CollapsibleTrigger>
+                <CollapsibleContent className="space-y-4 border-t border-border/60 p-4">
+                  <div className="space-y-1.5">
+                    <Label className="text-[11px] text-muted-foreground">重点关注漏洞方向</Label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {VULN_DIRECTION_PRESETS.map((v) => {
+                        const active = selectedVulns.includes(v);
+                        return (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() =>
+                              setSelectedVulns((prev) =>
+                                prev.includes(v) ? prev.filter((x) => x !== v) : [...prev, v],
+                              )
+                            }
+                            className={cn(
+                              "rounded-lg border px-2 py-1 text-[11px] transition-colors",
+                              active
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : "border-border bg-background text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            {v}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {customTools.length > 0 ? (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="flex items-center gap-1 font-medium text-muted-foreground">
+                          <Wrench className="size-3" /> 自定义工具
+                        </span>
+                        <Link href="/system/tools" className="text-primary hover:underline">
+                          管理
+                        </Link>
                       </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {customTools.map((tool) => {
+                          const checked = selectedCustomToolNames.includes(tool.name);
+                          return (
+                            <button
+                              key={tool.id}
+                              type="button"
+                              onClick={() =>
+                                setSelectedCustomToolNames((prev) =>
+                                  prev.includes(tool.name)
+                                    ? prev.filter((n) => n !== tool.name)
+                                    : [...prev, tool.name],
+                                )
+                              }
+                              className={cn(
+                                "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px]",
+                                checked
+                                  ? "border-primary bg-primary text-primary-foreground"
+                                  : "border-border bg-background text-muted-foreground",
+                              )}
+                            >
+                              <Code2 className="size-3" /> {tool.llm_tool_name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-muted-foreground">并发数</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={20}
+                        value={concurrency}
+                        onChange={(e) => setConcurrency(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-muted-foreground">深挖轮次</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={10}
+                        value={deepenCap}
+                        onChange={(e) => setDeepenCap(Math.max(0, Math.min(10, Number(e.target.value) || 0)))}
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-muted-foreground">Token 上限</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        step={50000}
+                        value={maxTaskTokens}
+                        onChange={(e) => setMaxTaskTokens(Math.max(0, Number(e.target.value) || 0))}
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-muted-foreground">USD 上限</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        value={maxTaskUsd}
+                        onChange={(e) => setMaxTaskUsd(Math.max(0, Number(e.target.value) || 0))}
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-medium">流量与合规约束</span>
+                      <div className="flex items-center gap-3">
+                        <label className="flex cursor-pointer items-center gap-1.5 text-[11px]">
+                          <Switch checked={profDryRun} onCheckedChange={setProfDryRun} />
+                          仅只读请求
+                        </label>
+                        <label className="flex cursor-pointer items-center gap-1.5 text-[11px]">
+                          <Switch checked={profSubprocessProxy} onCheckedChange={setProfSubprocessProxy} />
+                          子进程代理
+                        </label>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      <Input
+                        placeholder="平台标识"
+                        value={profPlatform}
+                        onChange={(e) => setProfPlatform(e.target.value)}
+                        className="h-8 bg-background text-xs"
+                      />
+                      <Input
+                        placeholder="测试标识 Header"
+                        value={profHandle}
+                        onChange={(e) => setProfHandle(e.target.value)}
+                        className="h-8 bg-background text-xs"
+                      />
+                      <Input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        placeholder="限速 RPS"
+                        value={profRps || ""}
+                        onChange={(e) => setProfRps(Math.max(0, Number(e.target.value) || 0))}
+                        className="h-8 bg-background text-xs"
+                      />
+                      <div className="flex items-center gap-1">
+                        <Input
+                          placeholder="22:00"
+                          value={profWinStart}
+                          onChange={(e) => setProfWinStart(e.target.value)}
+                          className="h-8 bg-background font-mono text-xs"
+                        />
+                        <span className="text-muted-foreground">-</span>
+                        <Input
+                          placeholder="06:00"
+                          value={profWinEnd}
+                          onChange={(e) => setProfWinEnd(e.target.value)}
+                          className="h-8 bg-background font-mono text-xs"
+                        />
+                      </div>
+                    </div>
+                    <Textarea
+                      rows={2}
+                      placeholder="禁测域名黑名单（如 *.pay.example.com）"
+                      value={profDeniedHosts}
+                      onChange={(e) => setProfDeniedHosts(e.target.value)}
+                      className="bg-background font-mono text-xs"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2 text-xs">
+                    <span className="flex items-center gap-1.5">
+                      <Flag className="size-3.5 text-primary" /> 自动生成验收目标闸门
+                    </span>
+                    <div className="flex items-center gap-2">
                       <Button
                         type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-6 text-muted-foreground hover:text-destructive"
-                        onClick={() =>
-                          setAttachments((prev) => prev.filter((x) => x.attachment_id !== att.attachment_id))
-                        }
+                        variant="outline"
+                        size="sm"
+                        className="h-7 gap-1 text-[11px]"
+                        disabled={suggestingGoals}
+                        onClick={() => void handlePreviewGoals()}
                       >
-                        <X className="size-3.5" />
+                        <Sparkles className="size-3" /> 预览
                       </Button>
+                      <Switch checked={autoGoals} onCheckedChange={setAutoGoals} />
                     </div>
-                  ))}
-                </div>
-              ) : null}
-
-              <Textarea
-                id="riddle-task-brief"
-                rows={3}
-                className="bg-background text-xs leading-relaxed"
-                placeholder={
-                  taskCategory === "firmware_device"
-                    ? "补充说明（若无本地固件包，直接在此描述目标网络设备厂商型号，如：测试某型号路由器/SSLVPN 管理面，智能体将自动推导指纹测绘）…"
-                    : "补充测试说明或业务重点（可选）…"
-                }
-                value={taskBrief}
-                onChange={(e) => setTaskBrief(e.target.value)}
-              />
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
             </div>
 
-            {/* 4. Web / API ONLY: Asset Discovery & Target List (Hidden for APP, MiniProgram & Firmware/Device!) */}
-            {taskCategory === "web_src" ? (
-              <div className="space-y-3">
-                <Label className="text-xs font-medium">资产发现与入队方式</Label>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {SOURCE_OPTIONS.map((opt) => {
-                    const active = targetSource === opt.id;
-                    const Icon = opt.icon;
+            {/* Right Summary & Guardrails Rail */}
+            <aside className="space-y-4 bg-muted/15 p-5">
+              {/* Live Summary */}
+              <div className="space-y-2.5 rounded-xl border border-border/80 bg-card p-3.5">
+                <div className="font-medium text-xs text-muted-foreground">任务摘要</div>
+                <dl className="space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-muted-foreground">类型</dt>
+                    <dd className="font-medium">{currentCatCard.title}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-muted-foreground">标准</dt>
+                    <dd className="font-medium">{srcType === "edusrc" ? "EduSRC 高校" : "企业授权"}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-muted-foreground">目标</dt>
+                    <dd className="truncate font-mono text-[11px]">{validTargetSummary}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-muted-foreground">红线</dt>
+                    <dd className="font-medium text-amber-600 dark:text-amber-400">
+                      已启用 {effectiveGuardCount} 项
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+
+              {/* Guardrail Redline Chips */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 font-medium text-xs">
+                  <ShieldAlert className="size-3.5 text-amber-500" />
+                  <span>操作红线（禁止）</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {GUARD_OP_DEFS.map((op) => {
+                    const active = guardOps.includes(op.id) || ruleDetectedIds.has(op.id);
                     return (
                       <button
-                        key={opt.id}
+                        key={op.id}
                         type="button"
-                        onClick={() => setTargetSource(opt.id)}
+                        onClick={() =>
+                          setGuardOps((prev) =>
+                            prev.includes(op.id) ? prev.filter((x) => x !== op.id) : [...prev, op.id],
+                          )
+                        }
                         className={cn(
-                          "flex flex-col gap-1 rounded-xl border p-2.5 text-left transition-all",
+                          "rounded-full border px-2.5 py-1 text-[11px] transition-colors",
                           active
-                            ? "border-primary bg-primary/5 ring-1 ring-primary/30"
-                            : "border-border hover:border-foreground/30 hover:bg-muted/30",
+                            ? "border-amber-500/50 bg-amber-500/12 font-medium text-amber-700 dark:text-amber-300"
+                            : "border-border bg-background text-muted-foreground hover:text-foreground",
                         )}
                       >
-                        <div className="flex items-center justify-between">
-                          <Icon className={cn("size-3.5", active ? "text-primary" : "text-muted-foreground")} />
-                          {active ? <span className="size-2 rounded-full bg-primary" /> : null}
-                        </div>
-                        <div className="font-medium text-xs">{opt.title}</div>
-                        <div className="text-[11px] leading-snug text-muted-foreground">{opt.desc}</div>
+                        {op.label}
                       </button>
                     );
                   })}
                 </div>
-
-                {(targetSource === "fofa" || targetSource === "both") && (
-                  <div className="space-y-3 rounded-xl border bg-muted/15 p-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <Label className="text-xs font-medium">空间测绘引擎</Label>
-                      {!selectedEngineConfigured && settings ? (
-                        <Link
-                          href="/system/settings"
-                          className="inline-flex items-center gap-1 text-xs text-amber-600 hover:underline dark:text-amber-400"
-                        >
-                          <AlertTriangle className="size-3.5" />
-                          当前引擎尚未配置 API Key，前往设置
-                        </Link>
-                      ) : null}
-                    </div>
-                    <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-                      {ENGINES.map((eng) => {
-                        const active = engine === eng.id;
-                        const keySet = Boolean(settings?.engines?.[eng.id]?.key_set);
-                        return (
-                          <button
-                            key={eng.id}
-                            type="button"
-                            onClick={() => setEngine(eng.id)}
-                            className={cn(
-                              "flex items-center justify-between gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-all",
-                              active
-                                ? "border-primary bg-primary text-primary-foreground"
-                                : "border-border bg-background hover:bg-muted/50",
-                            )}
-                          >
-                            <span className="truncate">{eng.label}</span>
-                            <span
-                              className={cn(
-                                "size-1.5 shrink-0 rounded-full",
-                                keySet ? (active ? "bg-emerald-300" : "bg-emerald-500") : "bg-muted-foreground/30",
-                              )}
-                            />
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] text-muted-foreground">快捷语句：</span>
-                        {QUERY_TEMPLATES[srcType].map((tpl) => (
-                          <button
-                            key={tpl.label}
-                            type="button"
-                            onClick={() => setFofaQuery(tpl.query)}
-                            className="rounded border bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:border-primary/40 hover:text-foreground"
-                          >
-                            {tpl.label}
-                          </button>
-                        ))}
-                      </div>
-                      <Input
-                        className="h-9 bg-background font-mono text-xs"
-                        placeholder='domain="example.com" && status_code="200"'
-                        value={fofaQuery}
-                        onChange={(e) => setFofaQuery(e.target.value)}
-                      />
-                    </div>
-                    {queryParsed ? (
-                      <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-800 dark:text-emerald-300">
-                        {queryParsed.syntax_mismatch || queryParsed.issues?.[0] || queryParsed.summary || "查询语法校验通过"}
-                      </div>
-                    ) : null}
-                  </div>
-                )}
-
-                {targetSource !== "fofa" && (
-                  <div className="space-y-2.5 rounded-xl border bg-muted/15 p-3.5">
-                    <div className="flex items-center justify-between">
-                      <Label htmlFor="riddle-manual-targets" className="text-xs font-medium">
-                        目标清单（每行一条 URL / 域名 / IP）
-                      </Label>
-                      {manualLines.length > 0 ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="h-6 px-2 text-xs text-muted-foreground"
-                          onClick={() => setManualText("")}
-                        >
-                          清空 ({manualLines.length})
-                        </Button>
-                      ) : null}
-                    </div>
-                    <Textarea
-                      id="riddle-manual-targets"
-                      rows={3}
-                      className="bg-background font-mono text-xs leading-relaxed"
-                      placeholder="https://target.example.com"
-                      value={manualText}
-                      onChange={(e) => setManualText(e.target.value)}
-                    />
-                    {targetsParsed ? (
-                      <Badge variant="default" className="font-normal text-xs">
-                        有效目标 {targetsParsed.valid} 条
-                      </Badge>
-                    ) : null}
-                  </div>
-                )}
-              </div>
-            ) : null}
-
-            {/* 5. Optional Login Credentials */}
-            <div className="space-y-2.5 rounded-xl border p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="flex cursor-pointer items-center gap-2 font-medium text-xs">
-                  <Checkbox
-                    checked={enableVaultCreds}
-                    onCheckedChange={(v) => setEnableVaultCreds(v === true)}
-                  />
-                  <KeyRound className="size-3.5 text-primary" />
-                  <span>录入目标测试凭据（可选，多角色加密保险库）</span>
-                </label>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 px-2 text-[11px] text-muted-foreground"
-                  onClick={() => setBatchAuthOpen((v) => !v)}
-                >
-                  {batchAuthOpen ? "收起批量粘贴" : "批量粘贴 Cookie/Token"}
-                </Button>
               </div>
 
-              {enableVaultCreds ? (
-                <div className="space-y-2 pt-1">
-                  {vaultRoles.map((role, idx) => (
-                    <div key={role.id} className="space-y-2 rounded-lg border bg-muted/20 p-3 text-xs">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Input
-                          className="h-8 w-28 font-mono text-xs"
-                          placeholder="user_a"
-                          value={role.role_name}
-                          onChange={(e) =>
-                            setVaultRoles((prev) =>
-                              prev.map((r, i) => (i === idx ? { ...r, role_name: e.target.value } : r)),
-                            )
-                          }
-                        />
-                        <Select
-                          value={role.auth_kind}
-                          onValueChange={(v) =>
-                            setVaultRoles((prev) =>
-                              prev.map((r, i) =>
-                                i === idx ? { ...r, auth_kind: v as InlineVaultRole["auth_kind"] } : r,
-                              ),
-                            )
-                          }
-                        >
-                          <SelectTrigger className="h-8 w-32 text-xs">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="json">JSON 登录</SelectItem>
-                            <SelectItem value="form">表单登录</SelectItem>
-                            <SelectItem value="cookie">Cookie</SelectItem>
-                            <SelectItem value="bearer">Bearer Token</SelectItem>
-                          </SelectContent>
-                        </Select>
-                        <Input
-                          className="h-8 min-w-[160px] flex-1 font-mono text-xs"
-                          placeholder="登录接口 URL（可选）"
-                          value={role.login_url}
-                          onChange={(e) =>
-                            setVaultRoles((prev) =>
-                              prev.map((r, i) => (i === idx ? { ...r, login_url: e.target.value } : r)),
-                            )
-                          }
-                        />
-                        {vaultRoles.length > 1 ? (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="size-7 text-destructive"
-                            onClick={() => setVaultRoles((prev) => prev.filter((_, i) => i !== idx))}
-                          >
-                            <Trash2 className="size-3.5" />
-                          </Button>
-                        ) : null}
-                      </div>
-                      {role.auth_kind === "cookie" || role.auth_kind === "bearer" ? (
-                        <Input
-                          className="h-8 font-mono text-xs"
-                          placeholder="粘贴 Cookie 或 Bearer Token"
-                          value={role.cookies_or_token}
-                          onChange={(e) =>
-                            setVaultRoles((prev) =>
-                              prev.map((r, i) => (i === idx ? { ...r, cookies_or_token: e.target.value } : r)),
-                            )
-                          }
-                        />
-                      ) : (
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                          <Input
-                            className="h-8 text-xs"
-                            placeholder="用户名"
-                            value={role.username}
-                            onChange={(e) =>
-                              setVaultRoles((prev) =>
-                                prev.map((r, i) => (i === idx ? { ...r, username: e.target.value } : r)),
-                              )
-                            }
-                          />
-                          <Input
-                            type="password"
-                            className="h-8 text-xs"
-                            placeholder="密码（加密入库）"
-                            value={role.password}
-                            onChange={(e) =>
-                              setVaultRoles((prev) =>
-                                prev.map((r, i) => (i === idx ? { ...r, password: e.target.value } : r)),
-                              )
-                            }
-                          />
-                          <Input
-                            className="h-8 font-mono text-xs"
-                            placeholder="TOTP 种子（可选）"
-                            value={role.totp_secret}
-                            onChange={(e) =>
-                              setVaultRoles((prev) =>
-                                prev.map((r, i) => (i === idx ? { ...r, totp_secret: e.target.value } : r)),
-                              )
-                            }
-                          />
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-7 text-xs"
-                    onClick={() =>
-                      setVaultRoles((prev) => [
-                        ...prev,
-                        makeEmptyRole(prev.length === 1 ? "user_b" : `role_${prev.length + 1}`),
-                      ])
-                    }
-                  >
-                    <Plus className="mr-1 size-3" /> 添加对比角色
-                  </Button>
-                </div>
-              ) : null}
-
-              {batchAuthOpen ? (
-                <div className="space-y-2 border-t pt-2.5">
-                  <Textarea
-                    rows={2}
-                    className="bg-background font-mono text-xs"
-                    placeholder={"https://portal.example.com Cookie: JSESSIONID=xxxx"}
-                    value={authText}
-                    onChange={(e) => setAuthText(e.target.value)}
-                  />
-                  {authParsed ? (
-                    <Badge variant="secondary" className="text-[11px]">
-                      已识别凭据 {authParsed.parsed} 条
-                    </Badge>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-
-            {/* 6. Collapsible Advanced Settings */}
-            <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen} className="border-t pt-4">
-              <CollapsibleTrigger className="flex w-full items-center gap-2 text-left font-medium text-sm">
-                <ChevronRight
-                  className={cn("size-4 text-muted-foreground transition-transform", advancedOpen && "rotate-90")}
-                />
-                <span>高级设置（漏洞方向 · 护栏与限速 · 成本预算）</span>
-                <span className="ml-auto font-normal text-muted-foreground text-xs">
-                  {concurrency} 并发 · 护栏 {effectiveGuardCount} 项
-                </span>
-              </CollapsibleTrigger>
-
-              <CollapsibleContent className="space-y-4 pt-4">
-                <div className="space-y-2">
-                  <Label className="text-xs font-medium">重点关注漏洞方向</Label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {VULN_DIRECTION_PRESETS.map((v) => {
-                      const active = selectedVulns.includes(v);
-                      return (
-                        <button
-                          key={v}
-                          type="button"
-                          onClick={() =>
-                            setSelectedVulns((prev) =>
-                              prev.includes(v) ? prev.filter((x) => x !== v) : [...prev, v],
-                            )
-                          }
-                          className={cn(
-                            "rounded-lg border px-2.5 py-1 text-xs",
-                            active
-                              ? "border-primary bg-primary text-primary-foreground"
-                              : "border-border bg-background",
-                          )}
-                        >
-                          {v}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {customTools.length > 0 ? (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="flex items-center gap-1.5 font-medium">
-                        <Wrench className="size-3.5 text-primary" /> 启用已配置的自定义工具
-                      </span>
-                      <Link href="/system/settings" className="text-[11px] text-primary hover:underline">
-                        管理自定义工具
-                      </Link>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {customTools.map((tool) => {
-                        const checked = selectedCustomToolNames.includes(tool.name);
-                        return (
-                          <button
-                            key={tool.id}
-                            type="button"
-                            onClick={() =>
-                              setSelectedCustomToolNames((prev) =>
-                                prev.includes(tool.name)
-                                  ? prev.filter((n) => n !== tool.name)
-                                  : [...prev, tool.name],
-                              )
-                            }
-                            className={cn(
-                              "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-mono text-xs",
-                              checked
-                                ? "border-primary bg-primary text-primary-foreground"
-                                : "border-border bg-background text-muted-foreground",
-                            )}
-                          >
-                            <Code2 className="size-3" /> {tool.llm_tool_name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : null}
-
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <div className="space-y-1">
-                    <Label className="text-[11px] text-muted-foreground">Worker 并发数</Label>
-                    <Input
-                      type="number"
-                      min={1}
-                      max={20}
-                      value={concurrency}
-                      onChange={(e) => setConcurrency(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
-                      className="h-8 text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-[11px] text-muted-foreground">深挖最大轮次</Label>
-                    <Input
-                      type="number"
-                      min={0}
-                      max={10}
-                      value={deepenCap}
-                      onChange={(e) => setDeepenCap(Math.max(0, Math.min(10, Number(e.target.value) || 0)))}
-                      className="h-8 text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-[11px] text-muted-foreground">Token 预算上限</Label>
-                    <Input
-                      type="number"
-                      min={0}
-                      step={50000}
-                      value={maxTaskTokens}
-                      onChange={(e) => setMaxTaskTokens(Math.max(0, Number(e.target.value) || 0))}
-                      className="h-8 text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-[11px] text-muted-foreground">USD 成本上限</Label>
-                    <Input
-                      type="number"
-                      min={0}
-                      step={0.5}
-                      value={maxTaskUsd}
-                      onChange={(e) => setMaxTaskUsd(Math.max(0, Number(e.target.value) || 0))}
-                      className="h-8 text-xs"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-2.5 rounded-xl border bg-muted/15 p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-medium text-xs">合规边界（默认允许智能体执行完整漏洞复现验证）</span>
-                    <div className="flex items-center gap-4">
-                      <label className="flex cursor-pointer items-center gap-1.5 text-xs">
-                        <Switch checked={profDryRun} onCheckedChange={setProfDryRun} />
-                        <span>仅限只读请求</span>
-                      </label>
-                      <label className="flex cursor-pointer items-center gap-1.5 text-xs">
-                        <Switch checked={profSubprocessProxy} onCheckedChange={setProfSubprocessProxy} />
-                        <span>子进程流量代理</span>
-                      </label>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    <Input
-                      placeholder="平台标识"
-                      value={profPlatform}
-                      onChange={(e) => setProfPlatform(e.target.value)}
-                      className="h-8 bg-background text-xs"
-                    />
-                    <Input
-                      placeholder="X-Bug-Bounty 标识"
-                      value={profHandle}
-                      onChange={(e) => setProfHandle(e.target.value)}
-                      className="h-8 bg-background text-xs"
-                    />
-                    <Input
-                      type="number"
-                      min={0}
-                      step={0.5}
-                      placeholder="限速 RPS (0=不限)"
-                      value={profRps || ""}
-                      onChange={(e) => setProfRps(Math.max(0, Number(e.target.value) || 0))}
-                      className="h-8 bg-background text-xs"
-                    />
-                    <div className="flex items-center gap-1">
-                      <Input
-                        placeholder="22:00"
-                        value={profWinStart}
-                        onChange={(e) => setProfWinStart(e.target.value)}
-                        className="h-8 bg-background font-mono text-xs"
-                      />
-                      <span>~</span>
-                      <Input
-                        placeholder="06:00"
-                        value={profWinEnd}
-                        onChange={(e) => setProfWinEnd(e.target.value)}
-                        className="h-8 bg-background font-mono text-xs"
-                      />
-                    </div>
-                  </div>
-                  <Textarea
-                    rows={2}
-                    placeholder="禁测域名黑名单（支持 *.pay.example.com）"
-                    value={profDeniedHosts}
-                    onChange={(e) => setProfDeniedHosts(e.target.value)}
-                    className="bg-background font-mono text-xs"
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <span className="flex items-center gap-1.5 font-medium text-xs">
-                    <ShieldAlert className="size-3.5 text-amber-500" /> 八大高危破坏性操作拦截
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                    {GUARD_OP_DEFS.map((op) => {
-                      const active = guardOps.includes(op.id) || ruleDetectedIds.has(op.id);
-                      return (
-                        <button
-                          key={op.id}
-                          type="button"
-                          onClick={() =>
-                            setGuardOps((prev) =>
-                              prev.includes(op.id) ? prev.filter((x) => x !== op.id) : [...prev, op.id],
-                            )
-                          }
-                          className={cn(
-                            "flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs",
-                            active ? "border-amber-500/60 bg-amber-500/10 font-medium" : "bg-background",
-                          )}
-                        >
-                          <span className="truncate">{op.label}</span>
-                          {active ? <Check className="size-3 text-amber-600" /> : null}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between rounded-xl border bg-muted/15 p-3 text-xs">
+              {/* Collapsible Encrypted Credential Vault */}
+              <Collapsible open={vaultOpen} onOpenChange={setVaultOpen} className="rounded-xl border border-border/80 bg-card">
+                <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium hover:bg-muted/30">
                   <span className="flex items-center gap-1.5">
-                    <Flag className="size-3.5 text-primary" /> 自动生成验收目标闸门 (FusionGoal)
+                    <KeyRound className="size-3.5 text-primary" />
+                    加密凭据保险库
                   </span>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-7 text-xs"
-                      disabled={suggestingGoals}
-                      onClick={() => void handlePreviewGoals()}
-                    >
-                      <Sparkles className="mr-1 size-3" /> 预览拆解
-                    </Button>
-                    <Switch checked={autoGoals} onCheckedChange={setAutoGoals} />
-                  </div>
-                </div>
-              </CollapsibleContent>
-            </Collapsible>
+                  <ChevronRight
+                    className={cn("size-3.5 text-muted-foreground transition-transform", vaultOpen && "rotate-90")}
+                  />
+                </CollapsibleTrigger>
+                <CollapsibleContent className="space-y-2.5 border-t border-border/60 p-3">
+                  <label className="flex cursor-pointer items-center justify-between text-[11px]">
+                    <span className="text-muted-foreground">启用多角色登录凭据</span>
+                    <Switch checked={enableVaultCreds} onCheckedChange={setEnableVaultCreds} />
+                  </label>
+
+                  {enableVaultCreds ? (
+                    <div className="space-y-2">
+                      {vaultRoles.map((role, idx) => (
+                        <div key={role.id} className="space-y-1.5 rounded-lg border bg-muted/20 p-2 text-xs">
+                          <div className="flex items-center gap-1.5">
+                            <Input
+                              className="h-7 flex-1 font-mono text-[11px]"
+                              placeholder="角色名"
+                              value={role.role_name}
+                              onChange={(e) =>
+                                setVaultRoles((prev) =>
+                                  prev.map((r, i) => (i === idx ? { ...r, role_name: e.target.value } : r)),
+                                )
+                              }
+                            />
+                            <Select
+                              value={role.auth_kind}
+                              onValueChange={(v) =>
+                                setVaultRoles((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, auth_kind: v as InlineVaultRole["auth_kind"] } : r,
+                                  ),
+                                )
+                              }
+                            >
+                              <SelectTrigger className="h-7 w-[88px] text-[11px]">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="json">JSON</SelectItem>
+                                <SelectItem value="form">表单</SelectItem>
+                                <SelectItem value="cookie">Cookie</SelectItem>
+                                <SelectItem value="bearer">Token</SelectItem>
+                              </SelectContent>
+                            </Select>
+                            {vaultRoles.length > 1 ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="size-6 text-destructive"
+                                onClick={() => setVaultRoles((prev) => prev.filter((_, i) => i !== idx))}
+                              >
+                                <Trash2 className="size-3" />
+                              </Button>
+                            ) : null}
+                          </div>
+                          {role.auth_kind === "cookie" || role.auth_kind === "bearer" ? (
+                            <Input
+                              className="h-7 font-mono text-[11px]"
+                              placeholder="粘贴 Cookie / Token"
+                              value={role.cookies_or_token}
+                              onChange={(e) =>
+                                setVaultRoles((prev) =>
+                                  prev.map((r, i) => (i === idx ? { ...r, cookies_or_token: e.target.value } : r)),
+                                )
+                              }
+                            />
+                          ) : (
+                            <div className="space-y-1">
+                              <Input
+                                className="h-7 text-[11px]"
+                                placeholder="用户名"
+                                value={role.username}
+                                onChange={(e) =>
+                                  setVaultRoles((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, username: e.target.value } : r)),
+                                  )
+                                }
+                              />
+                              <Input
+                                type="password"
+                                className="h-7 text-[11px]"
+                                placeholder="密码（AES 加密）"
+                                value={role.password}
+                                onChange={(e) =>
+                                  setVaultRoles((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, password: e.target.value } : r)),
+                                  )
+                                }
+                              />
+                              <Input
+                                className="h-7 font-mono text-[11px]"
+                                placeholder="登录 URL（可选）"
+                                value={role.login_url}
+                                onChange={(e) =>
+                                  setVaultRoles((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, login_url: e.target.value } : r)),
+                                  )
+                                }
+                              />
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 w-full gap-1 text-[11px]"
+                        onClick={() =>
+                          setVaultRoles((prev) => [
+                            ...prev,
+                            makeEmptyRole(prev.length === 1 ? "user_b" : `role_${prev.length + 1}`),
+                          ])
+                        }
+                      >
+                        <Plus className="size-3" /> 添加对比角色
+                      </Button>
+                    </div>
+                  ) : null}
+
+                  <button
+                    type="button"
+                    onClick={() => setBatchAuthOpen((v) => !v)}
+                    className="w-full text-left text-[11px] text-primary hover:underline"
+                  >
+                    {batchAuthOpen ? "收起批量粘贴" : "批量粘贴 Cookie/Token"}
+                  </button>
+                  {batchAuthOpen ? (
+                    <div className="space-y-1.5">
+                      <Textarea
+                        rows={2}
+                        className="bg-background font-mono text-[11px]"
+                        placeholder="https://app.example.com Cookie: sid=xxx"
+                        value={authText}
+                        onChange={(e) => setAuthText(e.target.value)}
+                      />
+                      {authParsed ? (
+                        <Badge variant="secondary" className="text-[10px]">
+                          已识别 {authParsed.parsed} 条
+                        </Badge>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </CollapsibleContent>
+              </Collapsible>
+            </aside>
           </div>
 
-          <SheetFooter className="shrink-0 flex-row flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-6 py-3.5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <Badge variant="default" className="text-[11px]">
-                {currentCatCard.title}
-              </Badge>
-              {!isEdit ? (
-                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium">
-                  <Switch checked={startImmediately} onCheckedChange={setStartImmediately} />
-                  <span>创建后立即交由智能体启动</span>
-                </label>
-              ) : null}
-            </div>
+          {/* Sticky Footer */}
+          <SheetFooter className="shrink-0 flex-row flex-wrap items-center justify-between gap-3 border-t border-border/75 bg-card/90 px-6 py-3.5 backdrop-blur-sm">
+            {!isEdit ? (
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium">
+                <Switch checked={startImmediately} onCheckedChange={setStartImmediately} />
+                <span>创建后立即启动</span>
+              </label>
+            ) : (
+              <span className="text-xs text-muted-foreground">修改将立即同步至当前任务</span>
+            )}
 
             <div className="flex items-center gap-2">
               <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
@@ -1700,7 +1657,7 @@ export function CreateTaskDialog({
                 {creating ? (
                   <>
                     <Loader2 className="mr-1.5 size-3.5 animate-spin" />
-                    {isEdit ? "保存中…" : "正在创建…"}
+                    {isEdit ? "保存中…" : "创建中…"}
                   </>
                 ) : isEdit ? (
                   "保存修改"

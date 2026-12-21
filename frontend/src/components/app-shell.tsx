@@ -508,7 +508,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </header>
         ) : null}
 
-        <main className={cn("min-h-0 flex-1 overflow-y-auto", !isEdgeToEdge && "p-4 md:p-6")}>
+        <main
+          className={cn(
+            "min-h-0 flex-1",
+            isEdgeToEdge ? "flex flex-col overflow-hidden" : "overflow-y-auto p-4 md:p-6",
+          )}
+        >
           {isEdgeToEdge ? children : <div className="riddle-fade mx-auto w-full max-w-[1680px]">{children}</div>}
         </main>
       </div>
