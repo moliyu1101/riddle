@@ -138,56 +138,15 @@ def _confirm_pause(exc: NeedsConfirm) -> dict[str, Any]:
 
 
 def _truncate(text: str, limit: Optional[int] = None) -> str:
-    if limit is None:
-        limit = worker_config.output_truncate
-        if worker_config.llm_tool_output_truncate > 0:
-            limit = min(limit, worker_config.llm_tool_output_truncate)
-    else:
-        limit = int(limit)
-    if len(text) <= limit:
-        return text
-    head = text[: limit // 2]
-    tail = text[-limit // 4 :]
-    return f"{head}\n\n...[输出过长已截断，完整内容已写入工作目录文件]...\n\n{tail}"
+    from app.tools.runtime.http_runtime import truncate_text as _rt_truncate
+
+    return _rt_truncate(text, limit=limit)
 
 
 def _normalize_headers(headers: Any) -> dict[str, str]:
-    """把 LLM 可能乱传的 headers 统一成 {str: str}，容错非 dict 形态，绝不抛异常。
+    from app.tools.runtime.http_runtime import normalize_headers as _rt_norm_headers
 
-    支持：
-      - dict            → 原样（值转字符串）
-      - list["K: V"]    → 逐行按第一个冒号切分
-      - "K: V\\nK2: V2"  → 按行切分
-      - None / 其它      → {}
-    """
-    if not headers:
-        return {}
-    if isinstance(headers, dict):
-        return {str(k): str(v) for k, v in headers.items()}
-    lines: list[str] = []
-    if isinstance(headers, str):
-        lines = headers.splitlines()
-    elif isinstance(headers, (list, tuple)):
-        for item in headers:
-            if isinstance(item, dict):
-                # list[{"name":..,"value":..}] 或 list[{"K":"V"}]
-                if "name" in item and "value" in item:
-                    lines.append(f"{item['name']}: {item['value']}")
-                else:
-                    lines.extend(f"{k}: {v}" for k, v in item.items())
-            else:
-                lines.append(str(item))
-    else:
-        return {}
-    out: dict[str, str] = {}
-    for line in lines:
-        if ":" not in line:
-            continue
-        k, v = line.split(":", 1)
-        k = k.strip()
-        if k:
-            out[k] = v.strip()
-    return out
+    return _rt_norm_headers(headers)
 
 
 def _merge_forbidden_ops(src_rules: str, guard_ops: Optional[list[str]]) -> list[str]:
@@ -3202,6 +3161,35 @@ class ToolExecutor:
             )
         except Exception as e:
             return {"ok": False, "error": f"WAF 建议生成异常: {type(e).__name__}: {e}"}
+
+    def run_sandbox_python(
+        self,
+        code: str,
+        *,
+        inputs: Optional[dict[str, Any]] = None,
+        timeout: int = 20,
+    ) -> dict[str, Any]:
+        """Execute a short Python analysis/verification script inside the Zero-Trust sandbox."""
+        from app.tools.runtime.shell_runtime import run_sandbox_python as _rt_sandbox_py
+
+        proxy_url = ""
+        try:
+            eg_ok, eg_env, eg_err = self._subproc_egress_env()
+            if not eg_ok:
+                return {"ok": False, "blocked": True, "egress_guard_blocked": True, "error": eg_err}
+            proxy_url = str((eg_env or {}).get("HTTP_PROXY") or "")
+        except Exception:
+            proxy_url = ""
+        return _rt_sandbox_py(
+            code,
+            inputs=inputs,
+            timeout=timeout,
+            work_dir=getattr(self, "_shell_cwd", None) or getattr(self, "work_dir", None),
+            task_id=getattr(self, "task_id", ""),
+            proxy_url=proxy_url,
+            forbidden_ops=getattr(self, "_forbidden_ops", None),
+            enterprise=bool(getattr(self, "enterprise", False)),
+        )
 
     def read_skill(self, skill_name: str, file_path: str = "SKILL.md", agent_key: str = "worker") -> dict[str, Any]:
         """按需渐进加载多文件技能包内容并记录真实调用遥测。"""

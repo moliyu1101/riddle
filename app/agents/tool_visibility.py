@@ -15,7 +15,7 @@ _ASCII_RE = re.compile(r"[a-z0-9_]+")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]+")
 
 _CORE_TOOLS = frozenset({
-    "http_request", "run_shell", "submit_finding", "finish", "update_notes", "update_cognition",
+    "http_request", "run_shell", "sandbox_python", "submit_finding", "finish", "update_notes", "update_cognition",
     "upsert_assets", "record_fact", "read_skill", "search_tools", "session_login", "session_set",
     "oob_generate_token", "oob_check", "capture_evidence", "blackboard_query",
 })

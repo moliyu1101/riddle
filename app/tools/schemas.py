@@ -1652,6 +1652,27 @@ def _compact_descriptions(value, limit: int = 72, _depth: int = 0):
 
 
 TOOL_SCHEMAS = _compact_descriptions(TOOL_SCHEMAS)
+if not any(
+    (t.get("function") or {}).get("name") == "sandbox_python"
+    for t in TOOL_SCHEMAS
+    if isinstance(t, dict)
+):
+    TOOL_SCHEMAS.append({
+        "type": "function",
+        "function": {
+            "name": "sandbox_python",
+            "description": "在隔离沙盒执行短 Python 脚本（解析/签名/分析/断言），可通过 args 读取 inputs。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "code": {"type": "string", "description": "Python 脚本代码"},
+                    "inputs": {"type": "object", "description": "可选 JSON 参数，脚本内用 args 访问"},
+                    "timeout": {"type": "integer", "description": "超时秒数（1-90）"},
+                },
+                "required": ["code"],
+            },
+        },
+    })
 JS_ANALYZER_TOOL_SCHEMAS = _compact_descriptions(JS_ANALYZER_TOOL_SCHEMAS)
 SESSION_TOOL_SCHEMAS = _compact_descriptions(SESSION_TOOL_SCHEMAS)
 # 向后兼容别名（历史命名，全模式已可用）。

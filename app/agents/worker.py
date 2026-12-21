@@ -1598,6 +1598,17 @@ class Worker:
         return "\n".join(parts)
 
     def _dispatch(self, name: str, args: dict, rnd: int) -> dict:
+        # v3 ToolRegistry middleware pipeline (handles sandbox_python & registered capability tools)
+        try:
+            from app.agents.tool_handlers import dispatch_via_registry
+
+            reg_res = dispatch_via_registry(self, name, args, rnd)
+            if reg_res is not None:
+                if hasattr(self, "_mark_tool_used"):
+                    self._mark_tool_used(name, rnd)
+                return reg_res
+        except Exception:
+            pass
         if name == "http_request":
             self._mark_tool_used(name, rnd)
             url = (args.get("url") or "").strip()
