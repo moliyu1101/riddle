@@ -173,11 +173,17 @@ class SubprocessRecordingProxy:
         allow_loopback_for_test: bool = False,
         mitm_https: bool | None = None,
         tls_dir: str | None = None,
+        identity_broker: Any = None,
     ) -> None:
         self.task_id = task_id
         self.program_profile = dict(program_profile or {})
         self.db_path = db_path
         self.allow_loopback_for_test = allow_loopback_for_test
+        if identity_broker is None:
+            from app.sandbox.identity_broker import IdentityBroker
+
+            identity_broker = IdentityBroker(task_id=task_id, db_path=db_path)
+        self.identity_broker = identity_broker
         if mitm_https is None:
             env = str(os.environ.get("RIDDLE_SUBPROXY_MITM", "1")).strip().lower()
             mitm_https = env not in ("0", "false", "off", "no")
@@ -301,6 +307,13 @@ class SubprocessRecordingProxy:
             fwd_headers.insert(0, ("Host", host if port == 443 else f"{host}:{port}"))
         for k, v in (extra_hdrs or {}).items():
             fwd_headers.append((k, str(v)))
+        broker_ok, fwd_headers, broker_meta = self.identity_broker.inject_headers(url, fwd_headers)
+        if not broker_ok:
+            try:
+                tls_client.sendall(_simple_http_response(403, str(broker_meta.get("error") or "IdentityBroker blocked")))
+            except Exception:
+                pass
+            return
         fwd_headers.append(("Content-Length", str(len(req_body))))
         fwd_headers.append(("Connection", "close"))
 
@@ -477,6 +490,11 @@ class SubprocessRecordingProxy:
                     if k.lower() not in _HOP_BY_HOP_HEADERS and k.lower() != "host":
                         fwd_headers[k] = v
                 fwd_headers.update(extra_hdrs)
+                broker_ok, broker_pairs, broker_meta = outer.identity_broker.inject_headers(target_url, fwd_headers)
+                if not broker_ok:
+                    self._reply_error(403, str(broker_meta.get("error") or "IdentityBroker blocked"))
+                    return
+                fwd_headers = dict(broker_pairs)
 
                 try:
                     with httpx.Client(timeout=18.0, follow_redirects=False, verify=False) as client:
@@ -489,6 +507,11 @@ class SubprocessRecordingProxy:
                 except Exception as exc:
                     self._reply_error(502, f"Upstream request failed: {exc}")
                     return
+                if broker_meta.get("credential_id"):
+                    try:
+                        outer.identity_broker.record_response_status(str(broker_meta["credential_id"]), int(upstream.status_code))
+                    except Exception:
+                        pass
 
                 elapsed_ms = int((time.perf_counter() - t0) * 1000)
                 resp_bytes = upstream.content or b""

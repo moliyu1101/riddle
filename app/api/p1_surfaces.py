@@ -117,6 +117,37 @@ async def list_oob_interactions_endpoint(
     return check_oob_interactions(token=token.strip(), task_id=task_id.strip(), limit=limit)
 
 
+@router.post("/oob/ingest")
+async def ingest_oob_callback_event(request: Request):
+    """Receive HMAC-signed OOB events forwarded from standalone callback_service."""
+    import hashlib
+    import hmac
+    import json
+
+    secret = os.environ.get("RIDDLE_CALLBACK_SECRET", "").strip()
+    raw = await request.body()
+    try:
+        event = json.loads(raw.decode("utf-8"))
+    except Exception:
+        raise HTTPException(400, "Invalid JSON payload")
+    if secret:
+        sig = request.headers.get("x-riddle-callback-sig", "").strip()
+        canonical = json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        expected = hmac.new(secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+        if not sig or not hmac.compare_digest(sig, expected):
+            raise HTTPException(403, "Invalid callback signature")
+    rec = record_oob_interaction(
+        str(event.get("token") or ""),
+        protocol=str(event.get("protocol") or "http"),
+        remote_ip=str(event.get("remote_ip") or ""),
+        method=str(event.get("method") or "GET"),
+        path=str(event.get("path") or ""),
+        headers=dict(event.get("headers") or {}),
+        body_preview=str(event.get("body_preview") or ""),
+    )
+    return {"ok": True, "recorded": bool(rec)}
+
+
 # ── OpenAPI / SourceMap 契约解析与入图 ─────────────────────────
 
 class _ContractAuditReq(BaseModel):

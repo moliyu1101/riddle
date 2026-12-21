@@ -40,6 +40,19 @@ services:
       retries: 3
       start_period: 60s
 
+  # Optional decoupled callback plane (uncomment & enable via: docker compose --profile callback up -d)
+  # callback:
+  #   build: .
+  #   profiles: ["callback"]
+  #   command: ["uvicorn", "app.callback_service:app", "--host", "0.0.0.0", "--port", "18899"]
+  #   ports:
+  #     - "${RIDDLE_CALLBACK_PORT:-18899}:18899"
+  #   environment:
+  #     - RIDDLE_CONTROL_PLANE_URL=http://riddle:18800
+  #     - RIDDLE_CALLBACK_SECRET=${RIDDLE_CALLBACK_SECRET:-}
+  #   mem_limit: 256m
+  #   cpus: 0.5
+
 volumes:
   riddle_data:
   riddle_work:

@@ -556,43 +556,36 @@ def _execute_tool_dict_spec(
     if exec_kind == "python_script":
         script_body = str(tpl.get("script") or "").strip()
         timeout_s = max(2, min(int(tpl.get("timeout") or 15), 30))
-        wrapper = (
-            "import json, os\n"
-            "args = json.loads(os.environ.get('RIDDLE_TOOL_ARGS', '{}'))\n"
-            f"{script_body}\n"
-        )
-        tmp_py = Path(tempfile.gettempdir()) / f"riddle_ct_{uuid.uuid4().hex[:10]}.py"
-        try:
-            tmp_py.write_text(wrapper, encoding="utf-8")
-            env_sub = {**os.environ, "RIDDLE_TOOL_ARGS": json.dumps(args, ensure_ascii=False), "PYTHONIOENCODING": "utf-8"}
-            completed = subprocess.run(
-                [sys.executable, "-I", str(tmp_py)],
-                cwd=str(cwd) if cwd else None,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-                encoding="utf-8",
-                errors="replace",
-                env=env_sub,
+        from app.sandbox.base import SandboxConfig
+        from app.sandbox.factory import create_sandbox_provider
+
+        sbx = create_sandbox_provider(
+            SandboxConfig(
+                task_id=task_id,
+                work_dir=str(cwd) if cwd else "",
+                timeout_sec=timeout_s,
+                max_output_bytes=24_000,
+                allow_loopback=allow_loopback,
             )
-            elapsed_ms = int((time.perf_counter() - t0) * 1000)
-            out_txt = ((completed.stdout or "") + ("\n" + completed.stderr if completed.stderr else "")).strip()[:12_000]
-            return {
-                "ok": completed.returncode == 0,
+        )
+        try:
+            res = sbx.exec_python(script_body, inputs=args, timeout=timeout_s, cwd=cwd)
+            out: dict[str, Any] = {
+                "ok": res.ok,
                 "tool": tool_label,
-                "elapsed_ms": elapsed_ms,
-                "return_code": completed.returncode,
-                "output": out_txt,
+                "elapsed_ms": res.elapsed_ms,
+                "return_code": res.return_code,
+                "output": (res.output or "")[:12_000],
+                "sandbox_backend": res.backend,
             }
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "tool": tool_label, "timed_out": True, "error": f"Python 脚本执行超时 ({timeout_s}s)"}
-        except Exception as exc:
-            return {"ok": False, "tool": tool_label, "error": f"脚本执行异常：{exc}"}
+            if res.timed_out:
+                out["timed_out"] = True
+                out["error"] = f"Python 脚本执行超时 ({timeout_s}s)"
+            elif res.error:
+                out["error"] = res.error
+            return out
         finally:
-            try:
-                tmp_py.unlink(missing_ok=True)
-            except Exception:
-                pass
+            sbx.cleanup()
 
     # command_template
     cmd_tpl = str(tpl.get("command") or "")
@@ -617,31 +610,37 @@ def _execute_tool_dict_spec(
         return {"ok": False, "blocked": True, "error": f"安全命令守卫拦截：{exc}"}
 
     timeout_s = max(2, min(int(tpl.get("timeout") or 20), 30))
-    try:
-        completed = subprocess.run(
-            rendered_cmd,
-            shell=True,
-            cwd=str(cwd) if cwd else None,
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            encoding="utf-8",
-            errors="replace",
+    from app.sandbox.base import SandboxConfig
+    from app.sandbox.factory import create_sandbox_provider
+
+    sbx = create_sandbox_provider(
+        SandboxConfig(
+            task_id=task_id,
+            work_dir=str(cwd) if cwd else "",
+            timeout_sec=timeout_s,
+            max_output_bytes=24_000,
+            allow_loopback=allow_loopback,
         )
-        elapsed_ms = int((time.perf_counter() - t0) * 1000)
-        out_txt = ((completed.stdout or "") + ("\n" + completed.stderr if completed.stderr else "")).strip()[:12_000]
-        return {
-            "ok": completed.returncode == 0,
+    )
+    try:
+        res = sbx.exec_command(rendered_cmd, timeout=timeout_s, cwd=cwd)
+        out = {
+            "ok": res.ok,
             "tool": tool_label,
-            "elapsed_ms": elapsed_ms,
+            "elapsed_ms": res.elapsed_ms,
             "command": rendered_cmd,
-            "return_code": completed.returncode,
-            "output": out_txt,
+            "return_code": res.return_code,
+            "output": (res.output or "")[:12_000],
+            "sandbox_backend": res.backend,
         }
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "tool": tool_label, "timed_out": True, "error": f"命令执行超时 ({timeout_s}s)"}
-    except Exception as exc:
-        return {"ok": False, "tool": tool_label, "error": f"执行异常：{exc}"}
+        if res.timed_out:
+            out["timed_out"] = True
+            out["error"] = f"命令执行超时 ({timeout_s}s)"
+        elif res.error:
+            out["error"] = res.error
+        return out
+    finally:
+        sbx.cleanup()
 
 
 def execute_custom_tool_sync(
