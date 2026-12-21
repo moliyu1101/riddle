@@ -58,64 +58,64 @@
 flowchart TD
     subgraph IN["入口与零表单接入"]
         direction LR
-        U1["统一新建任务 / 6 大空间测绘<br/>FOFA · Quake · Hunter · ZoomEye · Shodan · Censys"]
-        U2["智能凭据直贴<br/>自然语言 · Raw HTTP · cURL · fetch"]
-        U3["AI 指挥台 /chat<br/>与双向 MCP 接入 (8 工具)"]
+        U1["统一新建任务 / 6 大空间测绘<br>FOFA · Quake · Hunter · ZoomEye · Shodan · Censys"]
+        U2["智能凭据直贴<br>自然语言 · Raw HTTP · cURL · fetch"]
+        U3["AI 指挥台 /chat<br>与双向 MCP 接入 (8 工具)"]
     end
 
     subgraph CTRL["全局策略与零信任底座"]
         direction LR
-        POL["GlobalEnginePolicy<br/>单一策略源 · 自治开关 · 预算红线"]
-        TIER["四档能力模型池<br/>Fast · Standard · Deep · Vision"]
-        VAULT["IdentityBroker & 加密保险库<br/>零明文凭据代注 · 防火墙"]
+        POL["GlobalEnginePolicy<br>单一策略源 · 自治开关 · 预算红线"]
+        TIER["四档能力模型池<br>Fast · Standard · Deep · Vision"]
+        VAULT["IdentityBroker 与加密保险库<br>零明文凭据代注 · 防火墙"]
     end
 
     subgraph SWARM["无角色自治蜂群 (Swarm)"]
         direction TB
-        FR["SwarmFrontier 原子队列<br/>表面去重 · 动态评分 · Mandate 继承"]
-        BEE["同质工蜂 SwarmBee (8-20 轮)<br/>12 原子原语 + 自造工具 + DefaultSwarmExecutor"]
-        BD["SwarmBoard 信息素看板<br/>Capability · WafThrottle · Directive"]
-        WD["环外 Watchdog<br/>防卡死 · 防循环 · 自省调优 · 401 会话自愈"]
+        FR["SwarmFrontier 原子队列<br>表面去重 · 动态评分 · Mandate 继承"]
+        BEE["同质工蜂 SwarmBee (8-20 轮)<br>12 原子原语 + 自造工具 + DefaultSwarmExecutor"]
+        BD["SwarmBoard 信息素看板<br>Capability · WafThrottle · Directive"]
+        WD["环外 Watchdog<br>防卡死 · 防循环 · 自省调优 · 401 会话自愈"]
     end
 
     subgraph VERIFY["可修订证据图与盲测复核"]
         direction LR
-        EG["EvidenceGraph<br/>版本化事实 · 冲突级联作废"]
-        PV["异源同伴盲测 (verify_peer)<br/>正例 PoC + 负对照校验"]
+        EG["EvidenceGraph<br>版本化事实 · 冲突级联作废"]
+        PV["异源同伴盲测 (verify_peer)<br>正例 PoC + 负对照校验"]
     end
 
     subgraph EVO["持续进化与武器锻造闭环"]
         direction LR
-        DIST["三极自动蒸馏<br/>正向技法 · 负向避坑 · WAF 绕过"]
-        MEM["条件向量经验库<br/>前置条件硬校验 · 奖惩结算 · 达尔文淘汰"]
-        PROM["Skill 自动晋升 & 防退化闸门<br/>auto-*/SKILL.md · CVE 情报编译"]
-        FORGE["Autonomous Tool-Forge<br/>AST 安全审计 · 沙箱试跑自注册"]
+        DIST["三极自动蒸馏<br>正向技法 · 负向避坑 · WAF 绕过"]
+        MEM["条件向量经验库<br>前置条件硬校验 · 奖惩结算 · 达尔文淘汰"]
+        PROM["Skill 自动晋升与防退化闸门<br>auto SkillPackage · CVE 情报编译"]
+        FORGE["Autonomous Tool-Forge<br>AST 安全审计 · 沙箱试跑自注册"]
     end
 
     subgraph OUT["交付与复测"]
-        REP["SARIF 2.1.0 · Word 公文报告<br/>证据包 · 回归回放 · Attention Inbox"]
+        REP["SARIF 2.1.0 · Word 公文报告<br>证据包 · 回归回放 · Attention Inbox"]
     end
 
     U1 --> FR
     U2 --> VAULT
     U3 --> FR
-    POL -.实时生效.-> BEE
-    TIER -.自动选型/降级.-> BEE
-    VAULT -.零明文代注.-> BEE
+    POL -.->|"实时生效"| BEE
+    TIER -.->|"自动选型与降级"| BEE
+    VAULT -.->|"零明文代注"| BEE
     FR --> BEE
     BEE <--> BD
-    WD -.巡检/调优/自愈.-> BEE
-    WD -.裂变 session_heal.-> FR
+    WD -.->|"巡检、调优与自愈"| BEE
+    WD -.->|"裂变 session_heal"| FR
     BEE --> EG
-    BEE -->|submit_candidate| PV
-    PV -->|实证通过| REP
-    PV -.自动蒸馏与奖惩.-> DIST
+    BEE -->|"submit_candidate"| PV
+    PV -->|"实证通过"| REP
+    PV -.->|"自动蒸馏与奖惩"| DIST
     DIST --> MEM
-    MEM -->|跨目标高可靠| PROM
-    PROM -.自动注入技能索引.-> BEE
-    MEM -.自动召回与避坑.-> BEE
-    BEE -.sandbox_exec 锻造.-> FORGE
-    FORGE -.热挂载 custom_* 工具.-> BEE
+    MEM -->|"跨目标高可靠"| PROM
+    PROM -.->|"自动注入技能索引"| BEE
+    MEM -.->|"自动召回与避坑"| BEE
+    BEE -.->|"sandbox_exec 锻造"| FORGE
+    FORGE -.->|"热挂载自定义工具"| BEE
 ```
 
 ---
