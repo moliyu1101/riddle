@@ -630,6 +630,38 @@ async def create_task(req: CreateTaskRequest, session: AsyncSession = Depends(ge
     session.add(task)
     await session.commit()
     await session.refresh(task)
+    # Riddle 1.0: every standard task created via unified "新建挖掘任务" automatically
+    # gets a Mandate policy and initial SwarmTicket seeds (zero separate Swarm form).
+    try:
+        from app.superagent.mandate import upsert_mandate
+
+        clean_targets = list(task.manual_targets or [])
+        upsert_mandate(
+            task.id,
+            goal=(task.name or task.src_rules or "自主安全评估与漏洞实证")[:1000],
+            scope_hosts=clean_targets,
+            forbidden_actions=list(task.guard_ops or []),
+            auto_approve_readonly=True,
+            auto_approve_oob=True,
+            auto_approve_poc_verify=True,
+            max_active_bees=max(2, min(int(task.concurrency or 6), 16)),
+        )
+        if clean_targets:
+            from app.swarm.frontier import SwarmFrontier
+
+            frontier = SwarmFrontier()
+            for raw_url in clean_targets[:50]:
+                url = raw_url if "://" in str(raw_url) else f"https://{raw_url}"
+                frontier.enqueue_ticket(
+                    task_id=task.id,
+                    kind="explore",
+                    target_url=str(url),
+                    title=f"自主探索与暴露面建模：{str(raw_url)[:60]}",
+                    objective=(task.name or "自主安全评估与漏洞实证")[:500],
+                    priority=120.0,
+                )
+    except Exception:
+        logger.debug("riddle 1.0 mandate/swarm auto-provision skipped task=%s", task.id, exc_info=True)
     return _task_to_dto(task)
 
 

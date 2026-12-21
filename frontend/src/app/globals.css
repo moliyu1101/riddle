@@ -93,7 +93,7 @@ These serve as the fallback; there is no separate default.css file. */
   --background: oklch(0.982 0.005 245);
   --foreground: oklch(0.155 0.018 250);
 
-  /* Riddle v3 semantic security palette */
+  /* Riddle 1.0 semantic security palette */
   --sev-critical: oklch(0.58 0.24 22);
   --sev-high: oklch(0.66 0.19 52);
   --sev-medium: oklch(0.56 0.16 225);
@@ -139,16 +139,16 @@ These serve as the fallback; there is no separate default.css file. */
   --sev-low: oklch(0.72 0.15 158);
 }
 
-/* Riddle v3 Tactical Surfaces & Micro-interactions */
+/* Riddle 1.0 Modern Surfaces & Tactile Micro-interactions (palette unchanged) */
 .ops-hero {
   position: relative;
   overflow: hidden;
   background:
-    radial-gradient(640px circle at 92% -10%, oklch(0.68 0.16 232 / 14%), transparent 60%),
-    radial-gradient(480px circle at 0% 110%, oklch(0.64 0.17 160 / 10%), transparent 55%),
+    radial-gradient(640px circle at 92% -10%, color-mix(in oklch, var(--primary) 10%, transparent), transparent 62%),
+    radial-gradient(480px circle at 0% 110%, oklch(0.64 0.17 160 / 8%), transparent 56%),
     var(--card);
   border: 1px solid var(--border);
-  box-shadow: 0 1px 0 oklch(1 0 0 / 5%) inset, 0 10px 30px oklch(0 0 0 / 12%);
+  box-shadow: 0 1px 0 oklch(1 0 0 / 6%) inset, 0 8px 26px oklch(0 0 0 / 6%);
 }
 
 .ops-grid-bg {
@@ -159,15 +159,50 @@ These serve as the fallback; there is no separate default.css file. */
 }
 
 .ops-surface {
-  background: color-mix(in oklch, var(--card) 94%, transparent);
+  background: color-mix(in oklch, var(--card) 96%, transparent);
   backdrop-filter: blur(10px);
   border: 1px solid var(--border);
-  transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+  transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ops-surface:hover {
-  border-color: color-mix(in oklch, var(--primary) 38%, var(--border));
-  box-shadow: 0 8px 24px oklch(0 0 0 / 10%);
+  border-color: color-mix(in oklch, var(--primary) 30%, var(--border));
+  box-shadow: 0 6px 20px oklch(0 0 0 / 6%);
+}
+
+.ops-card-interactive {
+  background: var(--card);
+  border: 1px solid var(--border);
+  transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ops-card-interactive:hover {
+  border-color: color-mix(in oklch, var(--primary) 42%, var(--border));
+  transform: translateY(-2px);
+  box-shadow: 0 10px 28px oklch(0 0 0 / 8%);
+}
+
+.ops-card-interactive:active {
+  transform: translateY(0) scale(0.992);
+}
+
+.ops-pill-tab {
+  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+.ops-fade-in {
+  animation: ops-fade-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes ops-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .ops-kpi-value {

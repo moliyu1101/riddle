@@ -115,7 +115,7 @@ const CATEGORY_CARDS: Array<{
     title: "Web / API",
     summary: "站点、API 接口与源码挖掘",
     accept: ".zip,.json,.map,.png,.jpg,.jpeg,.webp,.txt,.yaml,.yml",
-    agentFlow: "搜集智能体 / 规划智能体 → 多渗透验证智能体并发测试 → 复核智能体验证",
+    agentFlow: "蜂群自动完成资产建模、并发探测、能力解锁与独立盲测复核",
     icon: Globe,
   },
   {
@@ -123,7 +123,7 @@ const CATEGORY_CARDS: Array<{
     title: "移动 APP",
     summary: "上传 .apk 自动逆向入队并挖掘",
     accept: ".apk,.zip",
-    agentFlow: "逆向智能体解包提取服务端域名与 API 自动入队 → 规划与验证智能体全自动测试",
+    agentFlow: "自动解包提取服务端域名与 API 入队 → 蜂群并发验证与独立复核",
     icon: Smartphone,
   },
   {
@@ -131,7 +131,7 @@ const CATEGORY_CARDS: Array<{
     title: "微信小程序",
     summary: "上传 .wxapkg 自动解包入队并挖掘",
     accept: ".wxapkg,.zip",
-    agentFlow: "逆向智能体解包还原路由/云函数/API 自动入队 → 规划与验证智能体全自动测试",
+    agentFlow: "自动解包还原路由/云函数/API 入队 → 蜂群并发验证与独立复核",
     icon: AppWindow,
   },
   {
@@ -139,7 +139,7 @@ const CATEGORY_CARDS: Array<{
     title: "固件与网络设备",
     summary: "上传固件自动逆向测绘，确认后验证",
     accept: ".bin,.img,.trx,.chk,.fw,.rom,.squashfs,.cpio,.tar,.gz,.tgz,.zip,.cfg,.conf",
-    agentFlow: "逆向智能体提取指纹与汇点 → 测绘智能体检索公网设备汇报 → 确认范围后继续复现验证",
+    agentFlow: "自动提取指纹与汇点 → 测绘检索公网设备 → 确认范围后复现验证",
     icon: Cpu,
   },
 ];
@@ -250,6 +250,7 @@ export function CreateTaskDialog({
   const [name, setName] = React.useState("");
   const [taskBrief, setTaskBrief] = React.useState("");
   const [srcType, setSrcType] = React.useState<SrcMode>("enterprise");
+  const [isDraggingFiles, setIsDraggingFiles] = React.useState(false);
   const [trackMode, setTrackMode] = React.useState<TrackMode>("hybrid");
 
   // Draft Attachment Staging (deferred to Reverse Agent on task start!)
@@ -857,7 +858,7 @@ export function CreateTaskDialog({
                 {isEdit ? `编辑任务 — ${editTask?.name}` : "新建挖掘任务"}
               </SheetTitle>
               <SheetDescription className="text-xs">
-                选择任务分类并上传目标包或配置范围，逆向提取资产、空间测绘与漏洞复现均由多智能体协同自动完成。
+                配置目标范围、附件或测试凭据，后续资产发现、蜂群并发验证与独立复核均自动完成。
               </SheetDescription>
             </div>
           </div>
@@ -978,65 +979,57 @@ export function CreateTaskDialog({
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-medium">合规标准与报告模板</Label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {[
-                      { id: "edusrc" as const, label: "EduSRC 高校", icon: GraduationCap },
-                      { id: "enterprise" as const, label: "企业 / 授权项目", icon: Building2 },
-                    ].map((opt) => {
-                      const active = srcType === opt.id;
-                      const Icon = opt.icon;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setSrcType(opt.id)}
-                          className={cn(
-                            "flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all",
-                            active
-                              ? "border-primary bg-primary/10 text-primary"
-                              : "border-border bg-background hover:bg-muted/40",
-                          )}
-                        >
-                          <Icon className="size-3.5 shrink-0" />
-                          <span>{opt.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-medium">智能体编排轨道</Label>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {[
-                      { id: "src_sweep" as const, label: "广度轨" },
-                      { id: "deep_pentest" as const, label: "纵深轨" },
-                      { id: "hybrid" as const, label: "双轨协同" },
-                    ].map((tm) => (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium">合规标准与报告模板</Label>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { id: "edusrc" as const, label: "EduSRC 高校", icon: GraduationCap },
+                    { id: "enterprise" as const, label: "企业 / 授权项目", icon: Building2 },
+                  ].map((opt) => {
+                    const active = srcType === opt.id;
+                    const Icon = opt.icon;
+                    return (
                       <button
-                        key={tm.id}
+                        key={opt.id}
                         type="button"
-                        onClick={() => setTrackMode(tm.id)}
+                        onClick={() => setSrcType(opt.id)}
                         className={cn(
-                          "rounded-lg border px-2 py-1.5 text-center text-xs font-medium transition-all",
-                          trackMode === tm.id
-                            ? "border-primary bg-primary/10 text-primary"
+                          "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-all active:scale-[0.985]",
+                          active
+                            ? "border-primary bg-primary/10 text-primary shadow-2xs"
                             : "border-border bg-background hover:bg-muted/40",
                         )}
                       >
-                        {tm.label}
+                        <Icon className="size-3.5 shrink-0" />
+                        <span>{opt.label}</span>
                       </button>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>
 
-            {/* 3. File Upload + Task Brief (Primary input for APP / MiniProgram / Firmware & Device!) */}
-            <div className="space-y-3 rounded-xl border bg-muted/15 p-4">
+            {/* 3. File Upload (Drag & Drop) + Task Brief */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDraggingFiles(true);
+              }}
+              onDragLeave={() => setIsDraggingFiles(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDraggingFiles(false);
+                if (e.dataTransfer.files?.length) {
+                  void handleUploadAttachments(e.dataTransfer.files);
+                }
+              }}
+              className={cn(
+                "space-y-3 rounded-xl border border-dashed p-4 transition-colors",
+                isDraggingFiles
+                  ? "border-primary bg-primary/5 ring-2 ring-primary/20"
+                  : "border-border bg-muted/15",
+              )}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <Label htmlFor="riddle-task-brief" className="text-xs font-medium">

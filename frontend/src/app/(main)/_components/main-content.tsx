@@ -3,8 +3,9 @@
 import { type ReactNode, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ShieldAlert, Sparkles } from "lucide-react";
+import { Plus, ShieldAlert, Sparkles } from "lucide-react";
 
+import { useCreateTaskModal } from "@/components/create-task-provider";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
@@ -32,6 +33,7 @@ function isFullBleed(pathname: string) {
 
 export function MainContent({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const { openCreateTask } = useCreateTaskModal();
   const [version, setVersion] = useState("");
   const [pendingApprovals, setPendingApprovals] = useState(0);
 
@@ -81,6 +83,15 @@ export function MainContent({ children }: { children: ReactNode }) {
                 </Link>
               </Button>
             )}
+            <Button
+              size="sm"
+              className="h-7 gap-1 px-2.5 text-xs shadow-xs transition-transform active:scale-[0.97]"
+              onClick={() => openCreateTask()}
+              title="新建挖掘任务 (Alt+N)"
+            >
+              <Plus className="size-3.5" />
+              <span>新建任务</span>
+            </Button>
             <Button variant="secondary" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" asChild>
               <Link href="/chat">
                 <Sparkles className="size-3.5 text-primary" />

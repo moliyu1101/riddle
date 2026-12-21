@@ -77,7 +77,7 @@ export function AutonomyGraphView({ taskId }: { taskId: string }) {
     outNodes.push({
       id: rootId,
       position: { x: 40, y: 16 },
-      data: { label: `Mandate · ${taskName.slice(0, 22)}` },
+      data: { label: `任务 · ${taskName.slice(0, 22)}` },
       style: {
         background: "rgba(56, 189, 248, 0.2)",
         border: "1.5px solid #38bdf8",
@@ -188,7 +188,7 @@ export function AutonomyGraphView({ taskId }: { taskId: string }) {
       <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
         <div>
           <CardTitle className="flex items-center gap-1.5 text-base">
-            <GitBranch className="size-4 text-primary" /> Riddle 1.0 Swarm 蜂群协同拓扑与可修订证据图
+            <GitBranch className="size-4 text-primary" /> 蜂群决策与证据图谱
           </CardTitle>
           <CardDescription>
             活跃工蜂 {swarm?.budget.active_bees ?? 0}/{swarm?.budget.max_active_bees ?? 6} · 最大深度 {swarm?.budget.max_fission_depth ?? 3} · 能力解锁 {evGraph?.capabilities.length ?? 0} · 修订/作废事实 {revisedCount}

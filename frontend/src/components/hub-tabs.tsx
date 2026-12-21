@@ -50,7 +50,7 @@ const HUB_GROUPS: Record<HubGroupKey, HubTabItem[]> = {
     { label: "漏洞情报流", href: "/system/vulnintel", icon: ShieldCheck },
   ],
   agents: [
-    { label: "Agent 协同", href: "/system/agents", icon: Bot },
+    { label: "引擎与能力", href: "/system/agents", icon: Bot },
     { label: "模型与路由", href: "/system/llm", icon: Brain },
     { label: "技能包中心", href: "/system/skills", icon: Sparkles },
     { label: "工具目录", href: "/system/tools", icon: Wrench },

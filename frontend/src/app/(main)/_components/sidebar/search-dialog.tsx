@@ -4,8 +4,9 @@ import * as React from "react";
 
 import { useRouter } from "next/navigation";
 
-import { Search } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 
+import { useCreateTaskModal } from "@/components/create-task-provider";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -81,6 +82,7 @@ export function SearchDialog() {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const router = useRouter();
+  const { openCreateTask } = useCreateTaskModal();
 
   React.useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -146,13 +148,17 @@ export function SearchDialog() {
       </Button>
       <CommandDialog open={open} onOpenChange={handleOpenChange}>
         <Command>
-          <CommandInput placeholder="搜索模块或快捷指令：假设树、工作流、验证台、审批、任务…" value={query} onValueChange={setQuery} />
+          <CommandInput placeholder="搜索模块或快捷指令：新建任务、审批、任务、漏洞、资产…" value={query} onValueChange={setQuery} />
           <CommandList>
             <CommandEmpty>未找到匹配的模块或指令</CommandEmpty>
             {!query && (
               <CommandGroup heading="快捷操作">
+                <CommandItem onSelect={() => { handleOpenChange(false); openCreateTask(); }}>
+                  <Plus className="size-3.5 text-primary" />
+                  <span>新建挖掘任务（Alt+N）</span>
+                </CommandItem>
                 <CommandItem onSelect={() => { handleOpenChange(false); router.push("/chat"); }}>
-                  对话发起 / 配置任务（AI 指挥台）
+                  对话发起 / 实时介入（AI 指挥台）
                 </CommandItem>
                 <CommandItem onSelect={() => { handleOpenChange(false); router.push("/function/tasks"); }}>
                   进入任务作战室

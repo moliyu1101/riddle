@@ -74,6 +74,7 @@ import {
   type ChatModelOption,
   type InterceptItem,
 } from "@/lib/riddle-api";
+import { useCreateTaskModal } from "@/components/create-task-provider";
 import { InlineInterceptBar } from "@/components/inline-intercept-bar";
 import { cn } from "@/lib/utils";
 import { ChatTranscript, RichMarkdown } from "./_components/chat-transcript";
@@ -83,18 +84,18 @@ const HISTORY_PAGE_SIZE = 150;
 
 const STARTER_PROMPTS: Record<string, string[]> = {
   superagent: [
-    "下发 Mandate 并启动蜂群评估：目标 https://app.example.com，禁止删库与暴力爆破",
-    "查看当前 Attention Inbox：有哪些待批边界项、受阻任务与已实证漏洞？",
-    "实时介入当前运行任务：向所有活跃工蜂广播优先核验越权与敏感 API 暴露",
-    "审计我上传的源码并结合运行态目标自动生成可复现验证任务",
+    "创建并启动评估任务：目标 https://app.example.com，禁止删库与暴力爆破",
+    "总结当前运行中的任务进度、待批审批项与已复核漏洞",
+    "向当前正在运行的任务下发指令：优先核验越权与敏感接口暴露",
+    "审计我上传的源码并结合目标自动生成动态验证计划",
   ],
   commander: [
-    "下发 Mandate 并启动蜂群评估：目标 https://app.example.com，禁止删库与暴力爆破",
-    "查看当前 Attention Inbox：有哪些待批边界项、受阻任务与已实证漏洞？",
+    "创建并启动评估任务：目标 https://app.example.com，禁止删库与暴力爆破",
+    "总结当前运行中的任务进度、待批审批项与已复核漏洞",
   ],
   assistant: [
     "总结最近已独立复核的高危漏洞与待提交 SRC 列表",
-    "列出当前所有挖掘任务状态与蜂群预算消耗",
+    "列出当前所有挖掘任务状态与资源消耗",
   ],
 };
 
@@ -138,6 +139,7 @@ function groupConversationsByAgent(
 }
 
 export default function ChatPage() {
+  const { openCreateTask } = useCreateTaskModal();
   const [agents, setAgents] = React.useState<ChatAgentInfo[]>([]);
   const [models, setModels] = React.useState<ChatModelOption[]>([]);
   const [llmReady, setLlmReady] = React.useState(true);
@@ -836,26 +838,32 @@ export default function ChatPage() {
               <Plus className="mr-1.5 size-4" /> 新建对话
             </Button>
 
-            <div className="flex items-center gap-1.5">
-              <Select value={agentFilter} onValueChange={setAgentFilter}>
-                <SelectTrigger className="h-8 flex-1 text-xs">
-                  <Bot className="mr-1 size-3.5 shrink-0 text-muted-foreground" />
-                  <SelectValue placeholder="全部 Agent" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="all">全部角色（{convs.length}）</SelectItem>
-                    {agents.map((a) => {
-                      const cnt = convs.filter((c) => c.agent_key === a.key).length;
-                      return (
-                        <SelectItem key={a.key} value={a.key}>
-                          {a.name}（{cnt}）
-                        </SelectItem>
-                      );
-                    })}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
+            <div className="flex items-center justify-between gap-1.5">
+              {agents.length > 1 ? (
+                <Select value={agentFilter} onValueChange={setAgentFilter}>
+                  <SelectTrigger className="h-8 flex-1 text-xs">
+                    <Bot className="mr-1 size-3.5 shrink-0 text-muted-foreground" />
+                    <SelectValue placeholder="全部引擎" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="all">全部会话（{convs.length}）</SelectItem>
+                      {agents.map((a) => {
+                        const cnt = convs.filter((c) => c.agent_key === a.key).length;
+                        return (
+                          <SelectItem key={a.key} value={a.key}>
+                            {a.name}（{cnt}）
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              ) : (
+                <span className="truncate px-1 font-medium text-xs text-muted-foreground">
+                  会话历史（{convs.length}）
+                </span>
+              )}
               {convs.length > 0 ? (
                 <Button
                   type="button"
@@ -1097,27 +1105,38 @@ export default function ChatPage() {
                 <div className="flex size-12 items-center justify-center rounded-2xl border bg-primary/10 text-primary">
                   <Sparkles className="size-6" />
                 </div>
-                <div className="space-y-1">
-                  <h2 className="font-semibold text-lg">Riddle 1.0 Super-Agent × Swarm</h2>
+                <div className="space-y-1.5">
+                  <h2 className="font-semibold text-xl tracking-tight">Riddle 1.0 AI 指挥台</h2>
                   <p className="text-xs text-muted-foreground">
-                    单一无角色总控入口：只需下达目标与 Mandate 红线，蜂群自主规划、执行与盲测复核。支持{" "}
-                    <code className="rounded bg-muted px-1">@漏洞 / @任务 / @目标 / @情报</code> 引用与附件分析。
+                    单一智能入口：直接对话发起/介入任务、分析漏洞或审计代码。支持{" "}
+                    <code className="rounded bg-muted px-1">@漏洞 / @任务 / @目标 / @情报</code> 引用与附件上传。
                   </p>
                 </div>
 
-                <div className="flex w-full flex-wrap justify-center gap-2">
+                <div className="grid w-full grid-cols-1 gap-2.5 text-left sm:grid-cols-2">
                   {(STARTER_PROMPTS[activeAgentKey] ?? STARTER_PROMPTS.superagent).map((prompt) => (
                     <button
                       key={prompt}
                       type="button"
                       disabled={!llmReady || sending}
                       onClick={() => void handleSend(prompt)}
-                      className="rounded-full border bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground hover:border-primary/40 hover:bg-primary/5 hover:text-foreground transition-colors"
+                      className="ops-card-interactive rounded-xl p-3.5 text-left text-xs leading-relaxed text-foreground/90 disabled:opacity-50"
                     >
-                      {prompt}
+                      <span className="line-clamp-2">{prompt}</span>
                     </button>
                   ))}
                 </div>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5 text-xs"
+                  onClick={() => openCreateTask()}
+                >
+                  <Plus className="size-3.5" />
+                  偏好表单？打开统一「新建挖掘任务」
+                </Button>
               </div>
             ) : (
               <div className="mx-auto max-w-4xl space-y-4">

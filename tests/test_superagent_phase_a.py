@@ -121,3 +121,37 @@ def test_attention_inbox_and_launch_mandate_task(tmp_path, monkeypatch):
         assert json.loads(raw_inbox)["task_id"] == tid
 
     asyncio.run(_run())
+
+
+def test_standard_create_task_auto_provisions_mandate_and_swarm(tmp_path, monkeypatch):
+    from app.api import tasks as tasks_api
+    from app.swarm.frontier import SwarmFrontier
+
+    db_file = tmp_path / "phase_a_unified_create.db"
+    monkeypatch.setattr(db_session, "DB_PATH", str(db_file))
+    test_engine = create_async_engine(f"sqlite+aiosqlite:///{db_file}")
+    test_sf = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
+
+    async def _run():
+        async with test_engine.begin() as conn:
+            await conn.run_sync(models.Base.metadata.create_all)
+        async with test_sf() as session:
+            req = tasks_api.CreateTaskRequest(
+                name="统一新建任务测试",
+                src_type="enterprise",
+                target_source="manual",
+                manual_targets=["https://shop.example.com", "api.example.com"],
+                guard_ops=["db_dump", "dos"],
+                concurrency=5,
+            )
+            dto = await tasks_api.create_task(req, session=session)
+            tid = dto.id
+            mandate = get_mandate(tid, db_path=db_file)
+            assert mandate is not None
+            assert mandate.max_active_bees == 5
+            assert "shop.example.com" in mandate.scope_hosts
+            assert "db_dump" in mandate.forbidden_actions
+            tickets = SwarmFrontier(db_path=db_file).list_tickets(tid)
+            assert len(tickets) == 2
+
+    asyncio.run(_run())

@@ -139,7 +139,12 @@ export default function TasksPage() {
   React.useEffect(() => {
     void loadAll(false);
     const timer = setInterval(() => void loadAll(true), 10000);
-    return () => clearInterval(timer);
+    const onCreated = () => void loadAll(true);
+    window.addEventListener("riddle:task-created", onCreated);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("riddle:task-created", onCreated);
+    };
   }, [loadAll]);
 
   const filteredTasks = React.useMemo(() => {

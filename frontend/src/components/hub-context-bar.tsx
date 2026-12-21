@@ -70,9 +70,9 @@ export function HubContextBar() {
           <div className="flex items-center gap-2.5 text-xs">
             <Cpu className="size-4 shrink-0 text-primary" />
             <div>
-              <div className="text-muted-foreground">Zero-Trust 沙盒执行面</div>
+              <div className="text-muted-foreground">沙盒执行环境</div>
               <div className="font-mono font-semibold">
-                {sandbox.sandbox.active_backend === "container" ? "OCI Container (强隔离)" : "Hardened Local (降级)"}
+                {sandbox.sandbox.active_backend === "container" ? "OCI Container（强隔离）" : "Hardened Local"}
               </div>
             </div>
           </div>

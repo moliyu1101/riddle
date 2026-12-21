@@ -266,16 +266,16 @@ export default function WorkflowsPage() {
           <div className="space-y-1.5">
             <div className="flex items-center gap-2">
               <Badge variant="outline" className="border-primary/40 bg-primary/10 font-mono text-[10px] text-primary">
-                REAL-TIME AUTONOMY
+                RIDDLE 1.0
               </Badge>
               <span className="flex items-center gap-1.5 text-emerald-500 text-xs">
                 <span className="ops-pulse-dot" aria-hidden />
-                {task?.status === "running" ? "智能体自主决策执行中（每 6s 自动同步）" : "仅人工配置任务边界，其余全由智能体决策执行"}
+                {task?.status === "running" ? "蜂群运行中（每 6s 自动同步）" : "仅配置目标与边界，其余全自动推进"}
               </span>
             </div>
-            <h1 className="font-semibold text-2xl tracking-tight">自主编排态势</h1>
+            <h1 className="font-semibold text-2xl tracking-tight">全局决策与蜂群图谱</h1>
             <p className="max-w-2xl text-muted-foreground text-sm">
-              直连真实 Orchestrator / Planner / Worker / Autopilot 运行数据。无任何模拟按钮——人工仅负责配置任务与审批高危边界。
+              直连真实运行态：展示工蜂裂变、探索意图、可修订证据事实与待处理边界审批。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -573,7 +573,7 @@ export default function WorkflowsPage() {
         <TabsContent value="governance" className="mt-4 grid gap-4 lg:grid-cols-2">
           <Card className="ops-surface">
             <CardHeader className="pb-3">
-              <CardTitle className="text-base">Zero-Trust 运行底座与自主工具面</CardTitle>
+              <CardTitle className="text-base">隔离运行底座与原子原语</CardTitle>
               <CardDescription>以下 v3 能力已自动暴露给所有真实 Worker，由 LLM 自主选择调用。</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 text-xs">
