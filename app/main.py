@@ -144,13 +144,6 @@ async def lifespan(app: FastAPI):
     memory_task = asyncio.create_task(run_periodic_memory_reclaim())
     backup_task = asyncio.create_task(run_periodic_backup())
     intel_sync_task = asyncio.create_task(run_periodic_intel_sync())
-    autonomy_task = None
-    try:
-        from app.orchestrator.autonomy_watch import run_periodic_autonomy_sweep
-
-        autonomy_task = asyncio.create_task(run_periodic_autonomy_sweep())
-    except Exception:
-        pass
     mcp_health_task = None
     try:
         from app.tools.mcp_client import check_all_mcp_healths, mcp_health_check_allowed
@@ -175,6 +168,13 @@ async def lifespan(app: FastAPI):
         pass
     await init_db()
     await init_settings_cache()
+    autonomy_task = None
+    try:
+        from app.orchestrator.autonomy_watch import run_periodic_autonomy_sweep
+
+        autonomy_task = asyncio.create_task(run_periodic_autonomy_sweep())
+    except Exception:
+        pass
     DIAG_LOG.info(
         "并发档: cpus=%.1f mem_gib=%.1f worker=%s review=%s killsweep=%s escalation=%s assistant=%s agent_pool=%s collector_io=%s",
         DETECTED_CPUS,
