@@ -35,7 +35,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { type RiddleSettingsResponse, riddleApi } from "@/lib/riddle-api";
+import { type ModelTierProfileItem, v3Api } from "@/lib/v3-api";
 import { cn } from "@/lib/utils";
+
+const TIER_LABELS: Record<string, { label: string; desc: string }> = {
+  fast: { label: "极速档 Fast", desc: "分诊/摘要 · 预算≥80%自动降级" },
+  standard: { label: "标准档 Standard", desc: "常规探测与多步分析" },
+  deep: { label: "深度档 Deep", desc: "盲测复核/复杂利用链/白盒审计" },
+  vision: { label: "视觉档 Vision", desc: "页面截图与验证码识别" },
+};
 
 interface PoolProviderItem {
   name: string;
@@ -98,6 +106,19 @@ export default function LlmPoolPage() {
   const [probedModels, setProbedModels] = React.useState<string[]>([]);
   const [probingModels, setProbingModels] = React.useState(false);
   const [deleteProviderIdx, setDeleteProviderIdx] = React.useState<number | null>(null);
+  const [modelTiers, setModelTiers] = React.useState<ModelTierProfileItem[]>([]);
+  const [probingTiers, setProbingTiers] = React.useState(false);
+
+  const loadModelTiers = React.useCallback(async () => {
+    try {
+      const res = await v3Api.listModelTiers();
+      setModelTiers(res.items ?? []);
+    } catch {}
+  }, []);
+
+  React.useEffect(() => {
+    void loadModelTiers();
+  }, [loadModelTiers]);
 
   const loadAll = React.useCallback(async () => {
     const [sRes, pRes, hRes] = await Promise.allSettled([
@@ -334,6 +355,69 @@ export default function LlmPoolPage() {
           },
         ]}
       />
+
+      {/* Zero-config Automatic Capability-Tiered Pool */}
+      <div className="rounded-xl border border-border/80 bg-card p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <Sparkles className="size-4 text-primary" />
+              <h3 className="font-semibold text-sm">自动能力分层池（免人工配路由）</h3>
+            </div>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              只需填入可用 API Key，引擎自动测绘延迟与能力并编入四档；任务 Token 消耗 ≥80% 时非盲测任务自动降级 Fast 档保底。
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1.5 text-xs"
+            disabled={probingTiers}
+            onClick={async () => {
+              setProbingTiers(true);
+              try {
+                const res = await v3Api.probeModelTiers();
+                setModelTiers(res.items ?? []);
+                toast.success(`已完成 ${res.probed} 个节点自动能力测绘与分层`);
+              } catch (err) {
+                toast.error(`自动测绘失败：${err instanceof Error ? err.message : String(err)}`);
+              } finally {
+                setProbingTiers(false);
+              }
+            }}
+          >
+            {probingTiers ? <Loader2 className="size-3 animate-spin" /> : <Activity className="size-3" />}
+            重新自动测绘
+          </Button>
+        </div>
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          {(["fast", "standard", "deep", "vision"] as const).map((tier) => {
+            const matched = modelTiers.filter((m) => m.auto_tier === tier);
+            const meta = TIER_LABELS[tier];
+            return (
+              <div key={tier} className="rounded-lg border border-border/70 bg-muted/15 p-3 text-xs space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">{meta.label}</span>
+                  <Badge variant="outline" className="h-4 px-1.5 font-mono text-[10px]">{matched.length}</Badge>
+                </div>
+                <div className="text-[10px] text-muted-foreground">{meta.desc}</div>
+                {matched.length > 0 ? (
+                  <div className="space-y-1 pt-1">
+                    {matched.slice(0, 2).map((m) => (
+                      <div key={m.endpoint_id} className="flex items-center justify-between font-mono text-[10px]">
+                        <span className={cn("truncate", m.circuit_open && "text-destructive line-through")}>{m.model_name}</span>
+                        <span className="shrink-0 text-muted-foreground tabular-nums">{m.latency_ms}ms</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="pt-1 text-[10px] text-muted-foreground/70">自动回退相邻可用档</div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {/* Primary Active Card */}
