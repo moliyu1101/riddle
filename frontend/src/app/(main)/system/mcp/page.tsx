@@ -3,6 +3,7 @@
 import * as React from "react";
 import {
   Activity,
+  AlertTriangle,
   Check,
   Copy,
   Loader2,
@@ -10,6 +11,7 @@ import {
   Plus,
   Radio,
   RefreshCw,
+  ShieldAlert,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -29,6 +31,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { riddleApi, type MCPPresetItem, type MCPServerItem } from "@/lib/riddle-api";
 import { cn } from "@/lib/utils";
 
@@ -52,6 +55,9 @@ export default function McpHubPage() {
   const [formTransport, setFormTransport] = React.useState("http");
   const [formEndpoint, setFormEndpoint] = React.useState("");
   const [formArgs, setFormArgs] = React.useState("");
+  const [formHeaders, setFormHeaders] = React.useState("");
+  const [formEnv, setFormEnv] = React.useState("");
+  const [formInsecureTls, setFormInsecureTls] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
 
   const loadAll = React.useCallback(async () => {
@@ -98,17 +104,24 @@ export default function McpHubPage() {
     }
     setSaving(true);
     try {
+      const headers = formHeaders.trim() ? (JSON.parse(formHeaders) as Record<string, string>) : {};
+      const env = formEnv.trim() ? (JSON.parse(formEnv) as Record<string, string>) : {};
       const res = await riddleApi.createMcpServerFull({
         name: formName.trim(),
         transport: formTransport,
         endpoint: formEndpoint.trim(),
         args: formArgs.split(/\s+/).map((s) => s.trim()).filter(Boolean),
+        headers,
+        env,
+        insecure_tls: formInsecureTls,
       });
       toast.success(`已挂载 ${res.server.name}`);
       setAddOpen(false);
       setFormName("");
       setFormEndpoint("");
       setFormArgs("");
+      setFormHeaders("");
+      setFormEnv("");
       await loadAll();
       setSelectedId(res.server.id);
     } catch (err) {
@@ -163,7 +176,7 @@ export default function McpHubPage() {
       />
 
       {builtin?.tools?.length ? (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
           {builtin.tools.map((t) => (
             <div key={t.name} className="rounded-xl border border-border/75 bg-card p-3 text-xs">
               <div className="truncate font-mono font-semibold text-primary">{t.name}</div>
@@ -205,6 +218,11 @@ export default function McpHubPage() {
                 >
                   <div className="flex items-center gap-2">
                     <span className="truncate font-semibold text-xs">{s.name}</span>
+                    {Boolean((s as unknown as { tools_changed?: boolean }).tools_changed) ? (
+                      <Badge variant="destructive" className="h-4 px-1 text-[9px]">
+                        <AlertTriangle className="mr-0.5 size-2.5" /> 变更告警
+                      </Badge>
+                    ) : null}
                     <Badge variant="outline" className="ml-auto font-mono text-[9px] uppercase">
                       {s.transport}
                     </Badge>
@@ -270,6 +288,18 @@ export default function McpHubPage() {
                   </Button>
                 </div>
               </div>
+
+              {Boolean((activeServer as unknown as { tools_changed?: boolean }).tools_changed) ? (
+                <div className="flex items-start gap-2.5 rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-xs text-destructive">
+                  <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+                  <div className="space-y-1">
+                    <div className="font-semibold">检测到远端工具 Schema 指纹突变（防 Rug-Pull 投毒告警）</div>
+                    <div className="font-mono text-[11px] opacity-90">
+                      Hash: {String((activeServer as unknown as { tools_hash?: string }).tools_hash || "").slice(0, 16) || "unknown"} — 请核对新增/变更的工具描述后点击「探测」重新同步确认。
+                    </div>
+                  </div>
+                </div>
+              ) : null}
 
               {activeServer.last_error ? (
                 <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 font-mono text-[11px] text-destructive">
@@ -350,6 +380,20 @@ export default function McpHubPage() {
                 <Input className="font-mono text-xs" value={formArgs} onChange={(e) => setFormArgs(e.target.value)} />
               </div>
             ) : null}
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label className="text-xs">请求头 Headers (JSON，可选)</Label>
+                <Textarea rows={2} className="font-mono text-[11px]" placeholder='{"Authorization":"Bearer ..."}' value={formHeaders} onChange={(e) => setFormHeaders(e.target.value)} />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">环境变量 Env (JSON，可选)</Label>
+                <Textarea rows={2} className="font-mono text-[11px]" placeholder='{"API_KEY":"..."}' value={formEnv} onChange={(e) => setFormEnv(e.target.value)} />
+              </div>
+            </div>
+            <label className="flex cursor-pointer items-center justify-between rounded-lg border border-border/70 px-3 py-2 text-xs">
+              <span className="text-muted-foreground">忽略自签名 TLS 证书（内网 MCP）</span>
+              <Switch checked={formInsecureTls} onCheckedChange={setFormInsecureTls} />
+            </label>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setAddOpen(false)}>取消</Button>

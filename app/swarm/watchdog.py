@@ -62,6 +62,7 @@ class SwarmWatchdog:
             "orphan_tickets_reopened": 0,
             "waf_alerts_emitted": 0,
             "budget_alerts": [],
+            "adaptive_actions": [],
         }
 
         clauses = ["state = 'running'"]
@@ -150,18 +151,79 @@ class SwarmWatchdog:
             if mandate is None or mandate.max_token_budget <= 0:
                 continue
             ratio = mandate.budget_used_tokens / mandate.max_token_budget
-            if ratio >= 0.9:
-                stage = "hard_stop" if ratio >= 1.0 else "convergence"
-                report["budget_alerts"].append({"task_id": tid, "ratio": round(ratio, 3), "stage": stage})
+            if ratio >= 0.80:
+                stage = "hard_stop" if ratio >= 1.0 else ("convergence" if ratio >= 0.90 else "downgrade_fast_tier")
+                if ratio >= 0.90:
+                    report["budget_alerts"].append({"task_id": tid, "ratio": round(ratio, 3), "stage": stage})
+                    self.board.publish_signal(
+                        tid,
+                        "DirectiveBroadcast",
+                        {"reason": f"budget_{stage}", "utilization_ratio": round(ratio, 3)},
+                        source_bee_id="watchdog",
+                        ttl_seconds=300,
+                    )
+                report["adaptive_actions"].append({"task_id": tid, "action": stage, "budget_ratio": round(ratio, 3)})
                 self.board.publish_signal(
                     tid,
-                    "DirectiveBroadcast",
-                    {"reason": f"budget_{stage}", "utilization_ratio": round(ratio, 3)},
+                    "AdaptiveTuningSignal",
+                    {"action": stage, "budget_ratio": round(ratio, 3), "recommended_tier": "fast"},
                     source_bee_id="watchdog",
-                    ttl_seconds=300,
+                    ttl_seconds=240,
+                )
+
+            # Adaptive throttle / convergence when loop abort rate spikes
+            waf_count = len([s for s in self.board.list_signals(tid, active_only=True, limit=50) if s.kind == "WafThrottleAlert"])
+            if waf_count >= 2 or report["looping_bees_aborted"] >= 2:
+                tune = {
+                    "action": "throttle_and_rotate_proxy" if waf_count >= 2 else "diversify_strategy",
+                    "waf_alerts_active": waf_count,
+                    "looping_aborted": report["looping_bees_aborted"],
+                }
+                report["adaptive_actions"].append({"task_id": tid, **tune})
+                self.board.publish_signal(
+                    tid,
+                    "AdaptiveTuningSignal",
+                    tune,
+                    source_bee_id="watchdog",
+                    ttl_seconds=240,
                 )
 
         return report
+
+    def detect_session_expiry_and_heal(
+        self,
+        task_id: str,
+        host: str,
+        status_codes: list[int],
+        *,
+        target_url: str = "",
+        threshold: int = 3,
+    ) -> dict[str, Any]:
+        """Auto-spawn a short-horizon ``session_heal`` ticket upon repeated 401 auth expiry."""
+        hits = sum(1 for sc in status_codes if int(sc) == 401)
+        if hits < max(1, int(threshold)):
+            return {"triggered": False, "ticket_id": "", "hits_401": hits}
+        url = target_url or (f"https://{host}/" if host else "")
+        tk = self.frontier.enqueue_ticket(
+            task_id=task_id,
+            kind="session_heal",
+            target_url=url,
+            host=host,
+            title=f"会话自愈：{host}",
+            objective="检测到连续 401 会话失效，自动尝试刷新 Token/Cookie 并注册最新 Capability；若遇短信/扫码等物理墙再挂起。",
+            priority=240.0,
+            context={"reason": "repeated_401", "hits_401": hits},
+            dedup_surface=False,
+        )
+        self.board.publish_signal(
+            task_id,
+            "SessionHealTriggered",
+            {"host": host, "hits_401": hits, "ticket_id": tk.id if tk else ""},
+            host=host,
+            source_bee_id="watchdog",
+            ttl_seconds=300,
+        )
+        return {"triggered": True, "ticket_id": tk.id if tk else "", "hits_401": hits}
 
     def record_http_status_cascade(
         self,

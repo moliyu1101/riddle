@@ -11,17 +11,34 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from app.evidence_graph.graph import EvidenceGraph
+from app.reporting.sarif_export import export_task_sarif
 from app.superagent.inbox import build_attention_inbox
 from app.superagent.router import launch_mandate_task
+from app.swarm.board import SwarmBoard
 from app.swarm.engine import SwarmEngine
 
 router = APIRouter(prefix="/mcp", tags=["mcp-server-1.0"])
+
+
+def _verify_mcp_auth(request: Request) -> None:
+    """Enforce Bearer / X-Riddle-MCP-Token when RIDDLE_MCP_SERVER_TOKEN is configured."""
+    expected = os.environ.get("RIDDLE_MCP_SERVER_TOKEN", "").strip()
+    if not expected:
+        return
+    auth_hdr = request.headers.get("authorization", "").strip()
+    bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+    alt_hdr = request.headers.get("x-riddle-mcp-token", "").strip()
+    if bearer == expected or alt_hdr == expected:
+        return
+    raise HTTPException(status_code=401, detail="MCP server token required or invalid")
+
 
 MCP_TOOLS: list[dict[str, Any]] = [
     {
@@ -71,6 +88,42 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "required": ["task_id"],
         },
     },
+    {
+        "name": "riddle_approve_intercept",
+        "description": "Approve or deny a pending boundary intercept request from an external IDE agent.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "item_id": {"type": "string"},
+                "decision": {"type": "string", "enum": ["approve", "deny"]},
+                "note": {"type": "string"},
+            },
+            "required": ["item_id", "decision"],
+        },
+    },
+    {
+        "name": "riddle_inject_directive",
+        "description": "Broadcast a live DirectiveBroadcast pheromone to steer an active Swarm task.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "directive": {"type": "string"},
+                "host": {"type": "string"},
+                "ttl_seconds": {"type": "integer"},
+            },
+            "required": ["task_id", "directive"],
+        },
+    },
+    {
+        "name": "riddle_get_sarif",
+        "description": "Export a task's verified findings as a standard SARIF 2.1.0 JSON report.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"task_id": {"type": "string"}},
+            "required": ["task_id"],
+        },
+    },
 ]
 
 
@@ -98,6 +151,42 @@ async def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         if not tid:
             raise ValueError("task_id is required")
         return EvidenceGraph().snapshot(tid)
+    if name == "riddle_approve_intercept":
+        item_id = str(args.get("item_id") or "").strip()
+        decision = str(args.get("decision") or "").strip().lower()
+        if not item_id or decision not in ("approve", "deny"):
+            raise ValueError("item_id and decision (approve|deny) are required")
+        from app.api.v1.autonomy import ApprovalDecisionBody, decide_approval
+
+        res = await decide_approval(
+            ApprovalDecisionBody(
+                source="intercept",
+                item_id=item_id,
+                decision=decision,
+                note=str(args.get("note") or ""),
+                actor="mcp_client",
+            )
+        )
+        return res if isinstance(res, dict) else {"ok": True, "item_id": item_id, "decision": decision}
+    if name == "riddle_inject_directive":
+        tid = str(args.get("task_id") or "").strip()
+        directive = str(args.get("directive") or "").strip()
+        if not tid or not directive:
+            raise ValueError("task_id and directive are required")
+        sig = SwarmBoard().publish_signal(
+            task_id=tid,
+            kind="DirectiveBroadcast",
+            payload={"directive": directive, "source": "mcp_client"},
+            host=str(args.get("host") or ""),
+            source_bee_id="mcp_client",
+            ttl_seconds=int(args.get("ttl_seconds") or 600),
+        )
+        return {"ok": True, "signal": sig.to_dict()}
+    if name == "riddle_get_sarif":
+        tid = str(args.get("task_id") or "").strip()
+        if not tid:
+            raise ValueError("task_id is required")
+        return export_task_sarif(tid)
     raise ValueError(f"Unknown MCP tool: {name}")
 
 
@@ -146,13 +235,20 @@ async def handle_jsonrpc_message(msg: dict[str, Any]) -> dict[str, Any]:
 
 @router.post("")
 async def mcp_http_endpoint(request: Request) -> dict[str, Any]:
+    _verify_mcp_auth(request)
     body = await request.json()
     return await handle_jsonrpc_message(body if isinstance(body, dict) else {})
 
 
 @router.get("/tools")
-def mcp_tools_list() -> dict[str, Any]:
-    return {"server": "riddle-1.0-mcp", "version": "1.0.0", "tools": MCP_TOOLS}
+def mcp_tools_list(request: Request) -> dict[str, Any]:
+    _verify_mcp_auth(request)
+    return {
+        "server": "riddle-1.0-mcp",
+        "version": "1.0.0",
+        "auth_enabled": bool(os.environ.get("RIDDLE_MCP_SERVER_TOKEN", "").strip()),
+        "tools": MCP_TOOLS,
+    }
 
 
 def _run_stdio() -> int:

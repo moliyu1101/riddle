@@ -32,7 +32,12 @@ def test_mcp_server_jsonrpc_protocol(tmp_path, monkeypatch):
             "riddle_list_verified_findings",
             "riddle_evidence_graph",
         } <= names
-        assert len(MCP_TOOLS) == 5
+        assert len(MCP_TOOLS) >= 8
+        assert {
+            "riddle_approve_intercept",
+            "riddle_inject_directive",
+            "riddle_get_sarif",
+        } <= names
 
         inbox_res = await handle_jsonrpc_message(
             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "riddle_attention_inbox", "arguments": {}}}

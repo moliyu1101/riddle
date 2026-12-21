@@ -159,7 +159,7 @@ export default function EngineCapabilitiesPage() {
             label: "自主闭环开关",
             value: `${[autoEvolve, autoToolForge, autoTierRouting].filter(Boolean).length} / 3`,
             hint: "进化 · 造具 · 分层路由",
-            tone: autoEvolve && autoToolForge && autoTierRouting ? "success" : "default",
+            accentClass: autoEvolve && autoToolForge && autoTierRouting ? "text-emerald-500" : undefined,
           },
         ]}
       />
