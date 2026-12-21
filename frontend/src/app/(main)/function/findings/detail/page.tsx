@@ -33,7 +33,6 @@ import { toast } from "sonner";
 import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -45,7 +44,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -56,15 +54,8 @@ import { KillsweepLaunchDialog } from "../_components/killsweep-launch-dialog";
 const SEVERITIES = ["严重", "高危", "中危", "低危"];
 
 function formatStepsList(steps: unknown): string[] {
-  if (Array.isArray(steps)) {
-    return steps.map((s) => (typeof s === "string" ? s : JSON.stringify(s))).filter(Boolean);
-  }
-  if (typeof steps === "string") {
-    return steps
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-  }
+  if (Array.isArray(steps)) return steps.map((s) => (typeof s === "string" ? s : JSON.stringify(s))).filter(Boolean);
+  if (typeof steps === "string") return steps.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   return [];
 }
 
@@ -80,7 +71,6 @@ function FindingDetailInner() {
   const [busy, setBusy] = React.useState(false);
   const [replaying, setReplaying] = React.useState(false);
 
-  // Report Edit Sheet State (Drawer — Zero Raw Inputs on Main Page!)
   const [editDrawerOpen, setEditDrawerOpen] = React.useState(false);
   const [editTitle, setEditTitle] = React.useState("");
   const [editScope, setEditScope] = React.useState("");
@@ -88,14 +78,12 @@ function FindingDetailInner() {
   const [editSteps, setEditSteps] = React.useState("");
   const [editPoc, setEditPoc] = React.useState("");
 
-  // Review & Dialogs State
   const [severity, setSeverity] = React.useState("高危");
   const [notesDialogOpen, setNotesDialogOpen] = React.useState(false);
   const [notes, setNotes] = React.useState("");
   const [deepenDialogOpen, setDeepenDialogOpen] = React.useState(false);
   const [deepenDirective, setDeepenDirective] = React.useState("");
 
-  // Versions & Assistant
   const [versions, setVersions] = React.useState<
     Array<{ version: number; source: string; note: string; created_at: string; snapshot: Record<string, unknown> }>
   >([]);
@@ -154,14 +142,11 @@ function FindingDetailInner() {
           title: editTitle.trim(),
           affected_scope: editScope.trim(),
           description: editDesc,
-          steps: editSteps
-            .split(/\r?\n/)
-            .map((s) => s.trim())
-            .filter(Boolean),
+          steps: editSteps.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
           poc: editPoc,
         },
       });
-      toast.success("已保存报告修订并生成版本快照");
+      toast.success("已保存修订并生成快照");
       setEditDrawerOpen(false);
       await loadAll();
     } catch (err) {
@@ -171,22 +156,16 @@ function FindingDetailInner() {
     }
   };
 
-  const handleReviewDecision = async (status: "passed" | "rejected", nextSeverity?: string) => {
+  const handleReviewDecision = async (status: "passed" | "rejected") => {
     if (!finding) return;
     setBusy(true);
     try {
       const res = await riddleApi.reviewFinding(finding.id, {
         user_status: status,
-        user_severity: nextSeverity || severity,
+        user_severity: severity,
         user_notes: notes,
       });
-      toast.success(
-        status === "passed"
-          ? res.killsweep_triggered
-            ? "复审通过 · 已触发同款通杀扩面"
-            : "复审通过"
-          : "已驳回该漏洞",
-      );
+      toast.success(status === "passed" ? (res.killsweep_triggered ? "已采纳并触发通杀" : "已采纳") : "已忽略");
       await loadAll();
     } catch (err) {
       toast.error(`操作失败：${err instanceof Error ? err.message : String(err)}`);
@@ -200,18 +179,11 @@ function FindingDetailInner() {
     setReplaying(true);
     try {
       const res = await riddleApi.replayFindingLineage(finding.id);
-      const st = String(res.replay.status ?? "");
-      const lbl = String(res.replay.status_label ?? st);
-      if (st === "reproduced") {
-        toast.success(`确定性重放完成：${lbl}（${String(res.replay.notes ?? "")}）`);
-      } else if (st === "fixed") {
-        toast.info(`确定性重放判定：${lbl}（${String(res.replay.notes ?? "")}）`);
-      } else {
-        toast.warning(`重放结果：${lbl}（${String(res.replay.notes ?? "")}）`);
-      }
+      const lbl = String(res.replay.status_label ?? res.replay.status ?? "");
+      toast.success(`确定性重放结果：${lbl}`);
       await loadAll();
     } catch (err) {
-      toast.error(`确定性重放失败：${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`重放失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setReplaying(false);
     }
@@ -234,18 +206,21 @@ function FindingDetailInner() {
 
   if (!findingId) {
     return (
-      <div className="py-16 text-center text-muted-foreground text-sm">
-        缺少漏洞 ID，<Link href="/function/findings" className="text-primary underline">返回发现列表</Link>
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-12 text-sm text-muted-foreground">
+        <span>缺少漏洞 ID 参数</span>
+        <Button variant="outline" size="sm" asChild>
+          <Link href="/function/findings">返回漏洞列表</Link>
+        </Button>
       </div>
     );
   }
 
   if (loading && !finding) {
-    return <div className="py-16 text-center text-muted-foreground text-sm">正在加载漏洞详情与血缘证据…</div>;
+    return <div className="flex flex-1 items-center justify-center p-12 text-xs text-muted-foreground">加载取证档案…</div>;
   }
 
   if (!finding) {
-    return <div className="py-16 text-center text-muted-foreground text-sm">未找到该漏洞记录</div>;
+    return <div className="flex flex-1 items-center justify-center p-12 text-xs text-muted-foreground">未找到该漏洞记录</div>;
   }
 
   const displaySteps = formatStepsList((finding.review?.user_edits as Record<string, unknown> | undefined)?.steps ?? finding.steps);
@@ -254,462 +229,212 @@ function FindingDetailInner() {
   const basePkt = lineage?.traffic?.baseline;
 
   return (
-    <div className="flex flex-1 flex-col gap-4">
-      {/* Clean Reference-Style Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Button variant="ghost" size="icon" className="size-8" asChild>
-            <Link href="/function/findings" title="返回发现列表">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
+      {/* Compact Sticky Forensic Bar */}
+      <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border/75 bg-background/90 px-4 backdrop-blur-md">
+        <div className="flex min-w-0 items-center gap-2">
+          <Button variant="ghost" size="icon" className="size-8 shrink-0" asChild>
+            <Link href="/function/findings" title="返回列表">
               <ArrowLeft className="size-4" />
             </Link>
           </Button>
-          <h1 className="truncate font-semibold text-lg tracking-tight">{editTitle || finding.title}</h1>
-          <Badge variant="secondary" className="font-mono text-xs">
+          <h1 className="truncate font-semibold text-sm md:text-base">{editTitle || finding.title}</h1>
+          <Badge variant="secondary" className="hidden font-mono text-[10px] sm:inline-flex">
             #{finding.id.slice(0, 8)}
           </Badge>
           <StatusBadge domain="severity" value={severity} />
-          <StatusBadge
-            domain="finding"
-            value={finding.review?.user_status || finding.review?.verdict || finding.status}
-            dot
-          />
-          {finding.fusion_evidence?.tier_label ? (
-            <Badge variant="outline" className="text-xs">
-              {finding.fusion_evidence.tier_label}
-            </Badge>
-          ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => void riddleApi.downloadDocxReport(finding.id, editTitle || finding.title)}
-          >
-            <FileText className="mr-1.5 size-3.5" /> 导出 Word
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button size="sm" variant="outline" className="h-8 gap-1 text-xs" onClick={() => void riddleApi.downloadDocxReport(finding.id, editTitle || finding.title)}>
+            <FileText className="size-3.5" /> Word
           </Button>
-          <Button size="sm" variant="outline" onClick={() => void riddleApi.downloadFindingExport(finding.id, "md")}>
-            Markdown
+          <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => void riddleApi.downloadFindingExport(finding.id, "md")}>
+            MD
           </Button>
-          <Button size="sm" variant="outline" onClick={() => setEditDrawerOpen(true)}>
-            <Pencil className="mr-1.5 size-3.5" /> 编辑报告
+          <Button size="sm" variant="outline" className="h-8 gap-1 text-xs" onClick={() => setEditDrawerOpen(true)}>
+            <Pencil className="size-3.5" /> 修订
           </Button>
-          <Button size="sm" onClick={() => setKillsweepOpen(true)}>
-            <Zap className="mr-1.5 size-3.5 text-amber-300" /> 一键通杀
+          <Button size="sm" className="h-8 gap-1 text-xs" onClick={() => setKillsweepOpen(true)}>
+            <Zap className="size-3.5 text-amber-300" /> 通杀
           </Button>
         </div>
-      </div>
+      </header>
 
-      {/* Main 2-Column Layout */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        {/* Left 2/3: Clean Read-Only Overview, Lineage Graph, Versions & AI Assistant */}
-        <div className="lg:col-span-2">
-          <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-            <TabsList>
-              <TabsTrigger value="overview">概览</TabsTrigger>
-              <TabsTrigger value="lineage">
-                <GitBranch className="mr-1.5 size-3.5" /> 链路图（血缘溯源）
-              </TabsTrigger>
-              <TabsTrigger value="versions">
-                <History className="mr-1.5 size-3.5" /> 版本（{versions.length}）
-              </TabsTrigger>
-              <TabsTrigger value="assistant">
-                <Bot className="mr-1.5 size-3.5" /> 报告助手
-              </TabsTrigger>
-            </TabsList>
+      {/* Scrollable 2-Column Forensic Workbench */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-6">
+        <div className="mx-auto grid w-full max-w-[1440px] grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
+          <div className="min-w-0">
+            <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+              <TabsList className="bg-muted/45 p-1">
+                <TabsTrigger value="overview" className="h-7 px-3 text-xs">
+                  报告正文
+                </TabsTrigger>
+                <TabsTrigger value="lineage" className="h-7 gap-1 px-3 text-xs">
+                  <GitBranch className="size-3.5" /> 四级血缘
+                </TabsTrigger>
+                <TabsTrigger value="versions" className="h-7 gap-1 px-3 text-xs">
+                  <History className="size-3.5" /> 版本 ({versions.length})
+                </TabsTrigger>
+                <TabsTrigger value="assistant" className="h-7 gap-1 px-3 text-xs">
+                  <Bot className="size-3.5" /> 润色助手
+                </TabsTrigger>
+              </TabsList>
 
-            {/* ── TAB 1: CLEAN READ-ONLY OVERVIEW (ZERO INLINE FORM CLUTTER) ── */}
-            <TabsContent value="overview" className="space-y-4">
-              {/* Summary Card */}
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm">摘要与影响面</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2 text-sm">
-                  <p>{editScope || finding.affected_scope || finding.target_url}</p>
-                  {lineage?.intent_session?.task_id ? (
-                    <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-                      <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setActiveTab("lineage")}>
-                        <GitBranch className="mr-1.5 size-3.5" /> 查看四级发现血缘链
-                      </Button>
-                      <Button size="sm" variant="outline" className="h-7 text-xs" asChild>
-                        <Link
-                          href={`/function/tasks/detail?id=${encodeURIComponent(lineage.intent_session.task_id)}&tab=sessions&session=${encodeURIComponent(lineage.intent_session.session_key)}`}
-                        >
-                          回看智能体取证会话 <ExternalLink className="ml-1 size-3" />
-                        </Link>
-                      </Button>
-                    </div>
-                  ) : null}
-                </CardContent>
-              </Card>
-
-              {/* Evidence / PoC Card */}
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm">证据 / PoC</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted/40 p-3 font-mono text-xs leading-relaxed">
-                    {editPoc || finding.poc || finding.poc_http || finding.target_url}
-                  </pre>
-                </CardContent>
-              </Card>
-
-              {/* Detailed Report Card */}
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardTitle className="text-sm">详细报告</CardTitle>
-                  <div className="flex gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 px-2.5 text-xs"
-                      onClick={() => {
-                        const md = `# ${editTitle || finding.title}\n\n## 漏洞概述\n${editDesc || finding.description}\n\n## 复现步骤\n${displaySteps.map((s, i) => `${i + 1}. ${s}`).join("\n")}\n\n## PoC\n\`\`\`\n${editPoc || finding.poc}\n\`\`\``;
-                        void navigator.clipboard.writeText(md);
-                        toast.success("已复制 Markdown 报告全文");
-                      }}
-                    >
-                      <Copy className="mr-1 size-3" /> 复制
-                    </Button>
+              <TabsContent value="overview" className="space-y-4">
+                <section className="space-y-2 rounded-xl border border-border/80 bg-card p-5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-semibold text-sm">影响范围与概述</h2>
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-7 px-2.5 text-xs"
-                      onClick={() => setEditDrawerOpen(true)}
+                      className="h-7 gap-1 text-xs"
+                      onClick={() => {
+                        const md = `# ${editTitle || finding.title}\n\n## 概述\n${editDesc || finding.description}\n\n## 步骤\n${displaySteps.map((s, i) => `${i + 1}. ${s}`).join("\n")}\n\n## PoC\n\`\`\`\n${editPoc || finding.poc}\n\`\`\``;
+                        void navigator.clipboard.writeText(md);
+                        toast.success("已复制 Markdown");
+                      }}
                     >
-                      <Pencil className="mr-1 size-3" /> 修订
+                      <Copy className="size-3" /> 复制全文
                     </Button>
                   </div>
-                </CardHeader>
-                <CardContent className="space-y-4 text-xs leading-relaxed">
-                  <div>
-                    <div className="mb-1 font-semibold text-foreground">漏洞概述</div>
-                    <p className="whitespace-pre-wrap text-muted-foreground">
-                      {editDesc || finding.description || "（暂无概述）"}
-                    </p>
-                  </div>
+                  <div className="font-mono text-xs text-muted-foreground">{editScope || finding.affected_scope || finding.target_url}</div>
+                  <p className="whitespace-pre-wrap text-xs leading-relaxed text-foreground/90">
+                    {editDesc || finding.description || "（暂无概述）"}
+                  </p>
+                </section>
 
+                <section className="space-y-2 rounded-xl border border-border/80 bg-card p-5">
+                  <h2 className="font-semibold text-sm">复现步骤与 PoC</h2>
                   {displaySteps.length > 0 ? (
-                    <div>
-                      <div className="mb-1.5 font-semibold text-foreground">复现步骤</div>
-                      <ol className="list-decimal space-y-1.5 pl-4 text-muted-foreground">
-                        {displaySteps.map((st, idx) => (
-                          <li key={idx} className="whitespace-pre-wrap">
-                            {st}
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
+                    <ol className="list-decimal space-y-1.5 pl-4 text-xs text-muted-foreground">
+                      {displaySteps.map((st, idx) => (
+                        <li key={idx} className="whitespace-pre-wrap">
+                          {st}
+                        </li>
+                      ))}
+                    </ol>
                   ) : null}
-                </CardContent>
-              </Card>
+                  <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-muted/25 p-3.5 font-mono text-[11px] leading-relaxed">
+                    {editPoc || finding.poc || finding.poc_http || finding.target_url}
+                  </pre>
+                </section>
 
-              {/* Linked Traffic & Zero-LLM Deterministic Regression Card */}
-              <Card>
-                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
-                  <div>
-                    <CardTitle className="text-sm">
-                      关联实证流量与确定性回归
+                <section className="space-y-3 rounded-xl border border-border/80 bg-card p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <h2 className="font-semibold text-sm">HTTP 证据对照</h2>
                       {reg ? (
-                        <Badge variant="outline" className="ml-2 font-mono text-[10px]">
-                          断言: {reg.assertion_strategy} · {reg.last_status_label}
+                        <Badge variant="outline" className="font-mono text-[10px]">
+                          {reg.assertion_strategy} · {reg.last_status_label}
                         </Badge>
                       ) : null}
-                    </CardTitle>
+                    </div>
+                    <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" disabled={replaying} onClick={() => void handleDeterministicReplay()}>
+                      {replaying ? <Loader2 className="size-3 animate-spin" /> : <Play className="size-3 text-emerald-600" />}
+                      确定性重放
+                    </Button>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs"
-                    disabled={replaying}
-                    onClick={() => void handleDeterministicReplay()}
-                  >
-                    {replaying ? (
-                      <Loader2 className="mr-1.5 size-3.5 animate-spin" />
-                    ) : (
-                      <Play className="mr-1.5 size-3.5 text-emerald-600" />
-                    )}
-                    一键确定性回归重放
-                  </Button>
-                </CardHeader>
-                <CardContent className="space-y-3 text-xs">
-                  {finding.raw_request || proofPkt?.request_head ? (
-                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                      <div>
-                        <div className="mb-1 font-medium text-muted-foreground">原始请求报文</div>
-                        <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-muted/25 p-2.5 font-mono text-[11px]">
-                          {finding.raw_request || proofPkt?.request_head}
-                        </pre>
-                      </div>
-                      <div>
-                        <div className="mb-1 font-medium text-muted-foreground">原始响应证据</div>
-                        <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-muted/25 p-2.5 font-mono text-[11px]">
-                          {finding.raw_response || proofPkt?.body_excerpt || "（无响应体摘要）"}
-                        </pre>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-muted-foreground">点击右上角「一键确定性回归重放」即可零 LLM 消耗实时发包核验。</p>
-                  )}
-                </CardContent>
-              </Card>
-            </TabsContent>
-
-            {/* ── TAB 2: 4-STAGE FULL LINEAGE CHAIN + DETERMINISTIC REPLAY ── */}
-            <TabsContent value="lineage" className="space-y-4">
-              {!lineage ? (
-                <Card>
-                  <CardContent className="py-12 text-center text-muted-foreground text-xs">
-                    正在构建资产 → 意图 → 工具 → 流量四级血缘链路…
-                  </CardContent>
-                </Card>
-              ) : (
-                <>
-                  {/* Stage Pipeline Visual Strip */}
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-                    <div className="rounded-xl border bg-card p-3 text-xs">
-                      <div className="flex items-center justify-between text-muted-foreground">
-                        <span className="flex items-center gap-1 font-medium">
-                          <Globe className="size-3.5 text-sky-500" /> 1. 目标资产
-                        </span>
-                        <ArrowRight className="hidden size-3.5 md:inline" />
-                      </div>
-                      <div className="mt-1.5 truncate font-mono font-semibold">
-                        {lineage.asset.host || lineage.asset.url || "未知主机"}
-                      </div>
-                      <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                        {lineage.asset.org || lineage.asset.ip || lineage.asset.root_domain || "已纳入双图资产"}
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl border bg-card p-3 text-xs">
-                      <div className="flex items-center justify-between text-muted-foreground">
-                        <span className="flex items-center gap-1 font-medium">
-                          <Bot className="size-3.5 text-violet-500" /> 2. 探索意图与会话
-                        </span>
-                        <ArrowRight className="hidden size-3.5 md:inline" />
-                      </div>
-                      <div className="mt-1.5 truncate font-semibold">{lineage.intent_session.dimension}</div>
-                      <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                        {lineage.intent_session.llm_model || "Worker 会话"}
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl border bg-card p-3 text-xs">
-                      <div className="flex items-center justify-between text-muted-foreground">
-                        <span className="flex items-center gap-1 font-medium">
-                          <Wrench className="size-3.5 text-amber-500" /> 3. 工具调用链
-                        </span>
-                        <ArrowRight className="hidden size-3.5 md:inline" />
-                      </div>
-                      <div className="mt-1.5 font-semibold">{lineage.tool_calls.length} 步关键调用</div>
-                      <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                        经工具输出台账防伪核验
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-3 text-xs">
-                      <div className="flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
-                        <ShieldCheck className="size-3.5" /> 4. 流量与回归断言
-                      </div>
-                      <div className="mt-1.5 font-semibold">
-                        {reg ? `${reg.assertion_strategy.toUpperCase()} · ${reg.last_status_label}` : "实证报文已固化"}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-muted-foreground">
-                        累计重放 {reg?.replay_count ?? 0} 次
-                      </div>
-                    </div>
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-muted/25 p-3 font-mono text-[11px]">
+                      {finding.raw_request || proofPkt?.request_head || "（无原始请求）"}
+                    </pre>
+                    <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-muted/25 p-3 font-mono text-[11px]">
+                      {finding.raw_response || proofPkt?.body_excerpt || "（无响应体摘要）"}
+                    </pre>
                   </div>
+                </section>
+              </TabsContent>
 
-                  {/* Stage 1 & 2 Detail Card */}
-                  <Card>
-                    <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
-                      <div>
-                        <CardTitle className="text-sm">资产归属与触发意图</CardTitle>
-                        <CardDescription className="text-xs">{lineage.intent_session.intent_title}</CardDescription>
-                      </div>
-                      <div className="flex gap-2">
-                        <Button size="sm" variant="outline" className="h-7 text-xs" asChild>
-                          <Link href="/function/assets">资产双图 ↗</Link>
-                        </Button>
+              <TabsContent value="lineage" className="space-y-4">
+                {!lineage ? (
+                  <div className="rounded-xl border p-12 text-center text-xs text-muted-foreground">构建四级血缘中…</div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
+                      {[
+                        { icon: Globe, label: "1. 资产", title: lineage.asset.host || lineage.asset.url || "-", sub: lineage.asset.org || lineage.asset.ip || "" },
+                        { icon: Bot, label: "2. 意图", title: lineage.intent_session.dimension, sub: lineage.intent_session.llm_model || "" },
+                        { icon: Wrench, label: "3. 工具", title: `${lineage.tool_calls.length} 步调用`, sub: "防伪台账核验" },
+                        { icon: ShieldCheck, label: "4. 断言", title: reg ? reg.last_status_label : "已固化", sub: `重放 ${reg?.replay_count ?? 0} 次` },
+                      ].map((stage, i) => (
+                        <div key={stage.label} className="rounded-xl border border-border/80 bg-card p-3 text-xs">
+                          <div className="flex items-center justify-between text-muted-foreground">
+                            <span className="flex items-center gap-1 font-medium">
+                              <stage.icon className="size-3.5 text-primary" /> {stage.label}
+                            </span>
+                            {i < 3 ? <ArrowRight className="hidden size-3 sm:inline" /> : null}
+                          </div>
+                          <div className="mt-1.5 truncate font-semibold">{stage.title}</div>
+                          <div className="truncate text-[11px] text-muted-foreground">{stage.sub || "—"}</div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="space-y-2 rounded-xl border border-border/80 bg-card p-4 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold">工具调用序列</span>
                         {lineage.intent_session.task_id ? (
-                          <Button size="sm" className="h-7 text-xs" asChild>
+                          <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" asChild>
                             <Link
                               href={`/function/tasks/detail?id=${encodeURIComponent(lineage.intent_session.task_id)}&tab=sessions&session=${encodeURIComponent(lineage.intent_session.session_key)}`}
                             >
-                              穿透回看 Worker 会话 ↗
+                              回看取证会话 <ExternalLink className="size-3" />
                             </Link>
                           </Button>
                         ) : null}
                       </div>
-                    </CardHeader>
-                    <CardContent className="space-y-2 text-xs">
-                      {lineage.intent_session.hypothesis ? (
-                        <div className="rounded-lg border bg-muted/20 p-2.5">
-                          <span className="font-medium">攻击假设：</span>
-                          <span className="text-muted-foreground">{lineage.intent_session.hypothesis}</span>
-                        </div>
-                      ) : null}
-                      {lineage.intent_session.thought_summary ? (
-                        <div className="rounded-lg border bg-muted/20 p-2.5">
-                          <span className="font-medium">智能体推理摘要：</span>
-                          <span className="text-muted-foreground">{lineage.intent_session.thought_summary}</span>
-                        </div>
-                      ) : null}
-                      {lineage.asset.fingerprints.length > 0 ? (
-                        <div className="flex flex-wrap gap-1.5 pt-1">
-                          {lineage.asset.fingerprints.map((fp) => (
-                            <Badge key={fp} variant="secondary" className="font-mono text-[10px]">
-                              {fp}
-                            </Badge>
-                          ))}
-                        </div>
-                      ) : null}
-                    </CardContent>
-                  </Card>
-
-                  {/* Stage 3: Key Tool Execution Timeline */}
-                  <Card>
-                    <CardHeader className="pb-2">
-                      <CardTitle className="text-sm">触发该漏洞的工具执行序列</CardTitle>
-                    </CardHeader>
-                    <CardContent className="space-y-1.5 text-xs">
                       {lineage.tool_calls.length === 0 ? (
-                        <p className="text-muted-foreground">该记录由快速流水线或历史导入生成，无细粒度工具步骤。</p>
+                        <p className="text-muted-foreground">无细粒度步骤记录</p>
                       ) : (
                         lineage.tool_calls.map((tc, idx) => (
-                          <div key={idx} className="flex items-center gap-2.5 rounded-lg border px-3 py-2">
+                          <div key={idx} className="flex items-center gap-2 rounded-lg border bg-muted/15 px-3 py-2">
                             <Badge variant="outline" className="shrink-0 font-mono text-[10px]">
                               {tc.tool_name}
                             </Badge>
-                            <code className="min-w-0 flex-1 truncate font-mono text-xs">
+                            <code className="min-w-0 flex-1 truncate font-mono text-[11px]">
                               {tc.command_or_url || tc.summary}
                             </code>
-                            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                              {tc.ts?.slice(11, 19)}
-                            </span>
                           </div>
                         ))
                       )}
-                    </CardContent>
-                  </Card>
+                    </div>
 
-                  {/* Stage 4: Baseline vs Proof Traffic & Zero-LLM Replay */}
-                  <Card>
-                    <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
-                      <div>
-                        <CardTitle className="text-sm">实证流量对照与确定性回归重放</CardTitle>
-                        <CardDescription className="text-xs">
-                          无需消耗大模型 Token，直接按固化断言（token &gt; diff &gt; status）重放验证修复状态
-                        </CardDescription>
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <div className="rounded-xl border border-border/80 bg-card p-4 text-xs">
+                        <div className="mb-1.5 font-semibold">Baseline 对照</div>
+                        <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">
+                          {basePkt ? `${basePkt.request_head}\n\n${basePkt.body_excerpt}` : "（单包特征断言）"}
+                        </pre>
                       </div>
-                      <Button size="sm" disabled={replaying} onClick={() => void handleDeterministicReplay()}>
-                        {replaying ? (
-                          <Loader2 className="mr-1.5 size-3.5 animate-spin" />
-                        ) : (
-                          <Play className="mr-1.5 size-3.5" />
-                        )}
-                        立即执行回归重放
-                      </Button>
-                    </CardHeader>
-                    <CardContent className="space-y-3 text-xs">
-                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                        <div className="rounded-lg border p-3">
-                          <div className="mb-1.5 flex items-center justify-between font-medium">
-                            <span>Baseline 对照报文</span>
-                            {basePkt ? (
-                              <Badge variant="secondary" className="font-mono text-[10px]">
-                                HTTP {basePkt.status_code}
-                              </Badge>
-                            ) : null}
-                          </div>
-                          <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">
-                            {basePkt
-                              ? `${basePkt.request_head}\n\n${basePkt.body_excerpt}`
-                              : reg?.baseline_request?.url
-                                ? JSON.stringify(reg.baseline_request, null, 2)
-                                : "（单包特征断言模式，无需额外基线包）"}
-                          </pre>
-                        </div>
-
-                        <div className="rounded-lg border border-primary/30 p-3">
-                          <div className="mb-1.5 flex items-center justify-between font-medium">
-                            <span>Proof 实证触发报文</span>
-                            {proofPkt ? (
-                              <Badge variant="default" className="font-mono text-[10px]">
-                                HTTP {proofPkt.status_code}
-                              </Badge>
-                            ) : null}
-                          </div>
-                          <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">
-                            {proofPkt
-                              ? `${proofPkt.request_head}\n\n${proofPkt.body_excerpt}`
-                              : reg?.proof_request
-                                ? JSON.stringify(reg.proof_request, null, 2)
-                                : "（无报文记录）"}
-                          </pre>
-                        </div>
+                      <div className="rounded-xl border border-primary/35 bg-card p-4 text-xs">
+                        <div className="mb-1.5 font-semibold">Proof 实证</div>
+                        <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">
+                          {proofPkt ? `${proofPkt.request_head}\n\n${proofPkt.body_excerpt}` : "（无报文记录）"}
+                        </pre>
                       </div>
+                    </div>
+                  </>
+                )}
+              </TabsContent>
 
-                      {reg?.history && reg.history.length > 0 ? (
-                        <div className="divide-y rounded-lg border">
-                          {reg.history
-                            .slice()
-                            .reverse()
-                            .slice(0, 6)
-                            .map((h, i) => (
-                              <div key={i} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                                <div className="flex items-center gap-2">
-                                  <Badge
-                                    variant={
-                                      h.status === "reproduced"
-                                        ? "destructive"
-                                        : h.status === "fixed"
-                                          ? "default"
-                                          : "secondary"
-                                    }
-                                  >
-                                    {String(h.status_label ?? h.status ?? "")}
-                                  </Badge>
-                                  <span className="text-muted-foreground">{String(h.notes ?? "")}</span>
-                                </div>
-                                <span className="font-mono text-[11px] text-muted-foreground">
-                                  {String(h.created_at ?? "")}
-                                </span>
-                              </div>
-                            ))}
-                        </div>
-                      ) : null}
-                    </CardContent>
-                  </Card>
-                </>
-              )}
-            </TabsContent>
-
-            {/* ── TAB 3: VERSION SNAPSHOTS ── */}
-            <TabsContent value="versions" className="space-y-2.5">
-              {versions.length === 0 ? (
-                <Card>
-                  <CardContent className="py-10 text-center text-muted-foreground text-xs">
-                    暂无历史修订快照；在右侧抽屉修订报告保存后自动留存。
-                  </CardContent>
-                </Card>
-              ) : (
-                versions.map((v) => (
-                  <Card key={v.version}>
-                    <CardContent className="flex items-center justify-between gap-3 p-3.5 text-xs">
+              <TabsContent value="versions" className="space-y-2">
+                {versions.length === 0 ? (
+                  <div className="rounded-xl border p-10 text-center text-xs text-muted-foreground">暂无历史快照</div>
+                ) : (
+                  versions.map((v) => (
+                    <div key={v.version} className="flex items-center justify-between gap-3 rounded-xl border bg-card p-3.5 text-xs">
                       <div>
                         <div className="flex items-center gap-2 font-medium">
                           <Badge variant="outline">v{v.version}</Badge>
                           <span>{v.note || v.source}</span>
                         </div>
-                        <div className="mt-0.5 text-muted-foreground">{v.created_at}</div>
+                        <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">{v.created_at}</div>
                       </div>
                       <Button
                         size="sm"
                         variant="outline"
+                        className="h-7 text-xs"
                         disabled={busy}
                         onClick={async () => {
                           await riddleApi.restoreFindingVersion(finding.id, v.version);
@@ -717,22 +442,16 @@ function FindingDetailInner() {
                           await loadAll();
                         }}
                       >
-                        <RotateCcw className="mr-1 size-3.5" /> 恢复
+                        <RotateCcw className="mr-1 size-3" /> 恢复
                       </Button>
-                    </CardContent>
-                  </Card>
-                ))
-              )}
-            </TabsContent>
+                    </div>
+                  ))
+                )}
+              </TabsContent>
 
-            {/* ── TAB 4: AI REPORT ASSISTANT ── */}
-            <TabsContent value="assistant">
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm">AI 漏洞报告润色与答疑助手</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <div className="max-h-96 space-y-2.5 overflow-y-auto rounded-lg border bg-muted/20 p-3 text-xs">
+              <TabsContent value="assistant">
+                <div className="space-y-3 rounded-xl border border-border/80 bg-card p-4">
+                  <div className="max-h-96 space-y-2 overflow-y-auto rounded-lg border bg-muted/15 p-3 text-xs">
                     {messages.map((m, idx) => (
                       <div
                         key={idx}
@@ -747,179 +466,157 @@ function FindingDetailInner() {
                   </div>
                   <div className="flex gap-2">
                     <Input
-                      placeholder="追问漏洞成因、润色提交表述或补充修复方案…"
+                      placeholder="追问成因、润色报告或补充修复方案…"
                       value={assistantInput}
                       onChange={(e) => setAssistantInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) void handleAskAssistant();
-                      }}
+                      onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && void handleAskAssistant()}
                     />
                     <Button disabled={assistantBusy} onClick={() => void handleAskAssistant()}>
                       {assistantBusy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
                     </Button>
                   </div>
-                </CardContent>
-              </Card>
-            </TabsContent>
-          </Tabs>
-        </div>
+                </div>
+              </TabsContent>
+            </Tabs>
+          </div>
 
-        {/* Right 1/3: Clean Metadata & Action Card (Zero Sprawling Textareas) */}
-        <div className="space-y-4">
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-sm">状态</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3 text-xs">
-              <div className="divide-y">
+          {/* Right Sticky Triage Rail */}
+          <aside className="space-y-4">
+            <div className="sticky top-0 space-y-3 rounded-xl border border-border/80 bg-card p-4 text-xs">
+              <div className="font-semibold text-sm">复审与状态</div>
+              <dl className="divide-y divide-border/60">
                 <div className="flex items-center justify-between py-2">
-                  <span className="text-muted-foreground">漏洞 ID</span>
-                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono">#{finding.id.slice(0, 8)}</code>
+                  <dt className="text-muted-foreground">状态</dt>
+                  <dd>
+                    <StatusBadge domain="finding" value={finding.review?.user_status || finding.review?.verdict || finding.status} dot />
+                  </dd>
                 </div>
-
                 <div className="flex items-center justify-between py-2">
-                  <span className="text-muted-foreground">严重等级</span>
-                  <Select
-                    value={severity}
-                    onValueChange={async (v) => {
-                      setSeverity(v);
-                      await riddleApi.reviewFinding(finding.id, { user_severity: v });
-                      toast.success(`已调整等级为：${v}`);
-                      await loadAll();
-                    }}
-                  >
-                    <SelectTrigger className="h-7 w-24 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {SEVERITIES.map((s) => (
-                        <SelectItem key={s} value={s}>
-                          {s}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <dt className="text-muted-foreground">严重等级</dt>
+                  <dd>
+                    <Select
+                      value={severity}
+                      onValueChange={async (v) => {
+                        setSeverity(v);
+                        await riddleApi.reviewFinding(finding.id, { user_severity: v });
+                        toast.success(`已调整为 ${v}`);
+                        await loadAll();
+                      }}
+                    >
+                      <SelectTrigger className="h-7 w-24 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {SEVERITIES.map((s) => (
+                          <SelectItem key={s} value={s}>
+                            {s}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </dd>
                 </div>
-
                 <div className="flex items-center justify-between py-2">
-                  <span className="text-muted-foreground">漏洞类型</span>
-                  <Badge variant="outline">{finding.vuln_type || "通用漏洞"}</Badge>
+                  <dt className="text-muted-foreground">类型</dt>
+                  <dd>
+                    <Badge variant="outline" className="text-[10px]">
+                      {finding.vuln_type || "通用漏洞"}
+                    </Badge>
+                  </dd>
                 </div>
-
-                <div className="flex items-center justify-between gap-3 py-2">
-                  <span className="shrink-0 text-muted-foreground">涉及资产</span>
-                  <code className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
-                    {finding.target_url}
-                  </code>
-                </div>
-
                 {finding.task_id ? (
                   <div className="flex items-center justify-between py-2">
-                    <span className="text-muted-foreground">所属任务</span>
-                    <Link
-                      href={`/function/tasks/detail?id=${encodeURIComponent(finding.task_id)}`}
-                      className="font-medium hover:text-primary hover:underline"
-                    >
-                      {lineage?.intent_session?.task_name || finding.task_id.slice(0, 8)} ↗
-                    </Link>
+                    <dt className="text-muted-foreground">任务</dt>
+                    <dd>
+                      <Link href={`/function/tasks/detail?id=${encodeURIComponent(finding.task_id)}`} className="font-medium hover:text-primary hover:underline">
+                        {lineage?.intent_session?.task_name || finding.task_id.slice(0, 8)} ↗
+                      </Link>
+                    </dd>
                   </div>
                 ) : null}
-
                 <div className="flex items-center justify-between py-2">
-                  <span className="text-muted-foreground">发现时间</span>
-                  <span className="tabular-nums">{finding.created_at?.replace("T", " ").slice(0, 19)}</span>
+                  <dt className="text-muted-foreground">发现时间</dt>
+                  <dd className="font-mono text-[11px]">{finding.created_at?.replace("T", " ").slice(0, 19)}</dd>
                 </div>
-              </div>
+              </dl>
 
-              <div className="grid grid-cols-2 gap-2 pt-2">
+              <div className="grid grid-cols-2 gap-2 pt-1">
                 <Button size="sm" disabled={busy} onClick={() => void handleReviewDecision("passed")}>
-                  <Check className="mr-1 size-3.5" /> 复审通过
+                  <Check className="mr-1 size-3.5" /> 采纳
                 </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="text-destructive"
-                  disabled={busy}
-                  onClick={() => void handleReviewDecision("rejected")}
-                >
-                  <X className="mr-1 size-3.5" /> 驳回
+                <Button size="sm" variant="outline" className="text-destructive" disabled={busy} onClick={() => void handleReviewDecision("rejected")}>
+                  <X className="mr-1 size-3.5" /> 忽略
                 </Button>
               </div>
-
-              <div className="grid gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="w-full"
-                  disabled={busy}
-                  onClick={async () => {
-                    const next = !finding.review?.submitted;
-                    await riddleApi.reviewFinding(finding.id, { submitted: next });
-                    toast.success(next ? "已标记提交 SRC" : "已取消提交标记");
-                    await loadAll();
-                  }}
-                >
-                  <CheckCircle2 className="mr-1.5 size-3.5" />
-                  {finding.review?.submitted ? "已提交 SRC（点击取消）" : "标记为已提交 SRC"}
+              <Button
+                size="sm"
+                variant="outline"
+                className="w-full"
+                disabled={busy}
+                onClick={async () => {
+                  const next = !finding.review?.submitted;
+                  await riddleApi.reviewFinding(finding.id, { submitted: next });
+                  toast.success(next ? "已标记提交 SRC" : "已取消提交");
+                  await loadAll();
+                }}
+              >
+                <CheckCircle2 className="mr-1.5 size-3.5" />
+                {finding.review?.submitted ? "已提交 SRC（取消）" : "标记已提交 SRC"}
+              </Button>
+              <div className="grid grid-cols-2 gap-2">
+                <Button size="sm" variant="outline" onClick={() => setNotesDialogOpen(true)}>
+                  备注
                 </Button>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <Button size="sm" variant="outline" onClick={() => setNotesDialogOpen(true)}>
-                    复审备注
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => setDeepenDialogOpen(true)}>
-                    <FlaskConical className="mr-1 size-3.5" /> 退回深挖
-                  </Button>
-                </div>
-
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="w-full text-xs"
-                  onClick={async () => {
-                    await riddleApi.distillFindingToKb(finding.id);
-                    toast.success("已蒸馏沉淀至实战知识库");
-                  }}
-                >
-                  <BookOpen className="mr-1.5 size-3.5" /> 蒸馏入知识库
+                <Button size="sm" variant="outline" onClick={() => setDeepenDialogOpen(true)}>
+                  <FlaskConical className="mr-1 size-3.5" /> 深挖
                 </Button>
               </div>
-            </CardContent>
-          </Card>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="w-full text-xs"
+                onClick={async () => {
+                  await riddleApi.distillFindingToKb(finding.id);
+                  toast.success("已蒸馏入知识库");
+                }}
+              >
+                <BookOpen className="mr-1.5 size-3.5" /> 蒸馏入知识库
+              </Button>
+            </div>
+          </aside>
         </div>
       </div>
 
-      {/* Sheet Drawer: Edit Report Content */}
+      {/* Edit Report Sheet */}
       <Sheet open={editDrawerOpen} onOpenChange={setEditDrawerOpen}>
         <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-xl">
           <SheetHeader className="border-b px-5 py-4">
-            <SheetTitle>编辑漏洞报告内容</SheetTitle>
-            <SheetDescription>保存后自动生成版本快照，并同步应用于 Word 与 Markdown 导出。</SheetDescription>
+            <SheetTitle>修订报告内容</SheetTitle>
+            <SheetDescription>保存后生成快照并同步至 Word / Markdown 导出。</SheetDescription>
           </SheetHeader>
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
-            <div className="grid gap-1.5">
-              <Label className="text-xs">漏洞标题</Label>
+          <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-4">
+            <div className="space-y-1">
+              <Label className="text-xs">标题</Label>
               <Input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />
             </div>
-            <div className="grid gap-1.5">
+            <div className="space-y-1">
               <Label className="text-xs">影响范围</Label>
               <Input value={editScope} onChange={(e) => setEditScope(e.target.value)} />
             </div>
-            <div className="grid gap-1.5">
-              <Label className="text-xs">漏洞概述与危害</Label>
+            <div className="space-y-1">
+              <Label className="text-xs">漏洞概述</Label>
               <Textarea rows={4} value={editDesc} onChange={(e) => setEditDesc(e.target.value)} />
             </div>
-            <div className="grid gap-1.5">
+            <div className="space-y-1">
               <Label className="text-xs">复现步骤（每行一步）</Label>
               <Textarea rows={5} value={editSteps} onChange={(e) => setEditSteps(e.target.value)} />
             </div>
-            <div className="grid gap-1.5">
+            <div className="space-y-1">
               <Label className="text-xs">证据 / PoC</Label>
               <Textarea rows={5} className="font-mono text-xs" value={editPoc} onChange={(e) => setEditPoc(e.target.value)} />
             </div>
           </div>
-          <Separator />
-          <div className="flex justify-end gap-2 p-4">
+          <div className="flex justify-end gap-2 border-t p-4">
             <Button variant="outline" onClick={() => setEditDrawerOpen(false)}>
               取消
             </Button>
@@ -930,14 +627,14 @@ function FindingDetailInner() {
         </SheetContent>
       </Sheet>
 
-      {/* Dialog 1: Review Notes */}
+      {/* Notes Dialog */}
       <Dialog open={notesDialogOpen} onOpenChange={setNotesDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>人工复审备注</DialogTitle>
-            <DialogDescription>记录人工核验结论、奖金状态或补充说明。</DialogDescription>
+            <DialogTitle>复审备注</DialogTitle>
+            <DialogDescription>记录核验结论或交付说明。</DialogDescription>
           </DialogHeader>
-          <Textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="输入备注…" />
+          <Textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} />
           <DialogFooter>
             <Button variant="outline" onClick={() => setNotesDialogOpen(false)}>
               取消
@@ -946,7 +643,7 @@ function FindingDetailInner() {
               disabled={busy}
               onClick={async () => {
                 await riddleApi.reviewFinding(finding.id, { user_notes: notes });
-                toast.success("已保存复审备注");
+                toast.success("已保存备注");
                 setNotesDialogOpen(false);
                 await loadAll();
               }}
@@ -957,19 +654,14 @@ function FindingDetailInner() {
         </DialogContent>
       </Dialog>
 
-      {/* Dialog 2: Deepen Directive */}
+      {/* Deepen Dialog */}
       <Dialog open={deepenDialogOpen} onOpenChange={setDeepenDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>携带定向指令退回深挖</DialogTitle>
-            <DialogDescription>指示 Worker 在此线索基础上继续验证更高危害证明。</DialogDescription>
+            <DialogTitle>定向深挖指令</DialogTitle>
+            <DialogDescription>指示引擎继续验证更高危害证明。</DialogDescription>
           </DialogHeader>
-          <Textarea
-            rows={4}
-            placeholder="如：尝试结合获取到的接口凭证验证管理端敏感数据读取权限…"
-            value={deepenDirective}
-            onChange={(e) => setDeepenDirective(e.target.value)}
-          />
+          <Textarea rows={4} value={deepenDirective} onChange={(e) => setDeepenDirective(e.target.value)} />
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeepenDialogOpen(false)}>
               取消
@@ -978,13 +670,13 @@ function FindingDetailInner() {
               disabled={busy || !deepenDirective.trim()}
               onClick={async () => {
                 const res = await riddleApi.deepenFinding(finding.id, deepenDirective.trim());
-                toast.success(res.message || "已派发定向深挖任务");
+                toast.success(res.message || "已派发深挖");
                 setDeepenDirective("");
                 setDeepenDialogOpen(false);
                 await loadAll();
               }}
             >
-              派发深挖
+              派发
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -997,7 +689,7 @@ function FindingDetailInner() {
 
 export default function FindingDetailPage() {
   return (
-    <React.Suspense fallback={<div className="p-8 text-center text-muted-foreground text-sm">正在加载漏洞档案…</div>}>
+    <React.Suspense fallback={<div className="p-8 text-center text-xs text-muted-foreground">加载漏洞档案…</div>}>
       <FindingDetailInner />
     </React.Suspense>
   );

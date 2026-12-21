@@ -1,7 +1,5 @@
 "use client";
 
-import { HubTabs } from "@/components/hub-tabs";
-
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -12,7 +10,6 @@ import {
   ChevronDown,
   ChevronRight,
   Database,
-  FileText,
   Loader2,
   Network,
   Radar,
@@ -27,16 +24,13 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { PageHeader } from "@/components/page-header";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 import { RichMarkdown } from "@/app/(main)/chat/_components/chat-transcript";
 import { AssetAutoCollectPanel } from "@/app/(main)/function/assets/_components/asset-auto-collect";
+import { EmptyCanvas, SplitPane, WorkspacePage } from "@/components/riddle-ui";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fmtDuration, fmtTokens } from "@/lib/chat-utils";
 import {
   riddleApi,
@@ -47,76 +41,37 @@ import {
 } from "@/lib/riddle-api";
 import { cn } from "@/lib/utils";
 
-const EXAMPLE_PROMPTS = [
-  "帮我全面收集 example.edu.cn 的子域名、IP C 段和存活 Web 服务，重点识别教务、OA、统一认证与管理后台，并自动建立归属主体。",
-  "使用已配置的测绘引擎，检索与高校门户/财务/科研相关的暴露资产，完成 DNS 归并与 HTTP 指纹识别，汇总高价值目标清单。",
-  "同步平台历史任务中已经发现的资产，对未探测的主机补充 DNS 解析与轻量 HTTP 存活指纹探测，梳理完整攻击面。",
+const PRESETS = [
+  { label: "全量域名与Web", prompt: "全面收集 example.edu.cn 的子域名、IP C 段和存活 Web 服务，识别教务、OA、统一认证与管理后台。" },
+  { label: "测绘暴露面", prompt: "使用已配置测绘引擎检索目标相关暴露资产，完成 DNS 归并与 HTTP 指纹识别，汇总高价值目标。" },
+  { label: "补全历史资产", prompt: "同步历史任务已发现资产，补充 DNS 解析与轻量 HTTP 存活指纹探测。" },
 ];
 
 function TraceStepCard({ item }: { item: AICollectTraceItem }) {
   const [open, setOpen] = React.useState(item.kind === "summary" || item.kind === "error");
   const hasDetail = Boolean(item.detail && item.detail.trim());
-
-  const icon =
-    item.kind === "thinking" ? (
-      <Brain className="size-3.5 text-violet-500" />
-    ) : item.kind === "tool_use" ? (
-      <Wrench className="size-3.5 text-sky-500" />
-    ) : item.kind === "tool_result" ? (
-      <Terminal className="size-3.5 text-emerald-500" />
-    ) : item.kind === "error" ? (
-      <AlertCircle className="size-3.5 text-destructive" />
-    ) : (
-      <CheckCircle2 className="size-3.5 text-primary" />
-    );
-
-  const badgeText =
-    item.kind === "thinking"
-      ? "思考"
-      : item.kind === "tool_use"
-        ? item.tool_name || "调用工具"
-        : item.kind === "tool_result"
-          ? item.duration_ms
-            ? fmtDuration(item.duration_ms)
-            : "返回"
-          : item.kind === "error"
-            ? "异常"
-            : "总结";
+  const Icon =
+    item.kind === "thinking" ? Brain : item.kind === "tool_use" ? Wrench : item.kind === "tool_result" ? Terminal : item.kind === "error" ? AlertCircle : CheckCircle2;
 
   return (
-    <div
-      className={cn(
-        "rounded-lg border text-xs transition-colors",
-        item.kind === "error" ? "border-destructive/40 bg-destructive/5" : "bg-background/80",
-      )}
-    >
+    <div className={cn("rounded-lg border text-xs", item.kind === "error" ? "border-destructive/40 bg-destructive/5" : "bg-background")}>
       <button
         type="button"
         onClick={() => hasDetail && setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted/40"
+        className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted/35"
       >
-        {hasDetail ? (
-          open ? (
-            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-          ) : (
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
-          )
-        ) : (
-          <span className="w-3.5 shrink-0" />
-        )}
-        <span className="shrink-0">{icon}</span>
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground">{item.title}</span>
-        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{item.ts?.slice(11, 19)}</span>
-        <Badge variant="outline" className="shrink-0 font-mono text-[10px]">
-          {badgeText}
-        </Badge>
+        {hasDetail ? (open ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />) : <span className="w-3.5" />}
+        <Icon className="size-3.5 shrink-0 text-primary" />
+        <span className="min-w-0 flex-1 truncate font-medium">{item.title}</span>
+        <span className="font-mono text-[10px] text-muted-foreground">{item.ts?.slice(11, 19)}</span>
+        {item.duration_ms ? <Badge variant="outline" className="font-mono text-[10px]">{fmtDuration(item.duration_ms)}</Badge> : null}
       </button>
       {open && hasDetail ? (
         <div className="border-t bg-muted/20 px-3 py-2.5">
           {item.kind === "summary" ? (
             <RichMarkdown content={item.detail} />
           ) : (
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-5 text-muted-foreground">
+            <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">
               {item.detail}
             </pre>
           )}
@@ -126,21 +81,18 @@ function TraceStepCard({ item }: { item: AICollectTraceItem }) {
   );
 }
 
-export default function AIAssetCollectPage() {
+export default function CollectPage() {
   const router = useRouter();
-
   const [overview, setOverview] = React.useState<AssetsOverviewResponse | null>(null);
   const [companies, setCompanies] = React.useState<AssetCompanyItem[]>([]);
   const [jobs, setJobs] = React.useState<AssetCollectJobItem[]>([]);
   const [loadingJobs, setLoadingJobs] = React.useState(true);
   const [activeJobId, setActiveJobId] = React.useState<string | null>(null);
 
-  // Natural Language Prompt Studio State
   const [prompt, setPrompt] = React.useState("");
   const [companyId, setCompanyId] = React.useState("auto");
   const [preferredEngine, setPreferredEngine] = React.useState("auto");
   const [maxRounds, setMaxRounds] = React.useState(8);
-
   const [launching, setLaunching] = React.useState(false);
   const [convertingTask, setConvertingTask] = React.useState(false);
 
@@ -155,12 +107,8 @@ export default function AIAssetCollectPage() {
       setCompanies(comp.companies ?? []);
       const list = jRes.jobs ?? [];
       setJobs(list);
-      if (list.length > 0 && !activeJobId) {
-        setActiveJobId(list[0].id);
-      }
-    } catch {
-      // ignore transient polling error
-    } finally {
+      if (list.length > 0 && !activeJobId) setActiveJobId(list[0].id);
+    } catch {} finally {
       setLoadingJobs(false);
     }
   }, [activeJobId]);
@@ -173,17 +121,12 @@ export default function AIAssetCollectPage() {
 
   React.useEffect(() => {
     if (!anyRunning) return;
-    const timer = window.setInterval(() => {
-      void loadAll();
-    }, 1800);
+    const timer = window.setInterval(() => void loadAll(), 1800);
     return () => window.clearInterval(timer);
   }, [anyRunning, loadAll]);
 
   const handleLaunchAI = async () => {
-    if (!prompt.trim()) {
-      toast.error("请用自然语言描述你想收集的资产目标");
-      return;
-    }
+    if (!prompt.trim()) return;
     setLaunching(true);
     try {
       const res = await riddleApi.startAICollectJob({
@@ -192,23 +135,13 @@ export default function AIAssetCollectPage() {
         preferred_engine: preferredEngine === "auto" ? "" : preferredEngine,
         max_rounds: maxRounds,
       });
-      toast.success(`已启动 AI 资产收集任务：${res.job.name}`);
+      toast.success(`已启动收集任务：${res.job.name}`);
       setActiveJobId(res.job.id);
       await loadAll();
     } catch (err) {
-      toast.error(`启动 AI 资产收集失败：${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`启动失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setLaunching(false);
-    }
-  };
-
-  const handleStopJob = async (jobId: string) => {
-    try {
-      await riddleApi.stopAssetCollectJob(jobId);
-      toast.info("已发送停止信号");
-      await loadAll();
-    } catch (err) {
-      toast.error(`停止失败：${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -217,13 +150,13 @@ export default function AIAssetCollectPage() {
     try {
       const res = await riddleApi.createTaskFromAssets({
         company_id: targetCompanyId,
-        name: `[资产收集] ${label} 自动化挖掘`,
+        name: `[资产收集] ${label}`,
         start_immediately: true,
       });
-      toast.success(`已将 ${res.target_count} 个收集资产转为挖掘任务并启动`);
+      toast.success(`已将 ${res.target_count} 个资产转为任务并启动`);
       router.push(`/function/tasks/detail?id=${encodeURIComponent(res.task.id)}`);
     } catch (err) {
-      toast.error(`转换挖掘任务失败：${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`转换失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setConvertingTask(false);
     }
@@ -233,284 +166,199 @@ export default function AIAssetCollectPage() {
   const llmReady = overview?.llm_ready !== false;
 
   return (
-    <div className="flex flex-1 flex-col gap-5">
-      <HubTabs group="assets" />
-      <PageHeader
-        title="AI 自然语言资产收集"
-        description="用自然语言描述目标资产与侦察意图，AI 自主思考拆解范围，多轮编排证书透明度、测绘引擎、DNS 解析与 HTTP 指纹探测，并实时沉淀至双图资产中心。"
-        actions={
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" asChild>
-              <Link href="/function/assets">
-                <Network className="mr-1.5 size-3.5" />
-                双图资产中心 ({overview?.total_assets ?? 0})
+    <WorkspacePage
+      title="空间测绘"
+      description="用自然语言驱动六大测绘引擎、证书透明度与指纹探测，或使用规则批量种子采集。"
+      actions={
+        <>
+          {!llmReady ? (
+            <Button size="sm" variant="outline" className="border-amber-500/45 bg-amber-500/10 text-amber-700 text-xs dark:text-amber-300" asChild>
+              <Link href="/system/llm">
+                <Settings2 className="mr-1.5 size-3.5" /> 配置模型
               </Link>
             </Button>
-            <Button variant="outline" size="sm" onClick={() => void loadAll()}>
-              <RefreshCw className="mr-1.5 size-3.5" /> 刷新
-            </Button>
-          </div>
-        }
-      />
-
-      {!llmReady ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-700 dark:text-amber-300">
-          <span>当前尚未配置可用的大模型 API Key，配置完成后即可启用 AI 自然语言自主收集（或先使用下方「规则批量收集」）。</span>
-          <Button size="sm" variant="outline" className="h-7 text-xs" asChild>
-            <Link href="/system/llm">
-              <Settings2 className="mr-1 size-3.5" /> 前往配置模型
+          ) : null}
+          <Button variant="outline" size="sm" asChild>
+            <Link href="/function/assets">
+              <Network className="mr-1.5 size-3.5" /> 资产库 ({overview?.total_assets ?? 0})
             </Link>
           </Button>
-        </div>
-      ) : null}
-
+          <Button variant="outline" size="sm" onClick={() => void loadAll()}>
+            <RefreshCw className="mr-1.5 size-3.5" /> 刷新
+          </Button>
+        </>
+      }
+    >
       <Tabs defaultValue="ai" className="space-y-4">
-        <TabsList>
-          <TabsTrigger value="ai">
-            <Sparkles className="mr-1.5 size-3.5" />
-            AI 自然语言收集
-            {anyRunning ? (
-              <Badge variant="default" className="ml-1.5 h-4 px-1 text-[10px]">
-                运行中
-              </Badge>
-            ) : null}
+        <TabsList className="bg-muted/45 p-1">
+          <TabsTrigger value="ai" className="h-7 gap-1.5 px-3 text-xs">
+            <Sparkles className="size-3.5" /> AI 测绘收集
           </TabsTrigger>
-          <TabsTrigger value="manual">
-            <SlidersHorizontal className="mr-1.5 size-3.5" />
-            规则批量收集（手动种子）
+          <TabsTrigger value="manual" className="h-7 gap-1.5 px-3 text-xs">
+            <SlidersHorizontal className="size-3.5" /> 规则批量收集
           </TabsTrigger>
         </TabsList>
 
         <TabsContent value="ai" className="space-y-4">
-          {/* Natural Language Prompt Studio */}
-          <Card className="border-primary/20">
-            <CardHeader className="pb-3">
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Brain className="size-4 text-primary" /> 自然语言收集指令台
-              </CardTitle>
-              <CardDescription className="text-xs">
-                像对安全专家下达任务一样描述你要摸排的授权组织、域名、侧重业务系统或排除条件，AI 将自动制定测绘语法并调用工具执行。
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3.5">
-              <Textarea
-                rows={3}
-                className="text-sm leading-relaxed"
-                placeholder="例如：帮我收集 XX 大学（example.edu.cn）名下的全部子域名、IP C 段、存活 Web 系统及登录入口，优先识别教务/OA/统一认证，并自动建档归属到主体…"
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-              />
-
-              {/* Quick example chips */}
+          {/* Modern Prompt Composer */}
+          <div className="space-y-3 rounded-2xl border border-border/80 bg-card p-4 shadow-2xs">
+            <textarea
+              rows={2}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="描述要摸排的授权组织、域名或重点系统，AI 将自动生成测绘语法并执行探测…"
+              className="w-full resize-none bg-transparent text-sm leading-relaxed outline-none placeholder:text-muted-foreground/75"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] text-muted-foreground">示例指令：</span>
-                {EXAMPLE_PROMPTS.map((ex, idx) => (
+                {PRESETS.map((p) => (
                   <button
-                    key={idx}
+                    key={p.label}
                     type="button"
-                    onClick={() => setPrompt(ex)}
-                    className="max-w-full truncate rounded-full border bg-muted/30 px-2.5 py-1 text-[11px] text-muted-foreground hover:border-primary/40 hover:bg-primary/5 hover:text-foreground transition-colors"
+                    onClick={() => setPrompt(p.prompt)}
+                    className="rounded-full border border-border/75 bg-muted/30 px-2.5 py-0.5 text-[11px] text-muted-foreground hover:border-primary/40 hover:text-foreground"
                   >
-                    {ex.slice(0, 42)}…
+                    {p.label}
                   </button>
                 ))}
               </div>
-
-              {/* Options + Action buttons */}
-              <div className="flex flex-wrap items-end gap-3 pt-1">
-                <div className="space-y-1">
-                  <Label className="text-[11px] text-muted-foreground">归属主体</Label>
-                  <Select value={companyId} onValueChange={setCompanyId}>
-                    <SelectTrigger className="h-8 w-[180px] text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="auto">由 AI 自动识别并创建</SelectItem>
-                      {companies.map((c) => (
-                        <SelectItem key={c.id} value={c.id}>
-                          {c.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-1">
-                  <Label className="text-[11px] text-muted-foreground">优先测绘引擎</Label>
-                  <Select value={preferredEngine} onValueChange={setPreferredEngine}>
-                    <SelectTrigger className="h-8 w-[190px] text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="auto">AI 自动选用已配 Key 引擎</SelectItem>
-                      {(overview?.engines ?? []).map((e) => (
-                        <SelectItem key={e.name} value={e.name}>
-                          {e.display_name} ({e.key_set ? "已配 Key" : "未配置"})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-1">
-                  <Label className="text-[11px] text-muted-foreground">AI 最大推理轮次</Label>
-                  <Select value={String(maxRounds)} onValueChange={(v) => setMaxRounds(Number(v) || 8)}>
-                    <SelectTrigger className="h-8 w-[120px] text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="6">6 轮（快速）</SelectItem>
-                      <SelectItem value="8">8 轮（均衡）</SelectItem>
-                      <SelectItem value="10">10 轮（深度）</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="ml-auto flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={launching || !prompt.trim() || !llmReady}
-                    onClick={() => void handleLaunchAI()}
-                  >
-                    {launching ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <Sparkles className="mr-1.5 size-3.5" />}
-                    AI 自主思考并收集
-                  </Button>
-                </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Select value={companyId} onValueChange={setCompanyId}>
+                  <SelectTrigger className="h-7 w-[140px] bg-background text-[11px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">自动建档主体</SelectItem>
+                    {companies.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select value={preferredEngine} onValueChange={setPreferredEngine}>
+                  <SelectTrigger className="h-7 w-[140px] bg-background text-[11px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">自动选引擎</SelectItem>
+                    {(overview?.engines ?? []).map((e) => (
+                      <SelectItem key={e.name} value={e.name}>
+                        {e.display_name} ({e.key_set ? "就绪" : "未配"})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select value={String(maxRounds)} onValueChange={(v) => setMaxRounds(Number(v) || 8)}>
+                  <SelectTrigger className="h-7 w-[92px] bg-background text-[11px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="6">6 轮</SelectItem>
+                    <SelectItem value="8">8 轮</SelectItem>
+                    <SelectItem value="10">10 轮</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Button size="sm" className="h-7 gap-1.5 px-3 text-xs" disabled={launching || !prompt.trim() || !llmReady} onClick={() => void handleLaunchAI()}>
+                  {launching ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+                  开始收集
+                </Button>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </div>
 
-          {/* Split Live Execution Monitor */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            {/* Left: Job History */}
-            <Card className="lg:col-span-4">
-              <CardHeader className="pb-2.5">
-                <CardTitle className="text-sm">收集任务记录（{jobs.length}）</CardTitle>
-                <CardDescription className="text-xs">点击查看实时思考轨迹、工具结果与摸排报告</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-1.5 max-h-[540px] overflow-y-auto">
+          <SplitPane
+            className="min-h-[460px] lg:grid-cols-[300px_minmax(0,1fr)]"
+            left={
+              <div className="min-h-0 flex-1 divide-y divide-border/60 overflow-y-auto">
                 {loadingJobs ? (
-                  <div className="py-10 text-center text-xs text-muted-foreground">正在加载收集任务…</div>
+                  <div className="py-12 text-center text-xs text-muted-foreground">加载中…</div>
                 ) : jobs.length === 0 ? (
-                  <div className="py-10 text-center text-xs text-muted-foreground">
-                    暂无收集任务，请在上方输入自然语言指令发起首次 AI 资产收集。
+                  <div className="p-5">
+                    <EmptyCanvas icon={Radar} title="暂无收集记录" description="在上方输入指令发起首次空间测绘收集。" />
                   </div>
                 ) : (
-                  jobs.map((j) => {
-                    const active = activeJob?.id === j.id;
-                    return (
-                      <button
-                        key={j.id}
-                        type="button"
-                        onClick={() => setActiveJobId(j.id)}
-                        className={cn(
-                          "w-full rounded-lg border p-2.5 text-left transition-colors space-y-1",
-                          active ? "border-primary bg-primary/10" : "hover:bg-muted/40",
+                  jobs.map((j) => (
+                    <button
+                      key={j.id}
+                      type="button"
+                      onClick={() => setActiveJobId(j.id)}
+                      className={cn(
+                        "flex w-full flex-col gap-1 px-3.5 py-2.5 text-left transition-colors",
+                        activeJob?.id === j.id ? "bg-primary/8" : "hover:bg-muted/40",
+                      )}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        {j.status === "running" ? (
+                          <Loader2 className="size-3 shrink-0 animate-spin text-primary" />
+                        ) : (
+                          <CheckCircle2 className={cn("size-3 shrink-0", j.status === "failed" ? "text-destructive" : "text-emerald-500")} />
                         )}
-                      >
-                        <div className="flex items-center gap-1.5">
-                          {j.status === "running" ? (
-                            <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
-                          ) : j.status === "done" ? (
-                            <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
-                          ) : j.status === "failed" ? (
-                            <AlertCircle className="size-3.5 shrink-0 text-destructive" />
-                          ) : (
-                            <Radar className="size-3.5 shrink-0 text-muted-foreground" />
-                          )}
-                          <span className="min-w-0 flex-1 truncate font-medium text-xs">{j.name}</span>
-                          <Badge variant={j.mode === "ai" ? "default" : "secondary"} className="h-4 px-1 text-[10px]">
-                            {j.mode === "ai" ? "AI" : "规则"}
-                          </Badge>
-                        </div>
-                        {j.prompt ? (
-                          <p className="line-clamp-1 text-[11px] text-muted-foreground">{j.prompt}</p>
-                        ) : null}
-                        <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                          <span>{j.created_at?.slice(5, 19).replace("T", " ")}</span>
-                          <span className="font-mono text-foreground">+{j.stats?.total_upserted ?? 0} 资产</span>
-                        </div>
-                      </button>
-                    );
-                  })
-                )}
-              </CardContent>
-            </Card>
-
-            {/* Right: Active Job Live Trace & Summary */}
-            <Card className="lg:col-span-8">
-              <CardHeader className="pb-3">
-                {activeJob ? (
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <CardTitle className="text-base">{activeJob.name}</CardTitle>
-                        <Badge
-                          variant={
-                            activeJob.status === "running"
-                              ? "default"
-                              : activeJob.status === "failed"
-                                ? "destructive"
-                                : "secondary"
-                          }
-                        >
-                          {activeJob.status}
+                        <span className="min-w-0 flex-1 truncate font-medium text-xs">{j.name}</span>
+                        <Badge variant="outline" className="h-4 px-1 text-[9px]">
+                          {j.mode === "ai" ? "AI" : "规则"}
                         </Badge>
-                        {activeJob.company_name ? <Badge variant="outline">{activeJob.company_name}</Badge> : null}
-                        {(activeJob.stats?.input_tokens || activeJob.stats?.output_tokens) ? (
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                        <span>{j.created_at?.slice(5, 19).replace("T", " ")}</span>
+                        <span className="font-mono text-foreground">+{j.stats?.total_upserted ?? 0}</span>
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            }
+            right={
+              !activeJob ? (
+                <div className="flex flex-1 items-center justify-center p-10 text-xs text-muted-foreground">
+                  选择左侧任务查看思考轨迹、资产统计与摸排报告。
+                </div>
+              ) : (
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <div className="shrink-0 space-y-3 border-b border-border/70 bg-muted/10 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <h3 className="truncate font-semibold text-sm">{activeJob.name}</h3>
+                        <Badge variant="secondary" className="text-[10px]">{activeJob.status}</Badge>
+                        {activeJob.stats?.input_tokens || activeJob.stats?.output_tokens ? (
                           <Badge variant="outline" className="font-mono text-[10px]">
-                            Token {fmtTokens(activeJob.stats.input_tokens || 0)}↑ / {fmtTokens(activeJob.stats.output_tokens || 0)}↓
+                            {fmtTokens(activeJob.stats.input_tokens || 0)}↑ / {fmtTokens(activeJob.stats.output_tokens || 0)}↓
                           </Badge>
                         ) : null}
                       </div>
-                      {activeJob.prompt ? (
-                        <CardDescription className="text-xs break-words">
-                          指令：{activeJob.prompt}
-                        </CardDescription>
-                      ) : null}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {activeJob.status === "running" ? (
-                        <Button size="sm" variant="destructive" onClick={() => void handleStopJob(activeJob.id)}>
-                          <Square className="mr-1 size-3.5" /> 停止
+                      <div className="flex items-center gap-1.5">
+                        {activeJob.status === "running" ? (
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            className="h-7 text-xs"
+                            onClick={async () => {
+                              await riddleApi.stopAssetCollectJob(activeJob.id);
+                              await loadAll();
+                            }}
+                          >
+                            <Square className="mr-1 size-3" /> 停止
+                          </Button>
+                        ) : null}
+                        {activeJob.company_id ? (
+                          <Button
+                            size="sm"
+                            className="h-7 text-xs"
+                            disabled={convertingTask}
+                            onClick={() => void handleConvertCompanyToTask(activeJob.company_id!, activeJob.company_name || activeJob.name)}
+                          >
+                            <Rocket className="mr-1 size-3" /> 转评估任务
+                          </Button>
+                        ) : null}
+                        <Button size="sm" variant="outline" className="h-7 text-xs" asChild>
+                          <Link href="/function/assets">
+                            <Database className="mr-1 size-3" /> 资产
+                          </Link>
                         </Button>
-                      ) : null}
-                      {activeJob.company_id ? (
-                        <Button
-                          size="sm"
-                          variant="default"
-                          disabled={convertingTask}
-                          onClick={() => void handleConvertCompanyToTask(activeJob.company_id!, activeJob.company_name || activeJob.name)}
-                        >
-                          {convertingTask ? <Loader2 className="mr-1 size-3.5 animate-spin" /> : <Rocket className="mr-1 size-3.5" />}
-                          转挖掘任务
-                        </Button>
-                      ) : null}
-                      <Button size="sm" variant="outline" asChild>
-                        <Link href="/function/assets">
-                          <Database className="mr-1 size-3.5" /> 查看双图资产
-                        </Link>
-                      </Button>
+                      </div>
                     </div>
-                  </div>
-                ) : (
-                  <div>
-                    <CardTitle className="text-base">AI 收集实时监控</CardTitle>
-                    <CardDescription className="text-xs">选择左侧任务或发起新的自然语言资产收集</CardDescription>
-                  </div>
-                )}
-              </CardHeader>
 
-              <CardContent className="space-y-4">
-                {!activeJob ? (
-                  <div className="py-16 text-center text-xs text-muted-foreground">
-                    启动 AI 资产收集后，这里将实时呈现 AI 思考过程、工具调用结果、六类资产统计与最终摸排报告。
-                  </div>
-                ) : (
-                  <>
-                    {/* 7-category live scoreboard */}
-                    <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
+                    <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
                       {[
                         ["根域", activeJob.stats?.root_domain ?? 0],
                         ["子域", activeJob.stats?.subdomain ?? 0],
@@ -520,92 +368,63 @@ export default function AIAssetCollectPage() {
                         ["接口", activeJob.stats?.endpoint ?? 0],
                         ["探活", activeJob.stats?.probed ?? 0],
                       ].map(([label, val]) => (
-                        <div key={String(label)} className="rounded-lg border bg-muted/20 px-2 py-1.5 text-center">
+                        <div key={String(label)} className="rounded-lg border bg-background px-2 py-1 text-center">
                           <div className="text-[10px] text-muted-foreground">{label}</div>
-                          <div className="font-semibold text-sm tabular-nums">{val}</div>
+                          <div className="font-mono font-semibold text-xs tabular-nums">{val}</div>
                         </div>
                       ))}
                     </div>
+                  </div>
 
-                    {activeJob.error ? (
-                      <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                        执行错误：{activeJob.error}
-                      </div>
-                    ) : null}
-
-                    <Tabs defaultValue={activeJob.ai_summary ? "summary" : "trace"} key={`${activeJob.id}-${Boolean(activeJob.ai_summary)}`}>
-                      <TabsList>
-                        <TabsTrigger value="trace" className="text-xs">
-                          <Brain className="mr-1 size-3.5" />
-                          AI 思考与工具轨迹 ({activeJob.ai_trace?.length ?? 0})
-                        </TabsTrigger>
-                        <TabsTrigger value="summary" className="text-xs">
-                          <FileText className="mr-1 size-3.5" />
-                          AI 资产摸排报告
-                        </TabsTrigger>
-                        <TabsTrigger value="logs" className="text-xs">
-                          <Terminal className="mr-1 size-3.5" />
-                          时间日志 ({activeJob.logs?.length ?? 0})
-                        </TabsTrigger>
-                      </TabsList>
-
-                      <TabsContent value="trace" className="mt-3 space-y-2 max-h-[420px] overflow-y-auto pr-1">
+                  <Tabs defaultValue={activeJob.ai_summary ? "summary" : "trace"} key={activeJob.id} className="flex min-h-0 flex-1 flex-col">
+                    <TabsList className="h-9 w-full shrink-0 justify-start gap-1 rounded-none border-b border-border/60 bg-muted/20 px-4">
+                      <TabsTrigger value="trace" className="h-6 px-2.5 text-xs">
+                        执行轨迹 ({activeJob.ai_trace?.length ?? 0})
+                      </TabsTrigger>
+                      <TabsTrigger value="summary" className="h-6 px-2.5 text-xs">
+                        摸排报告
+                      </TabsTrigger>
+                      <TabsTrigger value="logs" className="h-6 px-2.5 text-xs">
+                        日志 ({activeJob.logs?.length ?? 0})
+                      </TabsTrigger>
+                    </TabsList>
+                    <div className="min-h-0 flex-1 overflow-y-auto p-4">
+                      <TabsContent value="trace" className="mt-0 space-y-2">
                         {(activeJob.ai_trace ?? []).length === 0 ? (
-                          <div className="py-8 text-center text-xs text-muted-foreground">
-                            该任务为规则收集模式，请切换到「时间日志」查看执行明细。
-                          </div>
+                          <div className="py-10 text-center text-xs text-muted-foreground">规则收集模式请查看「日志」标签</div>
                         ) : (
                           (activeJob.ai_trace ?? []).map((item, idx) => <TraceStepCard key={idx} item={item} />)
                         )}
-                        {activeJob.status === "running" ? (
-                          <div className="flex items-center gap-2 px-2 py-2 text-xs text-muted-foreground">
-                            <Loader2 className="size-3.5 animate-spin text-primary" />
-                            <span>AI 正在分析工具返回并执行下一轮收集…</span>
-                          </div>
-                        ) : null}
                       </TabsContent>
-
-                      <TabsContent value="summary" className="mt-3">
+                      <TabsContent value="summary" className="mt-0">
                         {activeJob.ai_summary ? (
-                          <div className="rounded-lg border bg-card p-4 max-h-[420px] overflow-y-auto">
-                            <RichMarkdown content={activeJob.ai_summary} />
-                          </div>
+                          <RichMarkdown content={activeJob.ai_summary} />
                         ) : (
-                          <div className="py-10 text-center text-xs text-muted-foreground">
-                            {activeJob.status === "running"
-                              ? "收集仍在进行中，完成后将自动生成 Markdown 摸排总结报告…"
-                              : "当前任务暂无 AI 总结报告。"}
-                          </div>
+                          <div className="py-10 text-center text-xs text-muted-foreground">暂无摸排总结报告</div>
                         )}
                       </TabsContent>
-
-                      <TabsContent value="logs" className="mt-3">
-                        <div className="max-h-[420px] space-y-1 overflow-y-auto rounded-lg border bg-muted/20 p-3 font-mono text-[11px]">
+                      <TabsContent value="logs" className="mt-0">
+                        <div className="space-y-1 rounded-xl border bg-muted/20 p-3 font-mono text-[11px]">
                           {(activeJob.logs ?? []).map((lg, idx) => (
                             <div key={idx} className="flex gap-2">
                               <span className="shrink-0 text-muted-foreground">{lg.ts?.slice(11, 19)}</span>
-                              <span className="break-words text-foreground">{lg.message}</span>
+                              <span className="break-words">{lg.message}</span>
                             </div>
                           ))}
                         </div>
                       </TabsContent>
-                    </Tabs>
-                  </>
-                )}
-              </CardContent>
-            </Card>
-          </div>
-        </TabsContent>
-
-        {/* Secondary Tab: Classic Deterministic Seed Collection */}
-        <TabsContent value="manual">
-          <AssetAutoCollectPanel
-            companies={companies}
-            overview={overview}
-            onAssetsUpdated={() => void loadAll()}
+                    </div>
+                  </Tabs>
+                </div>
+              )
+            }
           />
         </TabsContent>
+
+        <TabsContent value="manual">
+          <AssetAutoCollectPanel companies={companies} overview={overview} onAssetsUpdated={() => void loadAll()} />
+        </TabsContent>
       </Tabs>
-    </div>
+    </WorkspacePage>
   );
 }
