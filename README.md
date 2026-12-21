@@ -1,127 +1,190 @@
 <div align="center">
 
 <p align="center">
-  <img src="assets/logo.png" alt="知蠹 Riddle Logo" width="128">
+  <img src="assets/logo.png" alt="知蠹 Riddle Logo" width="120">
 </p>
 
-# 知蠹 Riddle
+# 知蠹 Riddle 1.0
 
-**AI 自主安全渗透与漏洞挖掘平台 · 六角色多 Agent 协同 · 融合治理护栏 · AI 初审 + 人工复审闭环**
+**Super-Agent × 无角色自治蜂群（Swarm） · 持续自进化安全评估与漏洞挖掘平台**
 
 [![License](https://img.shields.io/badge/License-CC%20BY--NC%204.0-blue)](LICENSE)
-![Python](https://img.shields.io/badge/Python-3.12-3776AB)
+![Python](https://img.shields.io/badge/Python-3.12+-3776AB)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688)
 ![Next.js](https://img.shields.io/badge/Next.js-16-000000)
 ![React](https://img.shields.io/badge/React-19-61DAFB)
+![MCP](https://img.shields.io/badge/MCP-2024--11-6E56CF)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED)
 
 </div>
 
 ---
 
-## 项目定位
+## 项目定位与设计哲学
 
-传统自动化扫描器面临两大痛点：**海量低价值误报**（仅依赖特征匹配，人工排查成本高）与**业务逻辑盲区**（无法理解认证流程、状态机、权限边界与多步利用链）。
+传统扫描器困于**海量误报**与**业务逻辑盲区**；早期多智能体安全框架则困于**预设角色僵化、工具过载、人工填表繁琐、知识只增不汰**。
 
-**知蠹 Riddle** 将大语言模型与真实安全工具链结合，构建了一套面向授权安全测试与 SRC 场景的**自主探索—实证验证—智能治理—报告交付**闭环平台：
+**知蠹 Riddle 1.0** 彻底重构为 **「单一全局策略 × 无角色同质蜂群 × 全自动持续进化」** 架构，践行一条极简原则：
 
-- **自主决策与真实取证**：Worker Agent 自动完成页面/JS/API 侦察、构造业务测试向量并驱动真实工具发包验证，拒绝「纸面猜洞」。
-- **AI 极理性初审 + 融合门禁**：内置 Reviewer 独立复现与 L1–L4 机械凭据评估，自动拦截误报、重复线索与半成品，并可附带定向指令自动打回深挖。
-- **人机协同与持续进化**：安全研究员只需聚焦最终复审裁决、运行中实时下发人工指令与定向深挖；过审漏洞自动触发指纹通杀扩面、情报反馈与高危知识蒸馏，让平台越挖越准。
+> **人类只提供目标、红线与 Key / 凭据；其余的规划拆解、并发裂变、盲测复核、模型分层、工具锻造、知识蒸馏与经验淘汰，全部交由智能体闭环自治完成。**
+
+* **零角色自治（Role-Free Swarm）**：废除固定岗位分工（`planner / worker / reviewer / judge` 脑裂），全平台统一使用 `GlobalEnginePolicy` 与短周期同质工蜂（`SwarmBee`），共享 12 个正交原子原语与可修订证据图，按预算与信息素自主协同。
+* **零模拟真取证**：默认容器隔离沙箱（`ContainerSandbox`）+ `IdentityBroker` 零明文凭据代注 + 异源空白上下文盲测复核，拒绝「纸面猜洞」。
+* **零人工持续进化**：每张工单结束自动触发**正向技法 / 负向避坑 / WAF 绕过**三极蒸馏、奖惩结算、达尔文低效淘汰与跨目标自动晋升标准 `SkillPackage`。
+* **零繁琐表单**：支持自然语言、Burp 原始 HTTP 请求、`Copy as cURL`、`fetch(...)` 与 `mcpServers` JSON **直接粘贴解析注入**，不再需要人工逐格填参数。
 
 ---
 
-## 核心工作流与六角色协同架构
+## 架构代际跃升：相比旧版的 10 大核心强化
+
+| 维度 | 旧版多角色流水线 | Riddle 1.0（Super-Agent × 自进化蜂群） |
+| :--- | :--- | :--- |
+| **编排范式** | 硬编码 6–8 个固定角色表，人设僵化、配置脑裂 | **无角色同质蜂群（Swarm）** + 单一 `GlobalEnginePolicy` 实时驱动，信息素协同与预算防爆裂变（`FissionGuard`） |
+| **工具与武器库** | 80+ 冗余工具平铺，需人工编写 JSON/模板工具 | **12 个正交原子原语**（含实时调用统计/启停/描述覆写）+ **Autonomous Tool-Forge**（AST 安全审计 + 沙箱试跑自验证，自动造具入库复用） |
+| **凭据与交互** | 多角色开关 + 8 格手动填表（角色名/协议/账密/URL/TOTP） | **全格式智能直贴**：自然语言多账号、Burp Raw HTTP、cURL（bash/cmd）、fetch 混合粘贴，自动加密并**零明文热注入蜂群** |
+| **任务指挥** | 需选目标 URL + 9 维分类下拉 + 填标题与假设 | **AI 指挥台 (`/chat`)** + 任务内**一句话自然语言实时广播**，支持随时介入与并发调度 |
+| **持续进化与蒸馏** | 人工点击触发、正则拼死板 Markdown、只增不汰 | **全自动三层自进化引擎**：正向/负向避坑/WAF 绕过自动蒸馏、奖惩回写、低可靠自动淘汰（支持人工锁定）、离线防退化闸门、跨目标自动晋升 `SkillPackage` |
+| **漏洞情报复用** | CVE/KEV 拉取后仅静态展示，探针全靠手写死表 | **情报自动编译**：高危/KEV 情报自动编译为带前置指纹条件的经验记录与只读动态探针，直接接入 `verify_chain` |
+| **漏洞防误报** | 同一上下文自写自审，易受确认偏误误导 | **异源同伴盲测复核**（`verify_peer`）：空白上下文执行正例 PoC + 负对照校验 + 输出台账逐字回验 + L1–L4 机械证据门禁 |
+| **模型路由** | 人工维护 4 角色固定模型路由表 | **免调参能力分层池**：只需填 API Key，自动测绘延迟与能力并编入 `Fast / Standard / Deep / Vision` 四档；异常自动熔断，预算 ≥ 80% 自动降级 `Fast` 保底 |
+| **运行自愈** | 需人工盯守卡死 Worker、手动调整并发与登录态 | **环外 Watchdog 自省调优**：卡死/循环自动终止重派，按 WAF/空转/预算自动广播 `AdaptiveTuningSignal`，连续 `401` 自动裂变 `session_heal` 短周期恢复票据 |
+| **双向 MCP 与前端** | 单向客户端、无鉴权、旧式配置堆砌控制台 | **双向 MCP 中心**（对外 8 工具 + Bearer/Token 鉴权；对内 HTTP/SSE/stdio + SHA-256 防 Rug-Pull 篡改告警）+ 全新重构 **27 路由原生控制台** |
+
+---
+
+## 全景功能架构
 
 ```mermaid
 flowchart TD
-    subgraph IN["🎯 资产入口与任务定义"]
+    subgraph IN["入口与零表单接入"]
         direction LR
-        E1["6 大空间测绘引擎<br/>FOFA · Quake · Hunter · ZoomEye · Shodan · Censys"]
-        E2["手动目标清单<br/>域名 / IP / URL + 批量凭据"]
-        E3["单站深度协作<br/>多路线共享黑板"]
+        U1["统一新建任务 / 6 大空间测绘<br/>FOFA · Quake · Hunter · ZoomEye · Shodan · Censys"]
+        U2["智能凭据直贴<br/>自然语言 · Raw HTTP · cURL · fetch"]
+        U3["AI 指挥台 /chat<br/>与双向 MCP 接入 (8 工具)"]
     end
 
-    subgraph PIPE["⚙️ 多 Agent 协同流水线"]
+    subgraph CTRL["全局策略与零信任底座"]
+        direction LR
+        POL["GlobalEnginePolicy<br/>单一策略源 · 自治开关 · 预算红线"]
+        TIER["四档能力模型池<br/>Fast · Standard · Deep · Vision"]
+        VAULT["IdentityBroker & 加密保险库<br/>零明文凭据代注 · 防火墙"]
+    end
+
+    subgraph SWARM["无角色自治蜂群 (Swarm)"]
         direction TB
-        P["🧠 Planner 规划与调度<br/>预筛打分 · 智能节流 · GoalGate 目标闸门"]
-        W["⚔️ Worker 自主渗透集群<br/>真实工具链 · 技能速查注入 · 人工实时指令"]
-        J["⚖️ Judge 护栏与拦截<br/>八大类硬拦截 · deny/judge/ask 审批队列"]
-        R["🛡️ Reviewer AI 初审<br/>独立复现 · L1–L4 证据门禁 · 差异化评分"]
+        FR["SwarmFrontier 原子队列<br/>表面去重 · 动态评分 · Mandate 继承"]
+        BEE["同质工蜂 SwarmBee (8-20 轮)<br/>12 原子原语 + 自造工具 + DefaultSwarmExecutor"]
+        BD["SwarmBoard 信息素看板<br/>Capability · WafThrottle · Directive"]
+        WD["环外 Watchdog<br/>防卡死 · 防循环 · 自省调优 · 401 会话自愈"]
     end
 
-    subgraph LOOP["🔁 闭环深化与知识沉淀"]
+    subgraph VERIFY["可修订证据图与盲测复核"]
         direction LR
-        H["👤 人工复审与报告台<br/>在线修订 · 版本回滚 · AI 助手 · Word 公文导出"]
-        ESC["🔥 Escalate 危害扩大<br/>越权链延伸 · 定向深挖回炉"]
-        KS["⚡ Killsweep 指纹通杀<br/>同款资产扩面与批量验证"]
-        KB["📚 跨任务情报与知识库<br/>Curator 策展 · CVE/KEV 时间流 · 实战蒸馏"]
+        EG["EvidenceGraph<br/>版本化事实 · 冲突级联作废"]
+        PV["异源同伴盲测 (verify_peer)<br/>正例 PoC + 负对照校验"]
     end
 
-    E1 --> P
-    E2 --> P
-    E3 --> P
-    P --> W
-    W <--> J
-    W -->|提交漏洞线索| R
-    R -->|打回深挖| W
-    R -->|进入复审队列| H
-    H -->|定向深挖| ESC
-    ESC --> W
-    H -->|复审通过| KS
-    KS -->|衍生目标入队| W
-    H -.反馈与自动蒸馏.-> KB
-    KB -.情报与技能注入.-> W
+    subgraph EVO["持续进化与武器锻造闭环"]
+        direction LR
+        DIST["三极自动蒸馏<br/>正向技法 · 负向避坑 · WAF 绕过"]
+        MEM["条件向量经验库<br/>前置条件硬校验 · 奖惩结算 · 达尔文淘汰"]
+        PROM["Skill 自动晋升 & 防退化闸门<br/>auto-*/SKILL.md · CVE 情报编译"]
+        FORGE["Autonomous Tool-Forge<br/>AST 安全审计 · 沙箱试跑自注册"]
+    end
+
+    subgraph OUT["交付与复测"]
+        REP["SARIF 2.1.0 · Word 公文报告<br/>证据包 · 回归回放 · Attention Inbox"]
+    end
+
+    U1 --> FR
+    U2 --> VAULT
+    U3 --> FR
+    POL -.实时生效.-> BEE
+    TIER -.自动选型/降级.-> BEE
+    VAULT -.零明文代注.-> BEE
+    FR --> BEE
+    BEE <--> BD
+    WD -.巡检/调优/自愈.-> BEE
+    WD -.裂变 session_heal.-> FR
+    BEE --> EG
+    BEE -->|submit_candidate| PV
+    PV -->|实证通过| REP
+    PV -.自动蒸馏与奖惩.-> DIST
+    DIST --> MEM
+    MEM -->|跨目标高可靠| PROM
+    PROM -.自动注入技能索引.-> BEE
+    MEM -.自动召回与避坑.-> BEE
+    BEE -.sandbox_exec 锻造.-> FORGE
+    FORGE -.热挂载 custom_* 工具.-> BEE
 ```
 
 ---
 
-## 核心能力一览
+## 核心模块详解
 
-### 1. 自主挖掘与质量保障
-| 能力 | 说明 |
-|---|---|
-| **EduSRC / 企业 SRC 双模式** | 适配高校 IP/归属离线反查、教育网通杀优先与企业授权边界管控，支持独立评分与交付规范 |
-| **六大空间测绘引擎** | 原生接入 FOFA、Quake、Hunter、ZoomEye、Shodan、Censys，支持查询语法实时校验、模板填充与连通探活 |
-| **单站多路线协作** | 面向单站深挖自动拆分侦察盘点、认证越权、未授权/配置暴露、文件/上传、注入/RCE、业务逻辑等路线，通过共享黑板互通线索、自动错峰 |
-| **真实工具链 + 持久化终端** | 容器内置 `nmap`、`httpx`、`nuclei`、`sqlmap`、`whatweb` 及 20+ 专项安全工具；支持工作目录与环境持久化的受控终端执行 |
-| **硬骨头回捞与通杀闭环** | 跨任务聚合死磕失败（`dead`）与跳过（`skipped`）目标，支持一键唤醒回捞并注入最新沉淀情报；过审漏洞自动触发指纹通杀扩面 |
-| **登录态与凭据批量绑定** | 支持按 URL / 通配符批量粘贴 `Cookie`、`Authorization: Bearer`、`username:password`，实时解析并注入测试上下文 |
+### 1. 12 个正交原子原语（Swarm 原生工具面）
 
-### 2. 融合治理与交付层
-| 模块 | 说明 |
-|---|---|
-| **目标闸门（GoalGate）** | 按任务场景智能拆解可核验验收标准，诚实评估任务终态（`achieved` / `incomplete`） |
-| **证据硬闸门（L1–L4）** | 按机械凭据对漏洞证据做 L1–L4 分级与试算，支持强拦截开关与提示词纪律双模式 |
-| **范围硬守卫（ScopeGuard）** | 按 `own / source / foreign` 对资产写回做越界分类，支持授权根域与 CIDR 校验 |
-| **命令三层拦截与审批** | 结合任务级八大高危操作硬拦截（脱库、删数据、篡改、清缓存、改密、爆破、DoS、落马）与 `deny / judge / ask` 人工审批台账 |
-| **多角色分层模型路由** | 支持单端点多模型灾备池与多供应商加权熔断池，并可为 `Planner / Worker / Reviewer / Judge` 独立覆写模型 |
-| **情报与 CVE/KEV 时间流** | 跨任务共享凭证/指纹/端点/经验情报（带效用打分与 Intel Curator 清理），同步 NVD & CISA KEV 并支持语义版本区间反查 |
-| **实证流量与双图溯源** | 自动导入工作区 HTTP JSONL 流量，按 `baseline / proof / verification / supporting` 绑定漏洞证据链；旁路构建资产图 × 探索图与覆盖度 |
-| **复测闭环与公文级 Word 报告** | 支持报告正文在线编辑（`user_edits`）、审计版本历史一键回滚、AI 报告润色助手、HTTP 只读探活/手工复测登记，一键导出公文级 `.docx`、Markdown、HTML、JSON 与整任务报告包 |
+所有同质工蜂共享同一套正交原子原语，运行期自动叠加 `PromptInjectionFirewallMiddleware`、输出台账防幻觉校验与实时耗时/成功率统计；用户自定义工具与 AI 自造工具（`custom_*`）会自动挂载进蜂群注册表：
 
-### 2.5 纵深编排、证据闭环与专项能力（P0–P5 + v3.0 重构架构）
-| 模块 | 说明 |
-|---|---|
-| **v3.0 Zero-Trust 三平面架构** | 可插拔 `SandboxProvider`（OCI 容器强隔离 / 加固本地降级）+ 外置 `IdentityBroker` 零明文凭据代注 + 独立 `app/callback_service.py` 回调微服务 |
-| **v3.0 Durable 工作流与假设驱动微 Agent** | 持久化检查点与非阻塞 `awaiting_approval` 挂起恢复、`HypothesisTree` 战略家 + 短上下文 Prompt-Cache 稳定专家 + 无状态沙盒 `VerificationSpec` 硬验证 |
-| **v3.0 统一数据层与六大验证能力** | 收编 35+ 运行时表至统一 Alembic Schema（支持 SQLite & PostgreSQL）、`BlobStore`（本地 / S3）、`authz_matrix` / `concurrency_check` / `static_to_dynamic` / `browser_runtime` / `chain_analyzer` / `modern_protocols` |
-| **v3.0 统一 `/api/v1/*` 与 Tactical Obsidian 控制台** | 多主体 RBAC（`admin/operator/reviewer/auditor`）+ 不可篡改审计日志；全新 `obsidian-ops` 视觉体系、`⌘K` 命令面板与交互式 `@xyflow/react` 假设树与验证作战台（`/function/workflows`） |
-| **Planner × Worker 双轨编排** | `src_sweep` / `deep_pentest` / `hybrid` 三种轨道；纵深轨由 Planner 独立会话产出 `ExplorationIntent` 意图队列，按维度/优先级派发专项 Worker 并回写事实与反思 |
-| **Program Profile 硬护栏** | 任务级授权边界前请求生效：域名 allow/deny、测试时间窗、RPS 令牌桶、dry-run 只读、重定向复检与合规请求头，另支持子进程流量记录代理 |
-| **多角色凭据保险库** | 密码/Token/Cookie/TOTP 认证加密落库；提示词只出现角色与状态，模型经 `credential_id` 登录；连续 401/403 自动熔断，支持角色级凭据批量管理 |
-| **输出防幻觉与确定性复验** | 工具输出台账逐字回验 + 4 类确定性误报复核脚本，拦截纸面推理型漏洞；确定性回归 spec 自动生成/落库/回放，写方法需显式 `allow_write`（`reproduced / fixed / partial / error / not_replayable` 五态） |
-| **三层上下文预算与成本网关** | Planner/预算上下文 Index 3KB / Summary 12KB 分层 + 冷图压缩；任务级/意图级 token·USD·覆盖率预算网关与用量计价 |
-| **专项攻击面** | 小程序解包审计、APK 静态逆向（AXML/DEX）、固件/网络设备审计、源码白盒混合审计、API 契约枚举（OpenAPI/SourceMap）、JS 分析、14 类中间件协议只读核验、多模态截图检查、OOB 回连验证 |
-| **扩展与装配** | MCP 客户端（HTTP/SSE/stdio）、零代码自定义工具、技能包 CRUD/ZIP 导入与自定义 Agent 装配链（工具过滤/覆写/版本回滚）、24 项宿主工具链体检 |
-| **评测与交付闭环** | 内置 10 场景靶场评测（含诱饵负样本）+ A/B compare；流量正文入库与证据版本/stale 检测；任务级汇总 Word 报告（目标达成/漏洞清单/逐洞证据/流量与复测汇总）；任务 zip 归档导出导入 |
+| 原语 | 职责 |
+| :--- | :--- |
+| `http_client` | 单包 / 双角色越权差分（`diff`） / Barrier 并发竞态（`race`），支持零明文身份代注 |
+| `browser_runtime` | Playwright 交互渲染与 SPA XHR / Fetch / GraphQL / WebSocket 契约自动采集 |
+| `sandbox_exec` | 隔离沙箱执行 Shell / Python 验证与逆向脚本，支持 `forge_as_tool` 一键触发工具锻造 |
+| `oob_channel` | 带外 DNS / HTTP 探测令牌生成与异步回连断言 |
+| `code_analyzer` | Python AST + 可选 Semgrep 路由/鉴权/污点分析，并可直接派发动态验证 Ticket |
+| `asset_discover` | 统一资产侦察、DNS 解析与组件指纹识别 |
+| `evidence_graph` | 断言/修订带版本事实（冲突级联作废）并零明文注册 `Capability` 信息素 |
+| `memory_recall` | 前置条件硬核验的跨任务语义经验检索（正向技法 + 负向避坑） |
+| `ticket_control` | 受 `FissionGuard` 预算约束裂变子 Ticket、广播信息素或发布 WAF 限流避让信号 |
+| `submit_candidate` | 提交候选漏洞并自动派发异源空白同伴蜂执行盲测复核 |
+| `mcp_invoke` | 受注入与出站防火墙保护的外部 MCP 工具调用（直连 `call_mcp_tool_sync`） |
+| `task_control` | 读取任务 `Mandate` 授权边界与 `Attention Inbox` 态势 |
 
-### 3. 全新现代化控制台（Next.js 16 + Shadcn UI）
-控制台采用三分组 13 个核心模块设计，兼顾明暗主题与响应式布局：
+### 2. 全自动持续进化与蒸馏复用引擎
 
-- **作战中心**：`作战总览` · `挖掘任务`（含三段式新建/编辑任务向导与实时作战大屏、在跑 Worker 人工实时指令、单目标轨迹回放）· `漏洞与复审`（抽屉快审 + 完整报告编辑与 AI 助手页）· `目标与硬骨头`（硬骨头一键回捞联动启动 + 通杀候选）· `实证流量库` · `执行回放`
-- **知识与治理**：`情报与 CVE`（实战情报策展 + CVE 时间流 + 语义版本反查）· `技能与知识库`（蒸馏知识 CRUD + 技能速查卡）· `融合护栏与审批`（三大硬闸门热开关 + 命令/证据/范围试算台）
-- **系统与模型**：`模型与多角色路由` · `Agent 协同` · `运行日志`（全局异常诊断 + SSE 实时流）· `系统与引擎配置`（六大测绘引擎 + 融合九开关 + 工作目录清理 + SQLite 快照备份恢复 + 三权分立令牌）
+彻底打通旧版 `SkillPackage`、旧 `knowledge` 表与条件向量经验库（`knowledge_experiences`）：
+
+* **三极自动蒸馏**：工单结束自动脱敏（剥离域名、IP 与认证头）并沉淀 **正向技法**（盲测确认）、**负向避坑**（假阳性/软 404/蜜罐）、**WAF 绕过**（限流后成功恢复）。
+* **闭环奖惩与达尔文淘汰**：蜂群领票自动注入匹配经验并记录 ID，结束后按成败自动更新命中/失败计数与跨目标 host 集合；长期低可靠性且未人工锁定的条目自动归档淘汰。
+* **防退化闸门与自动晋升技能**：正向经验在跨目标多轮成功且可靠性达标后，先通过离线防退化检查（无凭证泄漏、不与高置信负向反例冲突），自动晋升为标准 `skills_packages/auto-<slug>/SKILL.md` 技能包。
+* **CVE/KEV 情报自动编译**：将高危 / CISA KEV 情报一键编译为条件校验经验与动态只读探针，自动合并进 `verify_chain` 实测链。
+* **双轨语义检索**：默认零依赖运行（本地哈希向量 + 词法重合混合打分），配置 `RIDDLE_EMBEDDING_MODEL` 后自动融合外部 Embedding。
+
+### 3. 自主武器锻造（Autonomous Tool-Forge）
+
+当蜂群在沙箱中写出可复用的签名器、协议解析器或核验脚本时，可通过 `Tool-Forge` 安全管线自动固化为全局工具：
+
+1. 检查 `GlobalEnginePolicy.auto_tool_forge_enabled` 策略开关；
+2. 严格 **Python AST 安全审计**（仅放行安全白名单模块，硬阻断 `subprocess`、`os.system`、`eval`、`exec`、`__import__`、`__subclasses__` 等危险调用）；
+3. 隔离低权限子进程带样例参数实测回放通过；
+4. 自动写入 `custom_tools`（标记 `origin='agent_forged'`）并记录 `evolution_events`，全蜂群立刻获得 `custom_<name>`。
+
+### 4. 免调参四档能力模型池 & 自省 Watchdog
+
+* **自动能力分层**：只需在 `/system/llm` 填入 API Key，引擎自动测绘延迟与连通性，将模型编入 `Fast` / `Standard` / `Deep` / `Vision` 四档；连续报错自动熔断切换；任务 Token 消耗 ≥ 80% 时非盲测任务自动降级 `Fast` 档保底完成。
+* **Watchdog 自省调优**：环外自动回收失联/死循环蜂群，按 WAF 告警频次、空转率与预算占比自动广播 `AdaptiveTuningSignal`；检测到连续 `401` 会话失效时自动裂变 `session_heal` 短周期恢复 Ticket。
+
+### 5. 零繁琐表单与自然语言直贴体验
+
+* **智能凭据直贴**（新建任务 & 任务详情保险库）：直接混贴自然语言多账号、Burp 原始 HTTP 请求（含自定义认证头如 `X-Token` / `satoken` 与登录 JSON 体）、Chrome `Copy as cURL`（兼容 bash 与 cmd 续行）、`Copy as fetch`；一键 AES 加密入库并热注入运行中的蜂群。
+* **一句话实时指挥**：任务详情页直接输入自然语言指令广播给蜂群自行拆解，告别手选 9 维分类。
+* **MCP 与工具直贴**：直接粘贴 Claude / Cursor `mcpServers` JSON 批量挂载外部 MCP；直接粘贴 cURL 或 Raw HTTP 自动生成自定义工具。
+
+### 6. 双向 MCP 中心（IDE Agent 协同）
+
+* **对外暴露 MCP Server**（`/api/v1/mcp` 与 stdio，共 **8 个工具**）：`riddle_launch_mandate`、`riddle_swarm_status`、`riddle_attention_inbox`、`riddle_list_verified_findings`、`riddle_evidence_graph`、`riddle_approve_intercept`、`riddle_inject_directive`、`riddle_get_sarif`。设置 `RIDDLE_MCP_SERVER_TOKEN` 即可启用 Bearer / `X-Riddle-MCP-Token` 鉴权。
+* **挂载外部 MCP 服务**：支持 `HTTP / SSE / stdio` + 自定义 `Headers / Env / TLS`，内置 10 项预设模板与 **工具 Schema SHA-256 突变告警（防 Rug-Pull 投毒）**。
+
+### 7. 全原生现代化控制台（27 路由全重构）
+
+基于 Next.js 16 + React 19 + Shadcn UI 统一 `WorkspacePage` / `MetricStrip` / `SplitPane` 设计体系构建：
+
+* **作战主线**：`作战总览 (/dashboard)` · `AI 指挥台 (/chat)` · `挖掘任务 (/function/tasks)` · `任务作战室与蜂群图谱 (/function/tasks/detail)` · `自治工作流 (/function/workflows)` · `漏洞与盲测复审 (/function/findings)` · `资产与双图 (/function/assets)` · `空间测绘收集 (/function/collect)` · `实证流量库 (/function/traffic)` · `受控执行台 (/function/commands)`
+* **引擎与能力**：`全局自治策略 (/system/agents)` · `模型与四档能力池 (/system/llm)` · `自进化技能与经验库 (/system/skills)` · `原语与工具目录 (/system/tools)` · `双向 MCP 中心 (/system/mcp)`
+* **基础设施与治理**：`漏洞情报流 (/system/vulnintel)` · `带外回连 OOB (/system/oob)` · `出口代理池 (/system/proxies)` · `C2 实验台 (/system/c2)` · `Webshell 台账 (/system/webshell)` · `治理与配额 (/system/governance)` · `护栏与审批 (/system/intercept)` · `运行日志 (/system/logs)` · `系统设置 (/system/settings)`
+
+> 同时完整覆盖专项攻击面（Android `.apk` 逆向、微信小程序 `.wxapkg`、固件设备、白盒源码审计、OpenAPI / SourceMap 契约枚举）、EduSRC/企业双模式、Program Profile 硬护栏、TLS/CA MITM 解密抓包、SARIF 2.1.0 与公文级 Word 报告导出。
 
 ---
 
@@ -129,7 +192,7 @@ flowchart TD
 
 ### 方式一：Docker Compose 一键部署（推荐）
 
-准备一台安装 Docker 的 Linux / macOS / Windows 主机（建议 2C4G 起，磁盘 ≥ 20 GB）：
+建议环境：2C4G 起、磁盘 ≥ 20 GB。
 
 ```bash
 git clone https://github.com/moliyu1101/riddle.git
@@ -140,9 +203,9 @@ docker compose up -d --build
 docker compose logs -f riddle
 ```
 
-首次构建将编译 Next.js 静态前端并安装安全工具链，就绪后浏览器访问 `http://<服务器IP>:18800/`。
+访问 `http://<服务器IP>:18800/`。
 
-### 方式二：本地源码运行（前后端开发调试）
+### 方式二：本地源码运行
 
 环境要求：**Python 3.12+**、**Node.js 20+**。
 
@@ -154,98 +217,81 @@ pip install -r requirements.txt
 npm --prefix frontend ci
 npm --prefix frontend run build
 
-# 3. 配置环境变量并启动后端（同时托管 API 与前端页面）
+# 3. 启动主服务（同时托管 API 与前端静态页）
 cp .env.example .env
 python -m uvicorn app.main:app --host 127.0.0.1 --port 18800
 ```
 
-如需单独进行前端热更新开发，可在保持后端运行在 `18800` 端口的同时执行：
+如需横向扩展独立并发蜂群节点，可另起分布式 Worker Daemon：
+
+```bash
+python -m app.swarm.worker_daemon --concurrency 4 --poll-interval 2.0
+```
+
+前端热更新调试：
 
 ```bash
 npm --prefix frontend run dev
 ```
 
----
+### 方式三：接入 Claude Code / Cursor 等外部 IDE Agent（MCP）
 
-## 关键配置说明
-
-最少只需配置一个 **LLM API Key** 即可启动；所有密钥也可直接在控制台「系统与引擎配置 / 模型与多角色路由」中可视化配置（数据库配置优先级高于 `.env`，写入即热生效）。
-
-| 环境变量 | 说明 |
-|---|---|
-| `LLM_API_KEY` | **必填**，大模型 API Key（兼容 OpenAI / Anthropic 协议，支持 DeepSeek、Claude、GPT、Kimi、通义等） |
-| `LLM_BASE_URL` / `LLM_MODEL` / `LLM_PROTOCOL` | 模型端点与协议（默认 `deepseek-chat`，协议支持 `auto` / `openai_chat` / `anthropic_messages`） |
-| `FOFA_KEY` / `QUAKE_KEY` / `HUNTER_KEY` / `ZOOMEYE_KEY` / `SHODAN_KEY` / `CENSYS_KEY` | 可选，对应六大空间测绘引擎 API Key |
-| `RIDDLE_API_TOKEN` | 全权限访问令牌，**公网部署务必配置** |
-| `RIDDLE_READ_TOKEN` / `RIDDLE_OBSERVER_TOKEN` | 可选，分别对应只读审核角色与脱敏观摩角色令牌 |
-| `RIDDLE_HOST_PORT` | Docker 映射宿主机端口，默认 `18800` |
-| `RIDDLE_RESTORE_ON_STARTUP` | 设为 `1` 时，服务重启后自动续跑未完成的运行中任务 |
-| `RIDDLE_SUBPROCESS_PROXY` / `RIDDLE_SUBPROXY_MITM` | 子进程记录代理总开关与 HTTPS MITM 解密捕获开关（默认开启 MITM，自动生成/复用本地 CA 并注入子进程信任环境；`RIDDLE_SUBPROXY_MITM=0` 回退 CONNECT 隧道） |
-| `RIDDLE_TLS_DIR` | TLS 材料目录（本地 MITM CA / 叶证书 / 自签服务证书，默认数据库同级 `tls/`） |
-| `RIDDLE_HTTP_TLS_VERIFY` / `RIDDLE_HTTP_CA_BUNDLE` | 原生 HTTP 客户端 TLS 校验策略：`off`（默认，兼容自签目标）/ `strict`（校验证书，可用自定义 CA bundle） |
-| `RIDDLE_INTERCEPT_TIMEOUT_SECONDS` / `RIDDLE_INTERCEPT_TIMEOUT_ACTION` | 人工审批队列超时收口（默认 6 小时到期，动作 `deny` 拒绝 / `allow` 放行） |
-| `RIDDLE_OPSEC_IDENTITY` / `RIDDLE_OPSEC_UA` | OPSEC 命令身份统一开关与统一 UA 覆盖 |
-| `RIDDLE_HONEYGUARD_MODE` | Honeyguard 反制模式：`block`（默认拦截高危执行模式）/ `audit`（仅告警） |
-| `RIDDLE_EVIDENCE_DIR` | 不可变证据 blob 存储目录（默认数据库同级 `evidence_blobs/`） |
-| `RIDDLE_SCOPE_AUTO_APPROVE` | 范围自主扩面三档策略：`off` / `covered` / `all` |
-| `RIDDLE_EGRESS_GUARD` | 子进程出网守卫：`auto`（Program Profile 存在时代理不可用即 fail-closed）/ `1` 强制开启 / `0` 关闭 |
-| `RIDDLE_AUTONOMY_SWEEP_SECONDS` | 持续自治巡检周期（秒，默认 `120`；`0` 关闭）：失联意图回收 / 空闲自动收尾入队 / 过期租约与审批清理 / 临时失败目标重排 |
-
-> **登录与三权分立说明**
-> - 未配置任何令牌时，本地可直接免密进入控制台（默认全权限）。
-> - 配置 `RIDDLE_API_TOKEN` 或在控制台设置页启用令牌后，访问将自动跳转登录页，按输入令牌赋予 `full`（全权限）、`readonly`（只读）或 `observer`（脱敏观摩）权限。
-
----
-
-## TLS / CA 与 HTTPS MITM 抓包使用说明
-
-- **自动生成本地 CA**：首次启用子进程记录代理或访问 `GET /api/p2/tls/ca` 时，自动在 `RIDDLE_TLS_DIR`（默认数据库同级 `tls/`）生成 `ca.crt.pem` 与 `ca.key.pem`；子进程（curl / python / 扫描器）会自动注入 `SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE`、`CURL_CA_BUNDLE`、`NODE_EXTRA_CA_CERTS`、`GIT_SSL_CAINFO`。
-- **代理抓包流程**：`run_shell` / 后台作业在启用子进程代理或 Egress Guard 时注入 `HTTP_PROXY/HTTPS_PROXY` 指向本地记录代理；代理对 CONNECT 主机按需签发带 DNS/IP SAN 的短期叶证书并缓存 SSLContext，将 HTTPS 明文请求/响应写入 `fusion_traffic`（含被动敏感扫描与内容寻址 blob）。`RIDDLE_SUBPROXY_MITM=0` 时回退为 CONNECT 隧道（主机级守卫、不解密）。
-- **手动信任 CA**：从控制台「治理与配额 → TLS / CA」下载 `riddle-mitm-ca.pem`，或执行
-  ```bash
-  curl --cacert data/tls/ca.crt.pem -x http://127.0.0.1:<proxy_port> https://target.example.com/
-  ```
-- **轮换 CA**：`POST /api/p2/tls/ca/rotate` 需 `{"confirm": true}`；轮换后旧叶证书缓存清理，子进程需重新获取环境（重新启动任务或让代理注入新 CA）。
-- **自签服务证书**：`POST /api/p2/tls/self-signed`（`{"hostname": "riddle.example.com"}`）在 `tls/server/` 生成证书与私钥，供反向代理或内置 HTTPS 启动参数使用。
-- **浏览器抓包**：启用子进程代理 / Egress Guard 时，Playwright 经本地 MITM 代理出网并忽略自签证书，流量同样落入实证流量库。
-- **原生 HTTP 客户端校验**：`RIDDLE_HTTP_TLS_VERIFY=strict` 或 Program Profile `tls_verify=true` 可开启证书校验；`ca_bundle` / `RIDDLE_HTTP_CA_BUNDLE` 可指定自建 CA。
-
-### 新增管理与取证 API 清单
-
-| 模块 | 接口 |
-|---|---|
-| TLS / CA | `GET /api/p2/tls/ca` · `GET /api/p2/tls/ca.pem` · `POST /api/p2/tls/ca/rotate` · `POST /api/p2/tls/self-signed` |
-| 流量检索 | `GET /api/fusion/traffic/search?q=&task_id=&limit=`（FTS5 trigram，短词 LIKE 兜底） |
-| 审批复核 | `GET /api/fusion/intercept/review/{item_id}` · `GET /api/fusion/intercept/trace` · `POST /api/fusion/intercept/sweep` |
-| 监听租约 | `POST /api/p4/c2/listener/start`（支持 `ttl_seconds`）· `POST /api/p4/c2/listener/sweep` · `POST /api/p4/c2/listener/firewall-plan` |
-| 治理与资源 | `GET /api/p2/resource` · `GET /api/p2/traffic/idscan` · `GET /api/p2/evidence/blob/{sha256}` · `GET|POST|DELETE /api/p2/llm/quotas`（支持 `profile`）· `GET /api/p2/llm/records?profile=` |
-| 情报流 | `GET /api/fusion/intel/recent?sort=risk|epss|cvss|recent&kev_only=&min_epss=` · `POST /api/fusion/intel/sync` · `POST /api/fusion/intel/match` |
-| 自动收尾与交付 | `POST /api/fusion/report/task/{task_id}/finalize` · `GET /api/fusion/report/task/{task_id}/evidence-pack` · `GET /api/fusion/report/task/{task_id}/src-drafts` |
-| C2 文件与隧道 | `POST /api/p4/c2/implants/{id}/files/push|pull` · `POST /api/p4/c2/files/chunks` · `GET /api/p4/c2/files/{transfer_id}` · `POST|GET /api/p4/c2/implants/{id}/forwards` · `POST /api/p4/c2/forwards/{id}/stop` · `POST /api/p4/c2/forwards/sweep` |
-| 内网审批执行 | `POST /api/p4/internal-recon/request` · `GET /api/p4/internal-recon/approvals` · `POST /api/p4/internal-recon/approvals/{id}/decide` · `POST /api/p4/internal-recon/approvals/{id}/execute` |
-| 自动选路与巡检 | `POST /api/p2/egress/auto-select` · `POST /api/p4/autonomy/sweep` · `GET /api/p4/tasks/{task_id}/autopilot`（含控制面阶段与待处理 effects） |
-
----
-
-## 运维、备份与安全防护
-
-```bash
-docker compose up -d --build    # 拉取更新后重新构建部署
-docker compose restart riddle   # 重启服务
-docker compose down             # 停止服务（数据保留在命名卷中）
-docker compose logs -f riddle   # 查看实时运行日志
+```json
+{
+  "mcpServers": {
+    "riddle-1.0": {
+      "url": "http://127.0.0.1:18800/api/v1/mcp",
+      "headers": {
+        "Authorization": "Bearer <你的 RIDDLE_MCP_SERVER_TOKEN>"
+      }
+    }
+  }
+}
 ```
 
-- **数据持久化与备份恢复**：Docker 卷 `riddle_data` 存储 SQLite 数据库与取证文件，`riddle_work` 存储 Worker 工作区。由于 SQLite 使用 WAL 模式，请勿直接拷贝 `.db` 文件，统一在控制台「系统与引擎配置 → 工作目录与备份恢复」中创建热快照或导出 `.tar.gz` 归档。
-- **内建安全边界**：容器以非 root 用户运行，内置 SSRF 出网守卫（封禁内网与云元数据地址）、可调阈值 WAF 中间件与任务级高危操作硬拦截。
+亦支持 stdio 模式运行：`python -m app.mcp_server.server`。
 
 ---
 
-## 技术栈
+## 核心 API 速查（`/api/v1/*`）
 
-- **后端**：Python 3.12 · FastAPI · SQLAlchemy (Async) · Alembic · SQLite (WAL) · python-docx
-- **前端**：Next.js 16 (Static Export) · React 19 · TypeScript · Tailwind CSS 4 · Shadcn UI · Lucide Icons
-- **模型与测绘**：OpenAI / Anthropic 双协议兼容（含 `RIDDLE_TOOL_COMPAT=prompt` 兜底与多端点熔断池）· 6 大空间测绘引擎 · 内置 `nmap / httpx / nuclei / sqlmap / whatweb`
+| 域 | 端点 |
+| :--- | :--- |
+| **全局引擎与原语** | `GET/PUT /api/v1/engine/policy` · `GET /api/v1/engine/primitives` · `PUT /api/v1/engine/primitives/{name}` |
+| **模型分层池** | `GET /api/v1/engine/model-tiers` · `POST /api/v1/engine/model-tiers/probe` |
+| **自主工具锻造** | `GET /api/v1/engine/tools/forged` · `POST /api/v1/engine/tools/forge` |
+| **自进化记忆与蒸馏** | `GET /api/v1/evolution/overview` · `GET /api/v1/evolution/experiences` · `POST /api/v1/evolution/recall` · `POST /api/v1/evolution/experiences/{id}/lock` · `POST /api/v1/evolution/experiences/{id}/promote` · `POST /api/v1/evolution/compile-intel` |
+| **智能凭据直贴注入** | `POST /api/tasks/parse-auth-batch` · `POST /api/tasks/{task_id}/credentials/import-smart` |
+| **Super-Agent & 蜂群** | `GET /api/v1/superagent/status` · `GET /api/v1/superagent/inbox` · `POST /api/v1/superagent/launch` · `GET /api/v1/swarm/overview` · `GET /api/v1/evidence/graph` |
+| **双向 MCP 与交付** | `POST /api/v1/mcp` · `GET /api/v1/mcp/tools` · `GET /api/v1/tasks/{task_id}/sarif` |
+| **治理与取证** | `GET/POST /api/p2/tls/ca` · `GET /api/fusion/traffic/search` · `POST /api/p4/autonomy/sweep` · `POST /api/fusion/report/task/{task_id}/finalize` |
+
+---
+
+## 关键环境变量
+
+| 环境变量 | 说明 |
+| :--- | :--- |
+| `LLM_API_KEY` | **必填**，大模型 API Key（兼容 OpenAI / Anthropic 双协议，也可直接在 `/system/llm` 可视化配置） |
+| `LLM_BASE_URL` / `LLM_MODEL` / `LLM_PROTOCOL` | 默认模型端点与协议（`auto` / `openai_chat` / `anthropic_messages`） |
+| `RIDDLE_MCP_SERVER_TOKEN` | 可选，对外 `/api/v1/mcp` 鉴权令牌（支持 Bearer 或 `X-Riddle-MCP-Token`） |
+| `RIDDLE_SWARM_CONCURRENCY` | 独立 `worker_daemon` 默认并发蜂数（默认 `4`） |
+| `RIDDLE_EMBEDDING_MODEL` / `RIDDLE_EMBEDDING_BASE_URL` / `RIDDLE_EMBEDDING_API_KEY` | 可选，配置后经验库自动融合外部真实向量检索；不配置时零依赖运行本地混合检索 |
+| `FOFA_KEY` / `QUAKE_KEY` / `HUNTER_KEY` / `ZOOMEYE_KEY` / `SHODAN_KEY` / `CENSYS_KEY` | 可选，六大空间测绘引擎 API Key |
+| `RIDDLE_API_TOKEN` / `RIDDLE_READ_TOKEN` / `RIDDLE_OBSERVER_TOKEN` | 控制台三权分立访问令牌（公网部署务必设置 `RIDDLE_API_TOKEN`） |
+| `RIDDLE_SUBPROCESS_PROXY` / `RIDDLE_SUBPROXY_MITM` / `RIDDLE_TLS_DIR` | 子进程记录代理与 HTTPS MITM 解密抓包开关及本地 CA 目录 |
+| `RIDDLE_EGRESS_GUARD` / `RIDDLE_SCOPE_AUTO_APPROVE` / `RIDDLE_HONEYGUARD_MODE` | 出网守卫、范围自动扩面与反制模式安全边界 |
+| `RIDDLE_HOST_PORT` | Docker 宿主机映射端口，默认 `18800` |
+
+> **TLS / CA 说明**：首次启用子进程代理或访问 `GET /api/p2/tls/ca` 时自动生成本地 MITM CA 并注入子进程信任环境，将 HTTPS 实证流量落盘 `fusion_traffic`；生产数据位于 Docker 卷 `riddle_data`（SQLite WAL 模式，请通过控制台热快照备份）。
+
+---
+
+## 技术栈与质量保障
+
+* **后端**：Python 3.12+ · FastAPI · SQLAlchemy (Async) · Alembic · SQLite (WAL) / PostgreSQL · httpx · Playwright · python-docx
+* **前端**：Next.js 16 (Static Export) · React 19 · TypeScript · Tailwind CSS 4 · Shadcn UI · Lucide Icons
+* **自动化验证**：1,380+ 项 `pytest` 单元测试与集成测试全覆盖（含策略统一、自进化蒸馏与晋升、AST 工具锻造、四档模型路由、智能凭据解析、双向 MCP 鉴权与 Watchdog 自愈）；前端 32 个静态页零 TS 错误构建通过。
 
 ---
 
@@ -254,14 +300,14 @@ docker compose logs -f riddle   # 查看实时运行日志
 **使用知蠹 Riddle 前，请完整阅读并同意以下条款：**
 
 1. **严格限定授权范围**：本平台仅面向获得明确书面授权的渗透测试、安全评估、SRC 众测及学术研究场景。严禁对任何未授权目标实施扫描或测试，因违规使用产生的一切法律责任由使用者自行承担。
-2. **技术与自动化风险**：大模型驱动的自主工具调用具有一定不确定性。尽管系统内置了高危操作硬拦截、范围守卫与 SSRF 防护，仍无法对极端场景提供 100% 绝对担保，请务必在充分评估测试边界后使用。
+2. **技术与自动化风险**：大模型驱动的自主工具调用具有一定不确定性。尽管系统内置了高危操作硬拦截、范围守卫、AST 安全审计与 SSRF 防护，仍无法对极端场景提供 100% 绝对担保，请务必在充分评估测试边界后使用。
 3. **开源许可**：本项目基于 **CC BY-NC 4.0** 协议发布，仅限学习研究与非商业用途，禁止任何商业化封装或恶意滥用。
 
 ---
 
 <div align="center">
 
-**Powered By moliyu1101** · 知蠹 Riddle
+**Powered By moliyu1101** · 知蠹 Riddle 1.0
 
 *仅供授权安全测试与研究 · 请遵守当地法律法规*
 
