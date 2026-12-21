@@ -506,6 +506,32 @@ class ToolExecutor:
         self._shell_history.append(command)
         repeat = self._shell_history.count(command)
 
+        # Riddle 1.0: Route shell commands through ContainerSandbox when Docker sandbox mode is enabled.
+        try:
+            _sbx_mode = (os.environ.get("RIDDLE_SANDBOX_MODE") or "").strip().lower()
+            if _sbx_mode == "container":
+                from app.sandbox import create_sandbox_provider
+
+                _provider = create_sandbox_provider(prefer_container=True)
+                if getattr(_provider, "backend_name", "") == "container":
+                    _sres = _provider.exec_command(command, timeout=timeout, cwd=str(self._shell_cwd))
+                    return {
+                        "ok": bool(_sres.exit_code == 0 and not _sres.timed_out),
+                        "exit_code": _sres.exit_code,
+                        "output": (_sres.stdout or "") + (_sres.stderr or ""),
+                        "timed_out": _sres.timed_out,
+                        "sandbox_backend": "container",
+                        "duration_ms": _sres.duration_ms,
+                    }
+        except Exception as _sbx_exc:
+            if (os.environ.get("RIDDLE_SANDBOX_STRICT") or "").strip() == "1":
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "sandbox_error": True,
+                    "error": f"ContainerSandbox 严格模式执行失败：{type(_sbx_exc).__name__}: {_sbx_exc}",
+                }
+
         start = time.time()
         proc: subprocess.Popen | None = None
         timed_out = False
