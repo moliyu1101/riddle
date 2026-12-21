@@ -29,7 +29,7 @@ export function WorkspacePage({
   fullBleed = false,
 }: WorkspacePageProps) {
   return (
-    <div className={cn("riddle-fade flex min-h-0 flex-1 flex-col", fullBleed ? "h-full" : "gap-5 p-4 md:p-6", className)}>
+    <div className={cn("riddle-fade flex min-h-0 flex-1 flex-col", fullBleed ? "h-full" : "gap-5", className)}>
       <header
         className={cn(
           "flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between",

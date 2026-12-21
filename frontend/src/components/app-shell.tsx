@@ -273,6 +273,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const activeHub = HUB_SUBNAV.find((h) => h.prefixes.some((p) => isActivePrefix(pathname, p))) ?? null;
   const isDetailPage = pathname.startsWith("/function/tasks/detail") || pathname.startsWith("/function/findings/detail");
+  const isEdgeToEdge = pathname === "/chat" || isDetailPage;
   const sectionTitle = resolveCurrentSectionTitle(pathname);
 
   const renderRailLink = (item: RailItem) => {
@@ -507,7 +508,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </header>
         ) : null}
 
-        <main className="min-h-0 flex-1 overflow-y-auto">{children}</main>
+        <main className={cn("min-h-0 flex-1 overflow-y-auto", !isEdgeToEdge && "p-4 md:p-6")}>
+          {isEdgeToEdge ? children : <div className="riddle-fade mx-auto w-full max-w-[1680px]">{children}</div>}
+        </main>
       </div>
 
       {/* Global Quick AI Drawer (⌘I) */}
