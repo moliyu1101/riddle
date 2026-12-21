@@ -9,6 +9,7 @@
 3. 零 LLM Token 成本一键单条/批量重放，判定 `reproduced / fixed / partial / error`，并自动回写 `Finding.evidence["retests"]` 联动报告导出。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import difflib
 import hashlib
@@ -60,7 +61,7 @@ def ensure_regression_schema(db_path: str | Path | None = None) -> str:
         if target in _INITIALIZED_DBS:
             return target
         Path(target).parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(target, timeout=8.0)
+        conn = _gateway_connect(target, timeout=8.0)
         try:
             conn.executescript(
                 """
@@ -329,7 +330,7 @@ def extract_and_upsert_regression(
     now_iso = datetime.now(timezone.utc).isoformat()
     reg_id = uuid.uuid4().hex[:16]
 
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         existing = conn.execute(
@@ -401,7 +402,7 @@ def sync_regressions_from_findings(
 ) -> dict[str, Any]:
     """扫描 `findings` 表，批量将尚未入库或已更新的漏洞生成确定性回归用例。"""
     target_db = ensure_regression_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn = _gateway_connect(target_db, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         tables = {
@@ -547,7 +548,7 @@ def replay_finding_regression(
     否则落 ``not_replayable``，避免误对真实目标重复触发写操作。
     """
     target_db = ensure_regression_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn = _gateway_connect(target_db, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(
@@ -624,7 +625,7 @@ def replay_finding_regression(
     history.append(record)
     history = history[-30:]
 
-    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn = _gateway_connect(target_db, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         conn.execute(
@@ -767,7 +768,7 @@ def list_finding_regressions(
     where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
     lim = max(1, min(int(limit or 100), 300))
 
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(

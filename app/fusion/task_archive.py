@@ -7,6 +7,7 @@
    （绝不覆盖或破坏线上在跑任务），在单个 SQLite 事务内原子恢复全部任务资产、漏洞、双图与回归数据。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import hashlib
 import io
@@ -51,7 +52,7 @@ def export_task_archive_zip(
     if not task_id:
         raise ValueError("task_id 不能为空")
     target_db = _resolve_db_path(db_path)
-    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn = _gateway_connect(target_db, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         tables = {
@@ -190,7 +191,7 @@ def import_task_archive_zip(
     finding_id_map: dict[str, str] = {}
     node_id_map: dict[str, str] = {}
 
-    conn = sqlite3.connect(target_db, timeout=10.0)
+    conn = _gateway_connect(target_db, timeout=10.0)
     conn.row_factory = sqlite3.Row
     try:
         tables = {
@@ -326,7 +327,7 @@ def _archives_dir(db_path: str | Path | None = None) -> Path:
 def ensure_task_archives_schema(db_path: str | Path | None = None) -> str:
     target_db = _resolve_db_path(db_path)
     Path(target_db).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn = _gateway_connect(target_db, timeout=8.0)
     try:
         conn.executescript(
             """
@@ -361,7 +362,7 @@ def archive_task_to_store(
 ) -> dict[str, Any]:
     """将指定任务打包落盘至服务端归档仓，可选将原任务从活跃任务列表移出（运行中任务禁止移出）。"""
     target_db = ensure_task_archives_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=10.0)
+    conn = _gateway_connect(target_db, timeout=10.0)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
@@ -388,7 +389,7 @@ def archive_task_to_store(
     now_iso = datetime.now(timezone.utc).isoformat()
     counts = manifest.get("counts") if isinstance(manifest.get("counts"), dict) else {}
 
-    conn = sqlite3.connect(target_db, timeout=10.0)
+    conn = _gateway_connect(target_db, timeout=10.0)
     conn.row_factory = sqlite3.Row
     try:
         conn.execute(
@@ -458,7 +459,7 @@ def archive_task_to_store(
 
 def list_stored_task_archives(*, db_path: str | Path | None = None) -> list[dict[str, Any]]:
     target_db = ensure_task_archives_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn = _gateway_connect(target_db, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute("SELECT * FROM task_archives ORDER BY created_at DESC LIMIT 300").fetchall()
@@ -491,7 +492,7 @@ def get_stored_task_archive_bytes(
     db_path: str | Path | None = None,
 ) -> tuple[str, bytes]:
     target_db = ensure_task_archives_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn = _gateway_connect(target_db, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute("SELECT * FROM task_archives WHERE id = ?", (archive_id,)).fetchone()
@@ -527,7 +528,7 @@ def delete_stored_task_archive(
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
     target_db = ensure_task_archives_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn = _gateway_connect(target_db, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute("SELECT * FROM task_archives WHERE id = ?", (archive_id,)).fetchone()

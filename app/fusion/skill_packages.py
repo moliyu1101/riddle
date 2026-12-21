@@ -13,6 +13,7 @@
    同时自动记录命中次数、最近调用时间及未命中缺失技能告警（`missing_skills`）。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import io
 import json
@@ -219,7 +220,7 @@ def _ensure_usage_table(db_path: str | Path | None = None) -> str:
         if target_db in _INIT_DBS:
             return target_db
         Path(target_db).parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(target_db, timeout=6.0)
+        conn = _gateway_connect(target_db, timeout=6.0)
         try:
             conn.executescript(
                 """
@@ -348,7 +349,7 @@ def _resolve_safe_pkg_path(root: Path, skill_name: str, rel_path: str = "") -> t
 
 def _collect_usage_stats(db_path: str | Path | None = None) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
     target_db = _ensure_usage_table(db_path)
-    conn = sqlite3.connect(target_db, timeout=5.0)
+    conn = _gateway_connect(target_db, timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         hit_rows = conn.execute(
@@ -394,7 +395,7 @@ def record_skill_usage(
 ) -> None:
     target_db = _ensure_usage_table(db_path)
     now_iso = datetime.now(timezone.utc).isoformat()
-    conn = sqlite3.connect(target_db, timeout=5.0)
+    conn = _gateway_connect(target_db, timeout=5.0)
     try:
         conn.execute(
             """
@@ -503,7 +504,7 @@ def get_skill_package_detail(
     entries = _scan_pkg_entries(pkg_dir)
 
     target_db = _ensure_usage_table(db_path)
-    conn = sqlite3.connect(target_db, timeout=5.0)
+    conn = _gateway_connect(target_db, timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         recent_calls = [

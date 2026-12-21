@@ -47,7 +47,7 @@ def test_vault_authenticated_crypto_totp_and_circuit_breaker(monkeypatch):
         "totp_secret": "JBSWY3DPEHPK3PXP",
     }
     ciphertext = encrypt_secret_payload(raw_secret)
-    assert ciphertext.startswith("v1:")
+    assert ciphertext.startswith("v2:")
     assert "Sup3rS3cret!Password" not in ciphertext
     assert decrypt_secret_payload(ciphertext) == raw_secret
 

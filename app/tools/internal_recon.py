@@ -5,6 +5,7 @@
 - 输出包含每一步的证据标准与停止条件，便于智能体自主推进。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 from typing import Any
 
@@ -241,7 +242,7 @@ def _approval_conn(db_path: str | None = None):
     if not path:
         return None
     try:
-        conn = _sqlite3.connect(path, timeout=6.0)
+        conn = _gateway_connect(path, timeout=6.0)
         conn.row_factory = _sqlite3.Row
         conn.executescript(_APPROVAL_SCHEMA)
         return conn
@@ -495,7 +496,7 @@ def execute_internal_recon(
     path = _recon_db_path(db_path)
     if tid and path and _Path(path).exists():
         try:
-            conn = _sqlite3.connect(path, timeout=5.0)
+            conn = _gateway_connect(path, timeout=5.0)
             conn.row_factory = _sqlite3.Row
             try:
                 row = conn.execute("SELECT program_profile FROM tasks WHERE id = ?", (tid,)).fetchone()

@@ -9,6 +9,7 @@
 3. `list_task_templates` / `upsert_task_template` / `delete_task_template`：内置实用预设与用户自定义任务模板持久化。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import json
 import re
@@ -148,7 +149,7 @@ def _sanitize_filename(raw: str) -> str:
 def ensure_task_templates_schema(db_path: str | Path | None = None) -> str:
     target_db = _resolve_db_path(db_path)
     Path(target_db).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn = _gateway_connect(target_db, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         conn.executescript(
@@ -171,7 +172,7 @@ def ensure_task_templates_schema(db_path: str | Path | None = None) -> str:
 
 def list_task_templates(*, db_path: str | Path | None = None) -> list[dict[str, Any]]:
     target_db = ensure_task_templates_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     custom: list[dict[str, Any]] = []
     try:
@@ -211,7 +212,7 @@ def upsert_task_template(
     now_iso = datetime.now(timezone.utc).isoformat()
 
     target_db = ensure_task_templates_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn = _gateway_connect(target_db, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         conn.execute(
@@ -244,7 +245,7 @@ def delete_task_template(template_id: str, *, db_path: str | Path | None = None)
     if str(template_id).startswith("tpl_builtin_"):
         raise ValueError("系统内置预设模板不可删除")
     target_db = ensure_task_templates_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     try:
         cur = conn.execute("DELETE FROM task_templates WHERE id = ?", (template_id,))
         conn.commit()
@@ -610,7 +611,7 @@ def bind_draft_to_task(
 ) -> dict[str, Any]:
     """在任务落库后，将草稿附件资产/意图、企业范围资产与前序任务目标一键绑定写入该任务。"""
     target_db = _resolve_db_path(db_path)
-    conn = sqlite3.connect(target_db, timeout=10.0)
+    conn = _gateway_connect(target_db, timeout=10.0)
     conn.row_factory = sqlite3.Row
     try:
         tables = {
@@ -641,7 +642,7 @@ def bind_draft_to_task(
     clean_stids = [str(x).strip() for x in (source_task_ids or []) if str(x).strip() and str(x).strip() != task_id]
 
     if clean_cids or clean_stids:
-        conn = sqlite3.connect(target_db, timeout=8.0)
+        conn = _gateway_connect(target_db, timeout=8.0)
         conn.row_factory = sqlite3.Row
         try:
             tables = {
@@ -794,7 +795,7 @@ def bind_draft_to_task(
 
     # 3. 回写挂载文件元数据（staged_files + pipeline_stage='init'）及新增 manual_targets
     if staged_file_refs or task_category in ("mobile_app", "miniprogram", "firmware_device") or len(merged_targets) > len(current_manual):
-        conn = sqlite3.connect(target_db, timeout=8.0)
+        conn = _gateway_connect(target_db, timeout=8.0)
         conn.row_factory = sqlite3.Row
         try:
             t_cols = {r["name"] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
@@ -872,7 +873,7 @@ def _seed_attachment_intent(
 ) -> int:
     host = normalize_host(target_url) or target_url[:120]
     now_iso = datetime.now(timezone.utc).isoformat()
-    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn = _gateway_connect(target_db, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         tables = {

@@ -6,6 +6,7 @@
 3. 支持配置并托管公网跳板机 SSH 反向隧道子进程（状态查询、一键启停、回环自检），解决内网/NAT 主机测试公网资产无法直接收包的问题。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import hashlib
 import json
@@ -77,7 +78,7 @@ def _ensure_oob_tables(conn: sqlite3.Connection) -> None:
 
 
 def get_oob_relay_settings(*, db_path: str | Path | None = None) -> dict[str, Any]:
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         _ensure_oob_tables(conn)
@@ -143,7 +144,7 @@ def save_oob_relay_settings(
     rem_port = max(1024, min(int(data.get("remote_bind_port") or cur["remote_bind_port"] or 18899), 65535))
     now_iso = datetime.now(timezone.utc).isoformat()
 
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     try:
         _ensure_oob_tables(conn)
         conn.execute(
@@ -240,7 +241,7 @@ def _raw_local_base_url() -> str:
 
 def default_oob_base_url(*, db_path: str | Path | None = None) -> str:
     try:
-        conn = sqlite3.connect(str(db_path or DB_PATH), timeout=3.0)
+        conn = _gateway_connect(str(db_path or DB_PATH), timeout=3.0)
         conn.row_factory = sqlite3.Row
         try:
             _ensure_oob_tables(conn)
@@ -276,7 +277,7 @@ def generate_oob_token(
     now_str = datetime.now(timezone.utc).isoformat()
     target_db = str(db_path or DB_PATH)
 
-    conn = sqlite3.connect(target_db, timeout=5.0)
+    conn = _gateway_connect(target_db, timeout=5.0)
     try:
         _ensure_oob_tables(conn)
         conn.execute(
@@ -327,7 +328,7 @@ def record_oob_interaction(
     proof_raw = f"{clean_tok}|{protocol}|{remote_ip}|{method}|{path}|{now_str}"
     proof_sha = hashlib.sha256(proof_raw.encode("utf-8")).hexdigest()
 
-    conn = sqlite3.connect(target_db, timeout=5.0)
+    conn = _gateway_connect(target_db, timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         _ensure_oob_tables(conn)
@@ -381,7 +382,7 @@ def check_oob_interactions(
     """查询指定 token 或整个任务的带外回连验证记录。"""
     target_db = str(db_path or DB_PATH)
     clean_tok = (token or "").strip()
-    conn = sqlite3.connect(target_db, timeout=5.0)
+    conn = _gateway_connect(target_db, timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         _ensure_oob_tables(conn)

@@ -4,6 +4,7 @@
 不自动创建任务、不自动审批策略，仅在既有任务与台账范围内做自愈与清理。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import asyncio
 import logging
@@ -76,7 +77,7 @@ def run_autonomy_sweep(db_path: str | None = None, *, now: datetime | None = Non
         result["errors"].append(f"intercept_sweep:{type(exc).__name__}")
 
     # 2) 对活跃/空闲任务做 Autopilot 总控评估（回收失联意图/看门狗/空闲自动收尾入队）
-    conn = sqlite3.connect(path, timeout=8.0)
+    conn = _gateway_connect(path, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}

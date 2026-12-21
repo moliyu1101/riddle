@@ -7,6 +7,7 @@
 - 三形态回连地址解析：direct（平台直连）/ ssh（复用 OOB 的 SSH 反向隧道中继）/ manual（已有手工转发）。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import base64
 import hashlib
@@ -73,7 +74,7 @@ def _conn(db_path: str | None = None):
     if not path:
         return None
     try:
-        conn = sqlite3.connect(path, timeout=5.0)
+        conn = _gateway_connect(path, timeout=5.0)
         conn.row_factory = sqlite3.Row
         conn.execute(_CREATE_SESSIONS_SQL)
         cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(c2_sessions)").fetchall()}

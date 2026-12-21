@@ -5,6 +5,7 @@
 - ``check_quota`` 在 LLMClient.chat 调每个端点前执行，超配额则跳过该端点（可故障转移到其它端点）。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import sqlite3
 import uuid
@@ -82,7 +83,7 @@ def _conn(db_path: str | None = None):
     if not path:
         return None
     try:
-        conn = sqlite3.connect(path, timeout=5.0)
+        conn = _gateway_connect(path, timeout=5.0)
         conn.row_factory = sqlite3.Row
         conn.executescript(_CREATE_SQL)
         _ensure_columns(conn)

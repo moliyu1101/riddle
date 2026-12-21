@@ -11,6 +11,7 @@
    在控制台保存前或保存后一键输入样例参数实测运行，即时返回状态、耗时与真实输出。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import json
 import os
@@ -56,7 +57,7 @@ def ensure_custom_tools_schema(db_path: str | Path | None = None) -> str:
         if target in _INITIALIZED_DBS:
             return target
         Path(target).parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(target, timeout=8.0)
+        conn = _gateway_connect(target, timeout=8.0)
         try:
             conn.executescript(
                 """
@@ -155,7 +156,7 @@ def upsert_custom_tool(
     now_iso = datetime.now(timezone.utc).isoformat()
     tool_id = str(data.get("id") or "").strip() or uuid.uuid4().hex[:16]
 
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         conn.execute(
@@ -216,7 +217,7 @@ def _row_to_dto(row: sqlite3.Row) -> dict[str, Any]:
 
 def list_custom_tools(*, enabled_only: bool = False, db_path: str | Path | None = None) -> list[dict[str, Any]]:
     target_db = ensure_custom_tools_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         sql = "SELECT * FROM custom_tools WHERE enabled = 1 ORDER BY name ASC" if enabled_only else "SELECT * FROM custom_tools ORDER BY created_at DESC"
@@ -236,7 +237,7 @@ def delete_or_toggle_custom_tool(
     if key.startswith("custom_"):
         key = key[len("custom_") :]
     target_db = ensure_custom_tools_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute("SELECT * FROM custom_tools WHERE id = ? OR name = ?", (key, key)).fetchone()
@@ -290,7 +291,7 @@ def list_builtin_tool_Editable_names() -> list[str]:
 
 def get_builtin_tool_overrides_map(*, db_path: str | Path | None = None) -> dict[str, dict[str, Any]]:
     target_db = ensure_custom_tools_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=5.0)
+    conn = _gateway_connect(target_db, timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute("SELECT * FROM builtin_tool_overrides").fetchall()
@@ -325,7 +326,7 @@ def save_builtin_tool_override(
     if clean_name in ("submit_finding", "finish") and enabled is False:
         raise ValueError(f"核心收敛工具 `{clean_name}` 不可全局停用")
     target_db = ensure_custom_tools_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=5.0)
+    conn = _gateway_connect(target_db, timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         if reset:
@@ -660,7 +661,7 @@ def execute_custom_tool_sync(
     args = dict(arguments or {})
 
     target_db = ensure_custom_tools_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute("SELECT * FROM custom_tools WHERE name = ? OR id = ? LIMIT 1", (clean_name, clean_name)).fetchone()

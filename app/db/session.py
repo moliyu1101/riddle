@@ -11,25 +11,27 @@ from typing import AsyncGenerator
 from sqlalchemy import event, inspect
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.db import extra_models  # noqa: F401  (registers consolidated v3 tables on Base.metadata)
+from app.db.gateway import is_sqlite_url, resolve_database_url
 from app.db.models import Base
 
 logger = logging.getLogger(__name__)
 
 DB_PATH = os.environ.get("DB_PATH", str(Path(__file__).resolve().parent.parent.parent / "data" / "riddle.db"))
-Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
+DATABASE_URL = resolve_database_url()
+IS_SQLITE = is_sqlite_url(DATABASE_URL)
 
-DATABASE_URL = f"sqlite+aiosqlite:///{DB_PATH}"
+if IS_SQLITE:
+    Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
 
-engine = create_async_engine(
-    DATABASE_URL, echo=False, future=True,
-    # SQLite 是单写者：连接池越大，并发写竞争越激烈（busy_timeout 等锁的连接越多）。
-    # WAL 下读并发不吃写锁，20 条峰值足够覆盖多 worker 心跳/落库 + reviewer/killsweep
-    # + API/WS 的读场景；高频小写入已改为 trace 缓冲批量刷盘（TaskRunner._flush_trace_buffer），
-    # 写入次数大幅下降后无需用大池硬扛。
-    pool_size=8,
-    max_overflow=12,
-    pool_timeout=60,
-)
+_engine_kwargs: dict = {
+    "echo": False,
+    "future": True,
+    "pool_size": 8,
+    "max_overflow": 12,
+    "pool_timeout": 60,
+}
+engine = create_async_engine(DATABASE_URL, **_engine_kwargs)
 SessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
 # 每条物理连接建立时统一设置 PRAGMA（init_db 的一次性 PRAGMA 只作用于建库那条连接，
@@ -47,7 +49,6 @@ _CONNECT_PRAGMAS = (
 )
 
 
-@event.listens_for(engine.sync_engine, "connect")
 def _set_sqlite_pragma(dbapi_connection, _connection_record):
     cursor = dbapi_connection.cursor()
     try:
@@ -55,6 +56,10 @@ def _set_sqlite_pragma(dbapi_connection, _connection_record):
             cursor.execute(pragma)
     finally:
         cursor.close()
+
+
+if IS_SQLITE:
+    event.listen(engine.sync_engine, "connect", _set_sqlite_pragma)
 
 
 # 轻量自动迁移：新增列时无需删库（demo 友好）
@@ -198,30 +203,24 @@ _NULLABLE_COLUMN_MIGRATIONS = [
 
 async def init_db() -> None:
     async with engine.begin() as conn:
-        # SQLite 并发：开启 WAL，提升 24x7 读写并发能力
-        await conn.exec_driver_sql("PRAGMA journal_mode=WAL;")
+        if IS_SQLITE:
+            await conn.exec_driver_sql("PRAGMA journal_mode=WAL;")
         await conn.run_sync(Base.metadata.create_all)
-        await _auto_migrate(conn)
-    # 列改可空需重建表，且 SQLite 的 DROP TABLE 在有子表外键引用时会失败
-    # （如 reviews 引用 findings.id），而 PRAGMA foreign_keys 在事务内是 no-op，
-    # 因此放到事务外、关闭外键约束的独立连接上执行。
-    await _migrate_nullable_columns()
-    # 索引必须在表重建之后补建（重建会连带删除原表索引）
-    async with engine.begin() as conn:
-        await _ensure_unique_indexes(conn)
-        await _ensure_secondary_indexes(conn)
+        if IS_SQLITE:
+            await _auto_migrate(conn)
+    if IS_SQLITE:
+        # 列改可空需重建表，且 SQLite 的 DROP TABLE 在有子表外键引用时会失败
+        await _migrate_nullable_columns()
+        # 索引必须在表重建之后补建（重建会连带删除原表索引）
+        async with engine.begin() as conn:
+            await _ensure_unique_indexes(conn)
+            await _ensure_secondary_indexes(conn)
     # alembic 对齐：历史迁移完成后 stamp 到基线；此后 schema 变更走 migrations/versions
     await asyncio.to_thread(_alembic_align)
 
 
 def _alembic_align() -> None:
-    """alembic 版本对齐（同步操作，由 init_db 在线程里跑）。
-
-    - 库里无 alembic_version 表（存量老库 / 全新建库）：schema 已由上方
-      create_all + 历史幂等迁移就绪，stamp 到 head 即可，零数据风险；
-    - 已有 version 表：执行增量 upgrade head。
-    之后 schema 变更一律写 migrations/versions/ 新 revision，_MIGRATIONS 冻结为历史。
-    """
+    """alembic 版本对齐（同步操作，由 init_db 在线程里跑）。"""
     from alembic import command
     from alembic.config import Config
 
@@ -230,10 +229,14 @@ def _alembic_align() -> None:
         logger.warning("alembic.ini 不存在，跳过迁移对齐（异常部署形态）")
         return
     cfg = Config(str(ini))
-    # 独立同步引擎只做一次存在性检查（async 引擎的 sync 镜像池不能混用；
-    # alembic upgrade 自身在 env.py 里建同步引擎，互不干扰）
     from sqlalchemy import create_engine
-    sync_engine = create_engine(f"sqlite:///{DB_PATH}")
+
+    sync_url = (
+        f"sqlite:///{DB_PATH}"
+        if IS_SQLITE
+        else DATABASE_URL.replace("+asyncpg", "").replace("+aiosqlite", "")
+    )
+    sync_engine = create_engine(sync_url)
     try:
         has_version = inspect(sync_engine).has_table("alembic_version")
     finally:

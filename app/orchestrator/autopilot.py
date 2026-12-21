@@ -8,6 +8,7 @@
    - `stagnant_streak >= hard_threshold (默认 6)`：判定当前攻击面进入低收益空转区，自动将队列中低优先级（`priority < 170`）的待跑意图置为 `paused` 止损（`idle_stop_converge`），高危跟进意图不受影响。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import hashlib
 import json
@@ -42,7 +43,7 @@ def compute_progress_snapshot(task_id: str, *, db_path: str | Path | None = None
             "progress_fingerprint": "empty",
         }
 
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         tables = {
@@ -159,7 +160,7 @@ def evaluate_autopilot_watchdog(
         action = "idle_stop_converge"
         if auto_apply and snap["open_intents"] > 0:
             target_db = _resolve_db_path(db_path)
-            conn = sqlite3.connect(target_db, timeout=6.0)
+            conn = _gateway_connect(target_db, timeout=6.0)
             try:
                 cur = conn.execute(
                     """
@@ -226,7 +227,7 @@ CREATE INDEX IF NOT EXISTS ix_autopilot_effects_due ON autopilot_effects(status,
 
 def _effects_conn(db_path: str | Path | None = None) -> sqlite3.Connection:
     path = _resolve_db_path(db_path)
-    conn = sqlite3.connect(path, timeout=6.0)
+    conn = _gateway_connect(path, timeout=6.0)
     conn.row_factory = sqlite3.Row
     conn.executescript(_EFFECTS_SCHEMA)
     return conn
@@ -457,7 +458,7 @@ def recover_stale_intents(
         return {"ok": True, "recovered": 0, "blocked": 0, "intent_ids": []}
     cur = now or datetime.now(timezone.utc)
     cutoff = cur - _timedelta(seconds=max(30, int(stale_seconds or 900)))
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
@@ -507,7 +508,7 @@ def controller_snapshot(task_id: str, *, db_path: str | Path | None = None) -> d
     target_db = _resolve_db_path(db_path)
     if not Path(target_db).exists():
         return out
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}

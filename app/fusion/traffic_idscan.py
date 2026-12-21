@@ -1,5 +1,6 @@
 """离线流量身份/敏感信息扫描（idscan）：对留痕/流量正文做脱敏聚合统计。"""
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import re
 import sqlite3
@@ -73,7 +74,7 @@ def scan_traffic_identities(db_path: str | Path | None = None, *, limit: int = 5
     if not target or not Path(target).exists():
         return {"ok": False, "error": "数据库不可用", "count": 0}
     try:
-        conn = sqlite3.connect(target, timeout=5.0)
+        conn = _gateway_connect(target, timeout=5.0)
         conn.row_factory = sqlite3.Row
         try:
             rows = conn.execute(

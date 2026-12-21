@@ -9,6 +9,7 @@
 5. 全链路装配透视图（Gate-Flow Chain Projection）：只读返回任意 Agent 最终进入 LLM 的完整分段结构、字符/Token 估算与隔离项。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import json
 import re
@@ -120,7 +121,7 @@ def ensure_agent_assembly_schema(db_path: str | Path | None = None) -> str:
         if target_db in _INIT_DBS:
             return target_db
         Path(target_db).parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(target_db, timeout=8.0)
+        conn = _gateway_connect(target_db, timeout=8.0)
         try:
             conn.executescript(
                 """
@@ -277,7 +278,7 @@ def _catalog_counts(db_path: str | Path | None = None) -> tuple[list[str], list[
 def list_agent_profiles(*, db_path: str | Path | None = None) -> list[dict[str, Any]]:
     target_db = ensure_agent_assembly_schema(db_path)
     mcp_ids, custom_names, builtin_cnt = _catalog_counts(target_db)
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute("SELECT * FROM agent_profiles ORDER BY builtin DESC, stage ASC, key ASC").fetchall()
@@ -297,7 +298,7 @@ def list_agent_profiles(*, db_path: str | Path | None = None) -> list[dict[str, 
 def get_agent_profile_detail(agent_key: str, *, db_path: str | Path | None = None) -> dict[str, Any]:
     target_db = ensure_agent_assembly_schema(db_path)
     mcp_ids, custom_names, builtin_cnt = _catalog_counts(target_db)
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute("SELECT * FROM agent_profiles WHERE key = ?", ((agent_key or "").strip(),)).fetchone()
@@ -340,7 +341,7 @@ def create_custom_agent(
     bound_skills = [str(x).strip() for x in (data.get("bound_skills") or []) if str(x).strip()]
     now_iso = datetime.now(timezone.utc).isoformat()
 
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         exists = conn.execute("SELECT key FROM agent_profiles WHERE key = ?", (raw_key,)).fetchone()
@@ -381,7 +382,7 @@ def update_agent_profile(
     clean_key = (agent_key or "").strip()
     now_iso = datetime.now(timezone.utc).isoformat()
 
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute("SELECT * FROM agent_profiles WHERE key = ?", (clean_key,)).fetchone()
@@ -510,7 +511,7 @@ def rollback_agent_prompt_version(
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
     target_db = ensure_agent_assembly_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         v_row = conn.execute(
@@ -535,7 +536,7 @@ def rollback_agent_prompt_version(
 def delete_custom_agent(agent_key: str, *, db_path: str | Path | None = None) -> bool:
     target_db = ensure_agent_assembly_schema(db_path)
     clean_key = (agent_key or "").strip()
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute("SELECT builtin FROM agent_profiles WHERE key = ?", (clean_key,)).fetchone()

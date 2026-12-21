@@ -9,6 +9,7 @@
 4. 所有评测报告持久化至 `benchmark_runs` 表，并支持任意两次运行 `compare_benchmark_runs` 定量 A/B 对比。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import json
 import sqlite3
@@ -230,7 +231,7 @@ def ensure_benchmark_schema(db_path: str | Path | None = None) -> str:
         if target in _INITIALIZED_DBS:
             return target
         Path(target).parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(target, timeout=8.0)
+        conn = _gateway_connect(target, timeout=8.0)
         try:
             conn.executescript(
                 """
@@ -1090,7 +1091,7 @@ def run_benchmark_suite(
         f"靶场基线评测 ({clean_mode})" if clean_mode == "deterministic_pipeline" else f"实盘模型评测 ({model_name})"
     )
 
-    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn = _gateway_connect(target_db, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         conn.execute(
@@ -1165,7 +1166,7 @@ def _run_row_to_dto(row: sqlite3.Row) -> dict[str, Any]:
 
 def list_benchmark_runs(*, limit: int = 30, db_path: str | Path | None = None) -> list[dict[str, Any]]:
     target_db = ensure_benchmark_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
@@ -1185,7 +1186,7 @@ def compare_benchmark_runs(
 ) -> dict[str, Any]:
     """定量对比两次评测运行（A 基线 vs B 新版本）的召回率、精确率、F1、耗时与成本增减。"""
     target_db = ensure_benchmark_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         ra = conn.execute("SELECT * FROM benchmark_runs WHERE id = ?", (run_a_id,)).fetchone()

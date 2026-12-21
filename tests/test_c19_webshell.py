@@ -60,7 +60,7 @@ def test_webshell_register_encrypt_test_exec_and_delete(monkeypatch, tmp_path):
             enc = conn.execute("SELECT password_enc FROM webshell_ledger WHERE id = ?", (ws_id,)).fetchone()[0]
         finally:
             conn.close()
-        assert enc.startswith("v1:") and "Sup3rPass!" not in enc
+        assert enc.startswith("v2:") and "Sup3rPass!" not in enc
 
         # 列表不泄露口令
         listed = wm.list_webshells(task_id="t_ws", db_path=str(tmp_path / "ws.db"))

@@ -4,6 +4,7 @@
 仅生成 draft 供人工确认后提交。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import json
 import re
@@ -169,7 +170,7 @@ def build_task_src_drafts(task_id: str, *, db_path: str | None = None, include_p
             path = ""
     if not task_id or not path or not Path(path).exists():
         return {"ok": False, "error": "任务或数据库不可用", "items": [], "count": 0}
-    conn = sqlite3.connect(path, timeout=8.0)
+    conn = _gateway_connect(path, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}

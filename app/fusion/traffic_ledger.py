@@ -10,6 +10,7 @@
 默认关闭（FUSION_TRAFFIC=1 或融合页开关），启用后只追加一个本地文件，不改发包行为。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import hashlib
 import json
@@ -95,7 +96,7 @@ def persist_traffic_row_sync(task_id: str, row: dict, *, db_path: str | Path | N
     role = classify_role(row)
     now_str = datetime.now(timezone.utc).isoformat()
     try:
-        conn = sqlite3.connect(target_db, timeout=5.0)
+        conn = _gateway_connect(target_db, timeout=5.0)
         try:
             cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(fusion_traffic)").fetchall()}
             has_body = "body" in cols

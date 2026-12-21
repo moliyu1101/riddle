@@ -5,6 +5,7 @@
 - 端口转发：创建需显式 confirm 确认，绑定 TTL 租约；到期可由 sweep 自动停止并下发停止任务。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import base64
 import hashlib
@@ -84,7 +85,7 @@ def _conn(db_path: str | None = None) -> sqlite3.Connection | None:
     if not path:
         return None
     try:
-        conn = sqlite3.connect(path, timeout=6.0)
+        conn = _gateway_connect(path, timeout=6.0)
         conn.row_factory = sqlite3.Row
         conn.executescript(_LOCK_TABLE_SQL)
         return conn

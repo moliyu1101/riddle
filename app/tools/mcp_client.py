@@ -7,6 +7,7 @@
 内置 10 项常用外接 MCP 预设模板，支持连通延迟统计与远端工具描述 SHA-256 指纹突变检测。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import hashlib
 import json
@@ -271,7 +272,7 @@ def _public_server_dto(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
 
 
 def list_mcp_servers(*, enabled_only: bool = False, db_path: str | Path | None = None) -> list[dict[str, Any]]:
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         _ensure_mcp_table(conn)
@@ -308,7 +309,7 @@ def create_mcp_server(
     clean_hdrs = {str(k).strip(): str(v).strip() for k, v in (headers or {}).items() if str(k).strip()}
     clean_env = {str(k).strip(): str(v).strip() for k, v in (env or {}).items() if str(k).strip()}
 
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         _ensure_mcp_table(conn)
@@ -360,7 +361,7 @@ def create_mcp_server(
 
 
 def toggle_mcp_server(server_id: str, *, enabled: bool | None = None, db_path: str | Path | None = None) -> dict[str, Any]:
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         _ensure_mcp_table(conn)
@@ -377,7 +378,7 @@ def toggle_mcp_server(server_id: str, *, enabled: bool | None = None, db_path: s
 
 
 def delete_mcp_server(server_id: str, *, db_path: str | Path | None = None) -> bool:
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     try:
         _ensure_mcp_table(conn)
         cur = conn.execute("DELETE FROM mcp_servers WHERE id = ?", (server_id,))
@@ -519,7 +520,7 @@ def _rpc_stdio_session(
 
 def probe_and_sync_mcp_server(server_id: str, *, db_path: str | Path | None = None) -> dict[str, Any]:
     """向 MCP Server 发起标准 initialize + tools/list 握手，刷新工具列表、响应耗时与工具指纹哈希。"""
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         _ensure_mcp_table(conn)
@@ -579,7 +580,7 @@ def probe_and_sync_mcp_server(server_id: str, *, db_path: str | Path | None = No
         new_hash = _compute_tools_hash(norm_tools)
         changed = 1 if (old_hash and old_hash != new_hash) else 0
 
-        conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+        conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
         conn.row_factory = sqlite3.Row
         try:
             conn.execute(
@@ -603,7 +604,7 @@ def probe_and_sync_mcp_server(server_id: str, *, db_path: str | Path | None = No
             conn.close()
     except Exception as exc:
         err_msg = str(exc)[:260]
-        conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+        conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
         try:
             conn.execute(
                 "UPDATE mcp_servers SET last_status = 'error', last_error = ?, last_checked_at = ? WHERE id = ?",
@@ -630,7 +631,7 @@ def call_mcp_tool_sync(
     if mcp_in_cooldown(key):
         return {"ok": False, "error": f"MCP 服务 `{key}` 处于健康冷却期（{MCP_HEALTH_COOLDOWN_SECONDS} 秒），暂不重拨"}
 
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         _ensure_mcp_table(conn)

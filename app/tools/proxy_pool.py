@@ -7,6 +7,7 @@
 4. 任务级只读出口回执（Task Egress Receipt）：按 (task_id, proxy_key) 聚合记录每次任务的真实出网通道、请求计数与首末时间，满足企业授权审计溯源。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import base64
 import sqlite3
@@ -224,7 +225,7 @@ def parse_subscription_or_lines(raw_text: str, default_scheme: str = "http") -> 
 
 
 def get_pool_settings(*, db_path: str | Path | None = None) -> dict[str, Any]:
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         _ensure_proxy_tables(conn)
@@ -253,7 +254,7 @@ def update_pool_settings(
     fb = cur["fallback_direct"] if fallback_direct is None else bool(fallback_direct)
     now_str = datetime.now(timezone.utc).isoformat()
 
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     try:
         _ensure_proxy_tables(conn)
         conn.execute(
@@ -288,7 +289,7 @@ def import_proxies(
     now_str = datetime.now(timezone.utc).isoformat()
     added = 0
     skipped = 0
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     try:
         _ensure_proxy_tables(conn)
         for idx, (p_url, lbl) in enumerate(parsed):
@@ -321,7 +322,7 @@ def _is_in_cooldown(cooldown_until: str | None, now: datetime | None = None) -> 
 
 
 def list_proxies(*, db_path: str | Path | None = None) -> list[dict[str, Any]]:
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         _ensure_proxy_tables(conn)
@@ -358,7 +359,7 @@ def delete_or_toggle_proxy(
     action: str = "delete",
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         _ensure_proxy_tables(conn)
@@ -394,7 +395,7 @@ def select_proxy_for_request(
     if force_use_pool is None and not settings["global_enabled"]:
         return None
 
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         _ensure_proxy_tables(conn)
@@ -440,7 +441,7 @@ def report_proxy_outcome(
         return
     now = datetime.now(timezone.utc)
     now_str = now.isoformat()
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         _ensure_proxy_tables(conn)
@@ -493,7 +494,7 @@ def probe_proxy_health(
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """对单条代理执行真实连通性与出口 IP 探测，并更新健康状态。"""
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         _ensure_proxy_tables(conn)
@@ -538,7 +539,7 @@ def record_task_egress_receipt(
         return
     now_str = datetime.now(timezone.utc).isoformat()
     ep = (masked_endpoint or "direct")[:240]
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     try:
         _ensure_proxy_tables(conn)
         conn.execute(
@@ -563,7 +564,7 @@ def record_task_egress_receipt(
 def list_task_egress_receipts(task_id: str, *, db_path: str | Path | None = None) -> list[dict[str, Any]]:
     if not task_id:
         return []
-    conn = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
+    conn = _gateway_connect(str(db_path or DB_PATH), timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         _ensure_proxy_tables(conn)

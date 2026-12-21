@@ -7,6 +7,7 @@
    实时写入探索图 fact 节点并建立 covers / yields 血缘边，反哺 Planner 按覆盖缺口精准派单。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import hashlib
 import ipaddress
@@ -264,7 +265,7 @@ def upsert_assets_sync(
     processed = 0
 
     try:
-        conn = sqlite3.connect(target_db, timeout=8.0)
+        conn = _gateway_connect(target_db, timeout=8.0)
         conn.row_factory = sqlite3.Row
         try:
             for item in assets[:120]:
@@ -416,7 +417,7 @@ def record_fact_sync(
     persisted = False
     if task_id:
         try:
-            conn = sqlite3.connect(target_db, timeout=8.0)
+            conn = _gateway_connect(target_db, timeout=8.0)
             conn.row_factory = sqlite3.Row
             try:
                 fact_pk = _upsert_fusion_node_sqlite(

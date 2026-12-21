@@ -7,6 +7,7 @@
 少于 ``min_calls`` 次的工具不展示，避免小样本噪音。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import json
 import sqlite3
@@ -49,7 +50,7 @@ def collect_tool_stats(
         return {}
     stats: dict[str, dict[str, int]] = {}
     try:
-        conn = sqlite3.connect(target, timeout=5.0)
+        conn = _gateway_connect(target, timeout=5.0)
         try:
             rows = conn.execute(
                 "SELECT kind, payload FROM task_events WHERE agent = 'worker' ORDER BY id DESC LIMIT ?",

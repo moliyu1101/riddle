@@ -7,6 +7,7 @@
 4. 持久化双向 Reflection 记忆库（`reflection_entries`）：按域名/根域与评估维度沉淀死胡同、WAF 拦截特征与有效突破口，跨任务复用。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import contextlib
 import contextvars
@@ -85,7 +86,7 @@ def ensure_budget_and_reflection_schema(db_path: str | Path | None = None) -> st
         if target in _INITIALIZED_DBS:
             return target
         Path(target).parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(target, timeout=8.0)
+        conn = _gateway_connect(target, timeout=8.0)
         try:
             conn.executescript(
                 """
@@ -243,7 +244,7 @@ def upsert_task_budget_policy(
     norm = normalize_budget_policy(policy)
     target_db = ensure_budget_and_reflection_schema(db_path)
     now_iso = datetime.now(timezone.utc).isoformat()
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     try:
         conn.execute(
             """
@@ -295,7 +296,7 @@ def get_task_budget_policy(
         return normalize_budget_policy(prof_budget)
 
     target_db = ensure_budget_and_reflection_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute("SELECT * FROM budget_policies WHERE task_id = ?", (task_id,)).fetchone()
@@ -353,7 +354,7 @@ def record_budget_usage(
     if eff_intent:
         scopes.append(("intent", f"intent:{task_id}:{eff_intent}", eff_intent))
 
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     try:
         for stype, skey, iid in scopes:
             conn.execute(
@@ -418,7 +419,7 @@ def get_budget_status(
         }
 
     target_db = ensure_budget_and_reflection_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
@@ -571,7 +572,7 @@ def record_reflection_entry(
     clean_facts = [str(x).strip()[:240] for x in (confirmed_facts or []) if str(x).strip()][:12]
     clean_sum = (summary or "").strip()[:800]
 
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     try:
         conn.execute(
             """
@@ -658,7 +659,7 @@ def query_reflection_entries(
     where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
     lim = max(1, min(int(limit or 25), 100))
 
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(

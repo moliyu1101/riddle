@@ -7,6 +7,7 @@
 4. Raw 层（零常驻开销，按需拉取）：提供 `expand_graph_digest` 与 `query_sibling_traces` 原生工具按需读取原始子图与兄弟 Worker 轨迹。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import json
 import sqlite3
@@ -37,7 +38,7 @@ def ensure_context_digest_schema(db_path: str | Path | None = None) -> str:
         if target in _INITIALIZED_DBS:
             return target
         Path(target).parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(target, timeout=8.0)
+        conn = _gateway_connect(target, timeout=8.0)
         try:
             conn.executescript(
                 """
@@ -189,7 +190,7 @@ def compact_exploration_graph(
     min_batch = 1 if force else max(1, int(min_batch))
     now_iso = datetime.now(timezone.utc).isoformat()
 
-    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn = _gateway_connect(target_db, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         tables = {
@@ -443,7 +444,7 @@ def list_task_digests(
     if not task_id:
         return []
     target_db = ensure_context_digest_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
@@ -504,7 +505,7 @@ def expand_graph_digest_sync(
         return {"ok": False, "error": "digest_id 不能为空"}
 
     target_db = ensure_context_digest_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         if task_id:
@@ -562,7 +563,7 @@ def query_sibling_traces_sync(
     kw = (keyword or "").strip().lower()
     host_filter = (host or "").strip().lower()
 
-    conn = sqlite3.connect(target_db, timeout=6.0)
+    conn = _gateway_connect(target_db, timeout=6.0)
     conn.row_factory = sqlite3.Row
     try:
         tables = {

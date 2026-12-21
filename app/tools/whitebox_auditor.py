@@ -10,6 +10,7 @@
    - 自动将同文件关联路由的高优静态汇点转化为 `ExplorationIntent` 前沿探索意图，交由线上 Worker 验证真实鉴权与可达性。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import re
 import sqlite3
@@ -274,7 +275,7 @@ def audit_whitebox_and_seed_intents(
     if seed_intents and task_id and clean_base and host and scan_res["sinks"]:
         target_db = str(db_path or DB_PATH)
         now_str = datetime.now(timezone.utc).isoformat()
-        conn = sqlite3.connect(target_db, timeout=6.0)
+        conn = _gateway_connect(target_db, timeout=6.0)
         conn.row_factory = sqlite3.Row
         try:
             seen_keys: set[tuple[str, str]] = set()

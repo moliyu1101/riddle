@@ -5,6 +5,7 @@
 4. 漏洞四级血缘溯源链（Asset → Intent/Session → Tool Calls → Traffic）与零 LLM 确定性回归重放
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import asyncio
 import json
@@ -163,7 +164,7 @@ def _read_task_token_usage(task_id: str, db_path: str | Path | None = None) -> d
         "cost_usd": 0.0,
     }
     try:
-        conn = sqlite3.connect(target_db, timeout=4.0)
+        conn = _gateway_connect(target_db, timeout=4.0)
         conn.row_factory = sqlite3.Row
         try:
             tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
@@ -1098,7 +1099,7 @@ def _lookup_traffic_for_finding(
     proof_pkt: dict[str, Any] | None = None
     supporting_count = 0
     try:
-        conn = sqlite3.connect(target_db, timeout=4.0)
+        conn = _gateway_connect(target_db, timeout=4.0)
         conn.row_factory = sqlite3.Row
         try:
             tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
@@ -1151,7 +1152,7 @@ def _lookup_traffic_for_finding(
 def _sync_and_read_regression_sync(finding_id: str, db_path: str | Path | None = None) -> dict[str, Any] | None:
     target_db = ensure_regression_schema(db_path)
     sync_regressions_from_findings(finding_id=finding_id, limit=5, db_path=target_db)
-    conn = sqlite3.connect(target_db, timeout=5.0)
+    conn = _gateway_connect(target_db, timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(

@@ -10,6 +10,7 @@
    经用户勾选确认测试范围后，写入任务授权白名单（`allowed_hosts`）、双图资产库与复现验证意图队列，交由智能体执行完整漏洞复现验证。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import gzip
 import io
@@ -535,7 +536,7 @@ def query_cyberspace_candidates_sync(
 def ensure_scope_candidates_schema(db_path: str | Path | None = None) -> str:
     target_db = _resolve_db_path(db_path)
     Path(target_db).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn = _gateway_connect(target_db, timeout=8.0)
     try:
         conn.executescript(
             """
@@ -576,7 +577,7 @@ def save_task_scope_candidates(
     target_db = ensure_scope_candidates_schema(db_path)
     now_iso = datetime.now(timezone.utc).isoformat()
     added = 0
-    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn = _gateway_connect(target_db, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         existing_urls = {
@@ -623,7 +624,7 @@ def list_task_scope_candidates(
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
     target_db = ensure_scope_candidates_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=8.0)
+    conn = _gateway_connect(target_db, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         if not task_id:
@@ -677,7 +678,7 @@ def confirm_task_scope_candidates(
         dict.fromkeys(normalize_host(u) for u in clean_urls if normalize_host(u))
     )
 
-    conn = sqlite3.connect(target_db, timeout=10.0)
+    conn = _gateway_connect(target_db, timeout=10.0)
     conn.row_factory = sqlite3.Row
     seeded_intents = 0
     queued_targets = 0

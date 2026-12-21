@@ -13,6 +13,7 @@
 - 网段过宽（CIDR 前缀小于 /16 公网 或 /8 私网）。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import ipaddress
 import json
@@ -206,7 +207,7 @@ def auto_approve_scope_candidates(
 
     eff_mode = policy_mode(mode)
     target_db = ensure_scope_candidates_schema(db_path)
-    conn = sqlite3.connect(target_db, timeout=10.0)
+    conn = _gateway_connect(target_db, timeout=10.0)
     conn.row_factory = sqlite3.Row
     try:
         tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
@@ -261,7 +262,7 @@ def auto_approve_scope_candidates(
         confirm_res = confirm_task_scope_candidates(task_id, auto_approved, db_path=target_db)
 
     # 回写状态：危险 → rejected；covered 未覆盖 → 保持 pending（confirm 会误标 rejected，需恢复）
-    conn = sqlite3.connect(target_db, timeout=10.0)
+    conn = _gateway_connect(target_db, timeout=10.0)
     try:
         for rr in rejected:
             conn.execute(

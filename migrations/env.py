@@ -15,9 +15,19 @@ if config.config_file_name is not None:
 
 _DEFAULT_DB = str(Path(__file__).resolve().parents[1] / "data" / "riddle.db")
 DB_PATH = os.environ.get("DB_PATH", _DEFAULT_DB)
-config.set_main_option("sqlalchemy.url", f"sqlite:///{DB_PATH}")
+_ENV_DB_URL = os.environ.get("DATABASE_URL", "").strip()
+if _ENV_DB_URL:
+    _sync_url = (
+        _ENV_DB_URL.replace("postgres://", "postgresql://", 1)
+        .replace("+asyncpg", "")
+        .replace("+aiosqlite", "")
+    )
+else:
+    _sync_url = f"sqlite:///{DB_PATH}"
+config.set_main_option("sqlalchemy.url", _sync_url)
 
 # autogenerate 对齐 ORM（增量 revision 仍建议手写，SQLite 的 ALTER 受限）
+from app.db import extra_models  # noqa: E402, F401
 from app.db.models import Base  # noqa: E402
 
 target_metadata = Base.metadata

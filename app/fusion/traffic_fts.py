@@ -7,6 +7,7 @@
   当 FTS5 不可用、查询 token 少于 3 字符或 MATCH 语法异常时自动回退 LIKE。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import os
 import sqlite3
@@ -66,7 +67,7 @@ def _connect(db_path: str | None = None) -> sqlite3.Connection | None:
     if not path or not os.path.exists(path):
         return None
     try:
-        conn = sqlite3.connect(path, timeout=5.0)
+        conn = _gateway_connect(path, timeout=5.0)
         conn.row_factory = sqlite3.Row
         return conn
     except Exception:

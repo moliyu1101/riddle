@@ -7,6 +7,7 @@
 - 供 Autopilot 任务 idle/incomplete 后自动收尾与手动下载 API 复用。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import hashlib
 import hmac
@@ -123,7 +124,7 @@ def _read_task_data(task_id: str, db_path: str | None) -> dict[str, Any]:
     path = _resolve_db_path(db_path)
     if not path or not Path(path).exists() or not task_id:
         return {"task": {}, "findings": [], "traffic": [], "blobs": []}
-    conn = sqlite3.connect(path, timeout=8.0)
+    conn = _gateway_connect(path, timeout=8.0)
     conn.row_factory = sqlite3.Row
     try:
         tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}

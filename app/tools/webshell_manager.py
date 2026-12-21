@@ -5,6 +5,7 @@
 - 命令执行必须显式 confirm=True（对应 ask 层人工确认语义）。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import hashlib
 import json
@@ -61,7 +62,7 @@ def _conn(db_path: str | None = None):
     if not path:
         return None
     try:
-        conn = sqlite3.connect(path, timeout=5.0)
+        conn = _gateway_connect(path, timeout=5.0)
         conn.row_factory = sqlite3.Row
         conn.execute(_CREATE_SQL)
         return conn

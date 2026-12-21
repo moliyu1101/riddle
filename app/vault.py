@@ -7,6 +7,7 @@
 3. 同一凭据连续 2 次触发 401/403 认证拒绝时自动熔断 30 分钟，防止锁死客户/SRC 测试账号。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import base64
 import hashlib
@@ -287,7 +288,7 @@ def load_credential_sync(credential_id: str, task_id: str = "", db_path: str | P
         return None
     target_db = str(db_path or DB_PATH)
     try:
-        conn = sqlite3.connect(target_db, timeout=5.0)
+        conn = _gateway_connect(target_db, timeout=5.0)
         conn.row_factory = sqlite3.Row
         try:
             if task_id:
@@ -323,7 +324,7 @@ def record_credential_auth_sync(
     until_str = cred.breaker_until.isoformat() if cred.breaker_until else None
     now_str = datetime.now(timezone.utc).isoformat()
     try:
-        conn = sqlite3.connect(target_db, timeout=5.0)
+        conn = _gateway_connect(target_db, timeout=5.0)
         try:
             conn.execute(
                 """

@@ -5,6 +5,7 @@
 ``assert_safe_outbound_url`` SSRF 校验，防止误配或诱导探测内网。
 """
 from __future__ import annotations
+from app.db.gateway import get_sync_connection as _gateway_connect
 
 import base64
 import json
@@ -434,7 +435,7 @@ def _queue_conn():
         path = str(getattr(_session, "DB_PATH", "") or "")
         if not path:
             return None
-        conn = sqlite3.connect(path, timeout=5.0)
+        conn = _gateway_connect(path, timeout=5.0)
         conn.row_factory = sqlite3.Row
         conn.execute(_CREATE_QUEUE_SQL)
         return conn

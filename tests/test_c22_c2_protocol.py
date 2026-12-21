@@ -23,7 +23,7 @@ def test_implant_register_verify_approve_and_envelope(monkeypatch, tmp_path):
         enc = conn.execute("SELECT secret_enc FROM c2_implants WHERE id = ?", (iid,)).fetchone()[0]
     finally:
         conn.close()
-    assert enc.startswith("v1:") and secret not in enc
+    assert enc.startswith("v2:") and secret not in enc
     listed = c2_protocol.list_implants(task_id="t_c2p", db_path=str(tmp_path / "c2p.db"))
     assert len(listed) == 1 and listed[0]["secret_set"] is True and "secret" not in listed[0]
 
