@@ -1772,7 +1772,7 @@ export const riddleApi = {
       body: form,
     });
   },
-  sendChatMessage: (convId: string, body: { message: string; attachments?: ChatAttachment[] }) =>
+  sendChatMessage: (convId: string, body: { message: string; attachments?: ChatAttachment[]; task_id?: string }) =>
     riddleFetch<{
       ok: boolean;
       running: boolean;

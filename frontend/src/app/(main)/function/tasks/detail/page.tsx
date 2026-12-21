@@ -64,6 +64,7 @@ import {
 } from "@/lib/riddle-api";
 import { cn } from "@/lib/utils";
 
+import { TaskAssistantDrawer } from "@/components/task-assistant-drawer";
 import { CreateTaskDialog } from "../_components/create-task-dialog";
 import { AutonomousPipelineBanner } from "./_components/autonomous-pipeline-banner";
 import { CredentialVaultPanel, IntentFrontierPanel } from "./_components/dual-track-panels";
@@ -415,6 +416,14 @@ function TaskDetailInner() {
                 ) : null}
               </DropdownMenuContent>
             </DropdownMenu>
+          ) : null}
+          {task ? (
+            <TaskAssistantDrawer
+              taskId={task.id}
+              taskName={task.name}
+              taskStatus={task.status}
+              onTaskMutated={() => void loadCore(true)}
+            />
           ) : null}
         </div>
       </header>

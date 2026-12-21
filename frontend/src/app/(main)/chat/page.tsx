@@ -82,6 +82,11 @@ const COLLAPSED_AGENTS_STORAGE_KEY = "riddle.chat.collapsed-agents";
 const HISTORY_PAGE_SIZE = 150;
 
 const STARTER_PROMPTS: Record<string, string[]> = {
+  commander: [
+    "帮我新建并启动一个企业 SRC 纵深评估任务，目标 https://app.example.com，禁止删库和爆破",
+    "查看当前所有运行中任务的实时进展、覆盖度与待人工审批项",
+    "给当前正在跑的任务广播一条实时指令：优先核验越权与敏感接口暴露",
+  ],
   assistant: [
     "总结最近已落盘的高危漏洞与待提交 SRC 列表",
     "列出当前所有挖掘任务状态，并指出需要关注的异常任务",
