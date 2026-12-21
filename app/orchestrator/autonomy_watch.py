@@ -76,6 +76,14 @@ def run_autonomy_sweep(db_path: str | None = None, *, now: datetime | None = Non
     except Exception as exc:  # noqa: BLE001
         result["errors"].append(f"intercept_sweep:{type(exc).__name__}")
 
+    # 1.5) Riddle 1.0 External Swarm Watchdog（死循环/失联工蜂/孤立 Ticket/预算硬闸门自愈）
+    try:
+        from app.swarm.watchdog import SwarmWatchdog
+
+        result["swarm_watchdog"] = SwarmWatchdog(db_path=path).inspect_and_heal(now=now)
+    except Exception as exc:  # noqa: BLE001
+        result["errors"].append(f"swarm_watchdog:{type(exc).__name__}")
+
     # 2) 对活跃/空闲任务做 Autopilot 总控评估（回收失联意图/看门狗/空闲自动收尾入队）
     conn = _gateway_connect(path, timeout=8.0)
     conn.row_factory = sqlite3.Row
