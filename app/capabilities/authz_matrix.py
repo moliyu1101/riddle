@@ -113,3 +113,23 @@ def run_authz_matrix(
         "matrix": matrix,
         "candidates": findings,
     }
+
+
+def run_multitenant_broker_matrix(
+    endpoints: list[dict[str, Any]],
+    role_handles: dict[str, str],
+    broker: Any,
+    *,
+    owner_role: str = "tenant_a",
+    timeout: float = 10.0,
+) -> dict[str, Any]:
+    """Resolve opaque Identity Broker handles into ephemeral headers strictly in-memory."""
+    resolved_headers: dict[str, dict[str, str]] = {}
+    for role, handle in (role_handles or {}).items():
+        if handle and hasattr(broker, "resolve_headers"):
+            resolved_headers[role] = dict(broker.resolve_headers(handle) or {})
+        else:
+            resolved_headers[role] = {}
+    res = run_authz_matrix(endpoints, resolved_headers, owner_role=owner_role, timeout=timeout)
+    res["zero_secret_broker"] = True
+    return res

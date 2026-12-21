@@ -79,3 +79,26 @@ def run_concurrency_check(
         "race_suspected": race_suspected,
         "samples": sorted(results, key=lambda x: x["idx"])[:12],
     }
+
+
+def run_concurrent_burst(
+    url: str,
+    *,
+    method: str = "POST",
+    count: int = 8,
+    headers: dict[str, str] | None = None,
+    body: Any = None,
+    timeout: float = 10.0,
+) -> dict[str, Any]:
+    """Unified alias used by Riddle 1.0 `http_client(mode='race')` atomic primitive."""
+    json_body = body if isinstance(body, (dict, list)) else None
+    raw_data = body if isinstance(body, str) else None
+    return run_concurrency_check(
+        url,
+        method=method,
+        headers=headers,
+        json_body=json_body,
+        data=raw_data,
+        concurrency=count,
+        timeout=timeout,
+    )

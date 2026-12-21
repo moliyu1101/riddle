@@ -135,3 +135,30 @@ def audit_grpc_reflection(host: str, port: int = 50051, *, timeout: float = 4.0)
         }
     except Exception as exc:
         return {"ok": False, "host": host, "port": int(port), "error": str(exc), "http2_preface_ack": False}
+
+
+def audit_oauth_oidc_flow(authorize_url: str, *, evil_redirect: str = "https://evil-attacker.example/cb") -> dict[str, Any]:
+    """Analyze an OAuth/OIDC authorization URL for missing CSRF `state`, PKCE, and open `redirect_uri`."""
+    from urllib.parse import parse_qs, urlencode, urlunparse
+
+    parsed = urlparse(authorize_url or "")
+    qs = parse_qs(parsed.query or "")
+    issues: list[dict[str, Any]] = []
+    if "state" not in qs or not (qs["state"][0] or "").strip():
+        issues.append({"kind": "oauth_missing_state", "severity": "medium", "detail": "授权 URL 缺少 CSRF state 参数"})
+    if qs.get("response_type", [""])[0] == "code" and "code_challenge" not in qs:
+        issues.append({"kind": "oauth_missing_pkce", "severity": "low", "detail": "Authorization Code 流程未启用 PKCE (code_challenge)"})
+    if "redirect_uri" in qs:
+        test_qs = dict(qs)
+        test_qs["redirect_uri"] = [evil_redirect]
+        tampered_url = urlunparse(parsed._replace(query=urlencode(test_qs, doseq=True)))
+    else:
+        tampered_url = ""
+    return {
+        "ok": True,
+        "authorize_url": authorize_url,
+        "issues": issues,
+        "has_state": "state" in qs,
+        "has_pkce": "code_challenge" in qs,
+        "tampered_redirect_probe_url": tampered_url,
+    }
