@@ -407,6 +407,26 @@ function TaskDetailInner() {
                 >
                   <Download className="mr-2 size-3.5" /> 导出归档 (.zip)
                 </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={async () => {
+                    try {
+                      const res = await fetch(`/api/v1/tasks/${encodeURIComponent(task.id)}/sarif`, { credentials: "include" });
+                      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                      const blob = new Blob([JSON.stringify(await res.json(), null, 2)], { type: "application/sarif+json" });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = `riddle-${task.id}.sarif`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      toast.success("已导出 SARIF 2.1.0 报告（仅含独立复现确认漏洞）");
+                    } catch (e) {
+                      toast.error(`SARIF 导出失败：${e instanceof Error ? e.message : String(e)}`);
+                    }
+                  }}
+                >
+                  <Download className="mr-2 size-3.5" /> 导出 SARIF 2.1.0
+                </DropdownMenuItem>
                 {task.status === "running" || task.status === "paused" ? (
                   <>
                     <DropdownMenuSeparator />
