@@ -141,11 +141,402 @@ def has_any_bindings(raw_list: Any) -> bool:
     return bool(normalize_bindings(raw_list))
 
 
-# ---- 批量解析 ----
+# ---- 智能多格式解析（原始 HTTP 请求 / cURL / fetch / 自然语言 / 批量行） ----
 
 _COMMENT_PREFIXES = ("#", "//", ";")
 _HTTP_METHOD_LINE = re.compile(r"^\s*(?:GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH|CONNECT|TRACE)\s+\S+", re.I)
+_HTTP_FULL_START = re.compile(r"^\s*(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH)\s+(\S+)\s+HTTP/\d(?:\.\d)?\s*$", re.I)
 _AT_CRED = re.compile(r"^\s*(?:https?://)?([^:/@\s]+):([^@\s]+)@(\S+)\s*$")
+_JWT_RE = re.compile(r"\b(eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{4,})\b")
+_URL_RE = re.compile(r"(https?://[^\s'\"<>\\,;)；，]+)")
+_CURL_START_RE = re.compile(r"(?i)^\s*curl(?:\.exe)?\s+")
+_FETCH_START_RE = re.compile(r"(?i)^\s*(?:await\s+)?fetch\s*\(")
+_CUSTOM_AUTH_HEADER_NAMES = frozenset({
+    "authorization",
+    "x-token",
+    "x-auth-token",
+    "x-access-token",
+    "access-token",
+    "x-api-key",
+    "api-key",
+    "x-csrf-token",
+    "x-xsrf-token",
+    "x-session-token",
+    "token",
+    "satoken",
+    "jwt",
+    "session-id",
+    "x-user-token",
+    "x-app-token",
+})
+_USER_KEYS = ("username", "user", "account", "login", "loginname", "phone", "mobile", "email", "uid", "userName")
+_PASS_KEYS = ("password", "passwd", "pwd", "pass", "secret")
+_NL_ACCOUNT_RE = re.compile(
+    r"(?i)(?:用户名|账号|帐号|账户|登录名|手机号|邮箱|username|user|account)\s*(?:是|为|:|=|：|\s)\s*([A-Za-z0-9_.\-@+]+)"
+)
+_NL_PASS_RE = re.compile(
+    r"(?i)(?:密码|口令|password|passwd|pwd)\s*(?:是|为|:|=|：|\s)\s*([^\s,，;；。\"']+)"
+)
+_NL_COOKIE_RE = re.compile(
+    r"(?i)(?:cookie|cookies|会话)\s*(?:是|为|:|=|：|\s)\s*([^\r\n。；]+)"
+)
+_NL_TOKEN_RE = re.compile(
+    r"(?i)(?:token|bearer|jwt|access_token|satoken|鉴权头|授权头)\s*(?:是|为|:|=|：|\s)\s*(?:Bearer\s+)?([A-Za-z0-9_\-.=:+/]{10,})"
+)
+
+
+def _mask_secret(val: str) -> str:
+    s = _strip(val)
+    if not s:
+        return ""
+    if len(s) <= 6:
+        return "******"
+    return f"{s[:3]}***{s[-3:]}"
+
+
+def _infer_role_name(hint_text: str, idx: int) -> str:
+    low = (hint_text or "").lower()
+    if any(k in low for k in ("超管", "管理员", "admin", "root", "superadmin", "manager")):
+        return "admin"
+    if any(k in low for k in ("用户b", "账号b", "b账号", "user_b", "userb", "普通用户b", "租户b", "tenant_b", "account_b")):
+        return "user_b"
+    if any(k in low for k in ("用户a", "账号a", "a账号", "user_a", "usera", "普通用户a", "普通用户", "租户a", "tenant_a", "account_a")):
+        return "user_a"
+    if any(k in low for k in ("测试号", "访客", "guest", "viewer")):
+        return "guest"
+    if idx == 1:
+        return "user_a"
+    if idx == 2:
+        return "user_b"
+    return f"account_{idx}"
+
+
+def _infer_auth_kind(binding: dict[str, Any]) -> str:
+    kinds = binding.get("kinds") or []
+    if "cookie" in kinds:
+        return "cookie"
+    if "bearer" in kinds or binding.get("headers"):
+        return "bearer"
+    if "password" in kinds:
+        return "json"
+    return "cookie"
+
+
+def _build_masked_preview(binding: dict[str, Any]) -> str:
+    parts: list[str] = []
+    if binding.get("username"):
+        parts.append(f"账号:{binding['username']}")
+    if binding.get("password"):
+        parts.append(f"密码:{_mask_secret(binding['password'])}")
+    if binding.get("cookie"):
+        ck_names = list((binding.get("cookies") or {}).keys())[:4]
+        parts.append(f"Cookie({','.join(ck_names) or 'raw'})")
+    hdrs = binding.get("headers") or {}
+    for hk, hv in list(hdrs.items())[:3]:
+        parts.append(f"{hk}:{_mask_secret(str(hv))}")
+    return " · ".join(parts) or "凭据"
+
+
+def _enrich_binding(nb: dict[str, Any], *, source_format: str = "batch_line", hint_text: str = "", idx: int = 1, extra_headers: dict[str, str] | None = None) -> dict[str, Any]:
+    hdrs = dict(nb.get("headers") or {})
+    if extra_headers:
+        for k, v in extra_headers.items():
+            if k and v:
+                hdrs[k] = v
+    nb["headers"] = hdrs
+    if hdrs and "bearer" not in nb["kinds"] and any(k.lower() != "cookie" for k in hdrs):
+        nb["kinds"].append("bearer")
+    nb["role_name"] = _strip(nb.get("role_name")) or _infer_role_name(hint_text or nb.get("note") or nb.get("username") or "", idx)
+    nb["auth_kind"] = _infer_auth_kind(nb)
+    nb["source_format"] = source_format
+    nb["masked_preview"] = _build_masked_preview(nb)
+    return nb
+
+
+def _extract_creds_from_body(body: str) -> tuple[str, str]:
+    text = _strip(body)
+    if not text:
+        return "", ""
+    # Try JSON
+    if text.startswith("{"):
+        try:
+            import json as _json
+
+            obj = _json.loads(text)
+            if isinstance(obj, dict):
+                low_map = {str(k).lower(): str(v) for k, v in obj.items() if v is not None}
+                u = next((low_map[k.lower()] for k in _USER_KEYS if k.lower() in low_map and low_map[k.lower()].strip()), "")
+                p = next((low_map[k.lower()] for k in _PASS_KEYS if k.lower() in low_map and low_map[k.lower()].strip()), "")
+                if u and p:
+                    return u.strip(), p.strip()
+        except Exception:
+            pass
+    # Try form urlencoded
+    if "=" in text and ("&" in text or any(k in text.lower() for k in _PASS_KEYS)):
+        from urllib.parse import parse_qs
+
+        try:
+            qs = parse_qs(text, keep_blank_values=False)
+            low_qs = {k.lower(): v[0] for k, v in qs.items() if v}
+            u = next((low_qs[k.lower()] for k in _USER_KEYS if k.lower() in low_qs), "")
+            p = next((low_qs[k.lower()] for k in _PASS_KEYS if k.lower() in low_qs), "")
+            if u and p:
+                return u.strip(), p.strip()
+        except Exception:
+            pass
+    return "", ""
+
+
+def _parse_http_request_block(block: str, idx: int) -> Optional[dict[str, Any]]:
+    lines = [ln.rstrip("\r") for ln in block.splitlines()]
+    if not lines:
+        return None
+    m_start = _HTTP_FULL_START.match(lines[0].strip())
+    if not m_start:
+        return None
+    method, req_path = m_start.group(1).upper(), m_start.group(2).strip()
+    headers: dict[str, str] = {}
+    body_start = len(lines)
+    for i, ln in enumerate(lines[1:], 1):
+        if not ln.strip():
+            body_start = i + 1
+            break
+        if ":" not in ln:
+            # No colon header line — not a real raw HTTP header block
+            if i == 1:
+                return None
+            continue
+        k, _, v = ln.partition(":")
+        k, v = k.strip(), v.strip()
+        if k:
+            headers[k] = v
+
+    host = ""
+    cookie = ""
+    authorization = ""
+    custom_auth_headers: dict[str, str] = {}
+    for k, v in headers.items():
+        kl = k.lower()
+        if kl == "host":
+            host = v
+        elif kl == "cookie":
+            cookie = v
+        elif kl == "authorization":
+            authorization = v
+        elif kl in _CUSTOM_AUTH_HEADER_NAMES:
+            custom_auth_headers[k] = v
+
+    body = "\n".join(lines[body_start:]).strip()
+    username, password = _extract_creds_from_body(body)
+    if not (cookie or authorization or custom_auth_headers or (username and password)):
+        return None
+
+    target = host or "*"
+    login_url = ""
+    if username and password and host:
+        scheme = "https" if ":443" in host or host.endswith(":443") else "https"
+        if req_path.startswith("http"):
+            login_url = req_path
+        else:
+            login_url = f"{scheme}://{host}{req_path if req_path.startswith('/') else '/' + req_path}"
+    nb = normalize_binding({
+        "target": target,
+        "cookie": cookie,
+        "authorization": authorization,
+        "username": username,
+        "password": password,
+        "login_url": login_url,
+        "note": f"从 {method} {req_path} 抓包自动提取",
+    })
+    if custom_auth_headers:
+        nb["headers"].update(custom_auth_headers)
+        if "bearer" not in nb["kinds"]:
+            nb["kinds"].append("bearer")
+    if not nb["kinds"]:
+        return None
+    return _enrich_binding(nb, source_format="http_request", hint_text=f"{target} {username}", idx=idx, extra_headers=custom_auth_headers)
+
+
+def _parse_curl_block(block: str, idx: int) -> Optional[dict[str, Any]]:
+    # Join bash \ and cmd ^ line continuations
+    cleaned = re.sub(r"[\\^]\s*\r?\n\s*", " ", block.strip())
+    # Strip cmd ^ escaping on special chars when ^" is seen
+    cleaned = cleaned.replace('^"', '"').replace("^'", "'").replace("^&", "&").replace("^%", "%")
+    m_url = _URL_RE.search(cleaned)
+    target_url = m_url.group(1) if m_url else ""
+    host = _host_of(target_url) if target_url else "*"
+
+    cookie = ""
+    authorization = ""
+    custom_auth_headers: dict[str, str] = {}
+    username = ""
+    password = ""
+
+    # -H / --header "..." or '...'
+    for m_h in re.finditer(r"""(?i)(?:-H|--header)\s+(?:"([^"]+)"|'([^']+)')""", cleaned):
+        hdr = (m_h.group(1) or m_h.group(2) or "").strip()
+        if ":" not in hdr:
+            continue
+        k, _, v = hdr.partition(":")
+        k, v = k.strip(), v.strip()
+        kl = k.lower()
+        if kl == "cookie":
+            cookie = v
+        elif kl == "authorization":
+            authorization = v
+        elif kl in _CUSTOM_AUTH_HEADER_NAMES:
+            custom_auth_headers[k] = v
+
+    # -b / --cookie
+    if not cookie:
+        m_b = re.search(r"""(?i)(?:-b|--cookie)\s+(?:"([^"]+)"|'([^']+)'|(\S+))""", cleaned)
+        if m_b:
+            cookie = (m_b.group(1) or m_b.group(2) or m_b.group(3) or "").strip()
+
+    # -u / --user user:pass
+    m_u = re.search(r"""(?i)(?:-u|--user)\s+(?:"([^"]+)"|'([^']+)'|(\S+))""", cleaned)
+    if m_u:
+        raw_u = (m_u.group(1) or m_u.group(2) or m_u.group(3) or "").strip()
+        if ":" in raw_u:
+            username, _, password = raw_u.partition(":")
+
+    # -d / --data / --data-raw / --data-binary
+    if not (username and password):
+        for m_d in re.finditer(r"""(?i)(?:-d|--data(?:-raw|-binary|-urlencode)?)\s+(?:\$'([^']*)'|'([^']*)'|"((?:\\.|[^"\\])*)")""", cleaned):
+            body = (m_d.group(1) or m_d.group(2) or m_d.group(3) or "").replace('\\"', '"').replace("\\'", "'")
+            u, p = _extract_creds_from_body(body)
+            if u and p:
+                username, password = u, p
+                break
+
+    if not (cookie or authorization or custom_auth_headers or (username and password)):
+        return None
+    nb = normalize_binding({
+        "target": host or "*",
+        "cookie": cookie,
+        "authorization": authorization,
+        "username": username,
+        "password": password,
+        "login_url": target_url if (username and password) else "",
+        "note": "从 cURL 命令自动提取",
+    })
+    if custom_auth_headers:
+        nb["headers"].update(custom_auth_headers)
+        if "bearer" not in nb["kinds"]:
+            nb["kinds"].append("bearer")
+    if not nb["kinds"]:
+        return None
+    return _enrich_binding(nb, source_format="curl", hint_text=f"{target_url} {username}", idx=idx, extra_headers=custom_auth_headers)
+
+
+def _parse_fetch_block(block: str, idx: int) -> Optional[dict[str, Any]]:
+    m_url = _URL_RE.search(block)
+    target_url = m_url.group(1) if m_url else ""
+    host = _host_of(target_url) if target_url else "*"
+
+    cookie = ""
+    authorization = ""
+    custom_auth_headers: dict[str, str] = {}
+    for m_kv in re.finditer(r"""["']([A-Za-z0-9_\-]+)["']\s*:\s*["']([^"']+)["']""", block):
+        k, v = m_kv.group(1).strip(), m_kv.group(2).strip()
+        kl = k.lower()
+        if kl == "cookie":
+            cookie = v
+        elif kl == "authorization":
+            authorization = v
+        elif kl in _CUSTOM_AUTH_HEADER_NAMES:
+            custom_auth_headers[k] = v
+
+    username = ""
+    password = ""
+    m_body = re.search(r"""["']?body["']?\s*:\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')""", block)
+    if m_body:
+        raw_body = (m_body.group(1) or m_body.group(2) or "").replace('\\"', '"').replace("\\'", "'")
+        username, password = _extract_creds_from_body(raw_body)
+
+    if not (cookie or authorization or custom_auth_headers or (username and password)):
+        return None
+    nb = normalize_binding({
+        "target": host or "*",
+        "cookie": cookie,
+        "authorization": authorization,
+        "username": username,
+        "password": password,
+        "login_url": target_url if (username and password) else "",
+        "note": "从 fetch 请求自动提取",
+    })
+    if custom_auth_headers:
+        nb["headers"].update(custom_auth_headers)
+        if "bearer" not in nb["kinds"]:
+            nb["kinds"].append("bearer")
+    if not nb["kinds"]:
+        return None
+    return _enrich_binding(nb, source_format="fetch", hint_text=f"{target_url} {username}", idx=idx, extra_headers=custom_auth_headers)
+
+
+def _parse_natural_language_segment(seg: str, idx: int) -> Optional[dict[str, Any]]:
+    text = seg.strip()
+    if not text:
+        return None
+    m_url = _URL_RE.search(text)
+    found_url = m_url.group(1) if m_url else ""
+    host = _host_of(found_url) if found_url else "*"
+
+    username = ""
+    password = ""
+    m_up = _USER_PASS_LINE.search(text)
+    if m_up:
+        username, password = m_up.group(1).strip(), m_up.group(2).strip()
+    else:
+        m_u = _NL_ACCOUNT_RE.search(text)
+        m_p = _NL_PASS_RE.search(text)
+        if m_u and m_p:
+            username, password = m_u.group(1).strip(), m_p.group(1).strip()
+        else:
+            # Check inline "alice/Pass123" or "alice:Pass123" inside Chinese prose
+            m_pair = re.search(r"(?<![/:A-Za-z0-9])([A-Za-z][A-Za-z0-9_.\-]{1,40})\s*[:/]\s*([^\s,，;；。/]{4,64})", text)
+            if m_pair and not m_pair.group(1).lower().startswith(("http", "https")):
+                cand_u, cand_p = m_pair.group(1), m_pair.group(2)
+                if not (cand_p.isdigit() and "." in cand_u):
+                    username, password = cand_u, cand_p
+
+    cookie = ""
+    m_ck = _COOKIE_HEADER_RE.search(text) or _NL_COOKIE_RE.search(text)
+    if m_ck:
+        raw_ck = m_ck.group(1).strip()
+        # Trim trailing natural-language clause like "，token是..."
+        raw_ck = re.split(r"[,，]\s*(?:token|bearer|jwt|authorization|登录|密码|用户)", raw_ck, maxsplit=1, flags=re.I)[0].strip()
+        if "=" in raw_ck:
+            cookie = raw_ck
+
+    authorization = ""
+    m_auth = _AUTH_HEADER_RE.search(text)
+    if m_auth:
+        authorization = m_auth.group(1).strip()
+    else:
+        m_jwt = _JWT_RE.search(text)
+        if m_jwt:
+            authorization = f"Bearer {m_jwt.group(1)}"
+        else:
+            m_tok = _NL_TOKEN_RE.search(text)
+            if m_tok:
+                tok = m_tok.group(1).strip()
+                authorization = tok if tok.lower().startswith("bearer ") else f"Bearer {tok}"
+
+    if not (cookie or authorization or (username and password)):
+        return None
+    nb = normalize_binding({
+        "target": host or "*",
+        "username": username,
+        "password": password,
+        "cookie": cookie,
+        "authorization": authorization,
+        "login_url": found_url if (username and password) else "",
+        "note": text[:100],
+    })
+    if not nb["kinds"]:
+        return None
+    return _enrich_binding(nb, source_format="natural_language", hint_text=text, idx=idx)
 
 
 def _split_cred_line(line: str) -> Optional[dict[str, str]]:
@@ -190,35 +581,92 @@ def _parse_auth_line(line: str) -> Optional[dict[str, Any]]:
     return _split_cred_line(line)
 
 
-def parse_auth_batch(text: str) -> list[dict[str, Any]]:
-    """把批量文本拆成多条凭据绑定（已 normalize，带 kinds）。
+def _split_smart_blocks(text: str) -> list[str]:
+    """Split mixed pasted text into blocks, keeping raw HTTP header+body together."""
+    raw = (text or "").replace("\r\n", "\n").strip()
+    if not raw:
+        return []
+    raw_blocks = [b.strip() for b in re.split(r"\n\s*\n+", raw) if b.strip()]
+    merged: list[str] = []
+    i = 0
+    while i < len(raw_blocks):
+        cur = raw_blocks[i]
+        if (
+            i + 1 < len(raw_blocks)
+            and _HTTP_FULL_START.match(cur.splitlines()[0].strip())
+            and not _HTTP_FULL_START.match(raw_blocks[i + 1].splitlines()[0].strip())
+            and not _CURL_START_RE.match(raw_blocks[i + 1])
+            and not _FETCH_START_RE.match(raw_blocks[i + 1])
+        ):
+            nxt = raw_blocks[i + 1].strip()
+            if nxt.startswith("{") or ("=" in nxt and ":" not in nxt.split("=")[0]):
+                merged.append(f"{cur}\n\n{nxt}")
+                i += 2
+                continue
+        merged.append(cur)
+        i += 1
+    return merged
 
-    支持每行一条：
-    - 头格式：Cookie: ... / Authorization: Bearer ... / 账号: ... 密码: ...
-    - 结构格式：user:pass / user/pass / user,pass / user pass
-    - 带目标：host|user|pass / user:pass@host / host user pass
-    - 注释行（#、//、; 开头）与空行忽略
-    """
+
+def parse_auth_batch(text: str) -> list[dict[str, Any]]:
+    """智能多格式凭据解析：兼容批量行 + 原始 HTTP 请求 + cURL + fetch + 自然语言段落。"""
     out: list[dict[str, Any]] = []
-    for raw_line in (text or "").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith(_COMMENT_PREFIXES):
-            continue
-        parsed = _parse_auth_line(line)
-        if not parsed:
-            continue
-        nb = normalize_binding(parsed)
-        if nb["kinds"]:
-            out.append(nb)
+    idx = 1
+    for block in _split_smart_blocks(text):
+        # 1. Chrome DevTools cURL block
+        if _CURL_START_RE.match(block):
+            rec = _parse_curl_block(block, idx)
+            if rec:
+                out.append(rec)
+                idx += 1
+                continue
+        # 2. Chrome DevTools fetch(...) block
+        if _FETCH_START_RE.match(block):
+            rec = _parse_fetch_block(block, idx)
+            if rec:
+                out.append(rec)
+                idx += 1
+                continue
+        # 3. Burp / Raw HTTP request block (only if it has real headers or body creds)
+        if _HTTP_FULL_START.match(block.splitlines()[0].strip()):
+            rec = _parse_http_request_block(block, idx)
+            if rec:
+                out.append(rec)
+                idx += 1
+                continue
+        # 4. Legacy line-by-line + natural language fallback
+        for raw_line in block.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith(_COMMENT_PREFIXES):
+                continue
+            parsed = _parse_auth_line(line)
+            if parsed:
+                nb = normalize_binding(parsed)
+                if nb["kinds"]:
+                    out.append(_enrich_binding(nb, source_format="batch_line", hint_text=line, idx=idx))
+                    idx += 1
+                    continue
+            # Check natural language multi-account segments (e.g. separated by ； or ;)
+            if any(k in line.lower() for k in ("账号", "帐号", "密码", "cookie", "token", "bearer", "jwt", "管理员", "用户a", "用户b", "eyj")):
+                for seg in re.split(r"[；;]+", line):
+                    seg = seg.strip()
+                    if not seg:
+                        continue
+                    rec = _parse_natural_language_segment(seg, idx)
+                    if rec:
+                        out.append(rec)
+                        idx += 1
     return out
 
 
 def preview_auth_batch(text: str, limit: int = 500) -> dict[str, Any]:
-    """供创建/编辑任务前端批量导入实时预览：统计 + 绑定样本 + 忽略行（不落库）。"""
+    """供创建/编辑任务与凭据保险库前端实时预览（全脱敏，不回显明文密码/Token）。"""
     lines = [ln.strip() for ln in (text or "").splitlines()]
     lines = [ln for ln in lines if ln and not ln.startswith(_COMMENT_PREFIXES)]
     bindings = parse_auth_batch(text)
-    ignored = [ln for ln in lines if _parse_auth_line(ln) is None]
+    # Keep legacy ignored line accounting clean when no block-level parser matched
+    has_block_format = any(b.get("source_format") in ("http_request", "curl", "fetch", "natural_language") for b in bindings)
+    ignored = [] if has_block_format else [ln for ln in lines if _parse_auth_line(ln) is None]
     by_kind: dict[str, int] = {}
     for b in bindings:
         for k in b.get("kinds") or []:

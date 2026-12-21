@@ -54,7 +54,6 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
   type AuthBindingInput,
-  type CreateTaskCredentialInput,
   type CustomToolItem,
   type ParseAuthBatchResult,
   type ParseForbiddenOpsResult,
@@ -79,17 +78,6 @@ interface EditableGoal {
   criteria: string;
   kind?: string;
   match?: string[];
-}
-
-interface InlineVaultRole {
-  id: string;
-  role_name: string;
-  auth_kind: "json" | "form" | "cookie" | "bearer";
-  login_url: string;
-  username: string;
-  password: string;
-  totp_secret: string;
-  cookies_or_token: string;
 }
 
 interface CreateTaskDialogProps {
@@ -209,18 +197,13 @@ function makeDraftId(): string {
   return `draft_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function makeEmptyRole(roleName = "user_a"): InlineVaultRole {
-  return {
-    id: `role_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    role_name: roleName,
-    auth_kind: "json",
-    login_url: "",
-    username: "",
-    password: "",
-    totp_secret: "",
-    cookies_or_token: "",
-  };
-}
+const SOURCE_FORMAT_LABELS: Record<string, string> = {
+  http_request: "HTTP 抓包",
+  curl: "cURL",
+  fetch: "fetch",
+  natural_language: "自然语言",
+  batch_line: "批量行",
+};
 
 export function CreateTaskDialog({
   open,
@@ -263,13 +246,10 @@ export function CreateTaskDialog({
   const [queryParsed, setQueryParsed] = React.useState<ParseQueryResult | null>(null);
   const [targetsParsed, setTargetsParsed] = React.useState<ParseTargetsResult | null>(null);
 
-  // Guardrails, vault & advanced options
+  // Guardrails, smart credential paste & advanced options
   const [selectedVulns, setSelectedVulns] = React.useState<string[]>([]);
   const [selectedCustomToolNames, setSelectedCustomToolNames] = React.useState<string[]>([]);
-  const [vaultOpen, setVaultOpen] = React.useState(false);
-  const [enableVaultCreds, setEnableVaultCreds] = React.useState(false);
-  const [vaultRoles, setVaultRoles] = React.useState<InlineVaultRole[]>([makeEmptyRole("user_a")]);
-  const [batchAuthOpen, setBatchAuthOpen] = React.useState(false);
+  const [vaultOpen, setVaultOpen] = React.useState(true);
   const [authText, setAuthText] = React.useState("");
   const [authParsed, setAuthParsed] = React.useState<ParseAuthBatchResult | null>(null);
 
@@ -598,9 +578,7 @@ export function CreateTaskDialog({
     setManualText("");
     setSkipSiteRecon(false);
     setSelectedVulns([]);
-    setVaultOpen(false);
-    setEnableVaultCreds(false);
-    setVaultRoles([makeEmptyRole("user_a")]);
+    setVaultOpen(true);
     setAuthText("");
     setAuthParsed(null);
     setMaxTaskTokens(0);
@@ -741,25 +719,10 @@ export function CreateTaskDialog({
         });
       }
 
-      if (enableVaultCreds) {
-        for (const r of vaultRoles) {
-          const hasSecret =
-            Boolean(r.password.trim()) || Boolean(r.cookies_or_token.trim()) || Boolean(r.username.trim());
-          if (!r.role_name.trim() || !hasSecret) continue;
-          const credBody: CreateTaskCredentialInput = {
-            role_name: r.role_name.trim(),
-            auth_kind: r.auth_kind,
-            login_url: r.login_url.trim(),
-            username: r.username.trim(),
-            password: r.password,
-            totp_secret: r.totp_secret.trim() || undefined,
-            cookies: r.auth_kind === "cookie" ? r.cookies_or_token.trim() : undefined,
-            token: r.auth_kind === "bearer" ? r.cookies_or_token.trim() : undefined,
-          };
-          try {
-            await riddleApi.createTaskCredential(saved.id, credBody);
-          } catch {}
-        }
+      if (authText.trim() && isEdit) {
+        try {
+          await riddleApi.importSmartCredentials(saved.id, authText.trim());
+        } catch {}
       }
 
       if (autoGoals) {
@@ -1481,155 +1444,57 @@ export function CreateTaskDialog({
                 </div>
               </div>
 
-              {/* Collapsible Encrypted Credential Vault */}
+              {/* Smart Natural-Language / Raw-Request Credential Paste */}
               <Collapsible open={vaultOpen} onOpenChange={setVaultOpen} className="rounded-xl border border-border/80 bg-card">
                 <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium hover:bg-muted/30">
                   <span className="flex items-center gap-1.5">
                     <KeyRound className="size-3.5 text-primary" />
-                    加密凭据保险库
+                    智能凭据直贴（加密托管）
                   </span>
-                  <ChevronRight
-                    className={cn("size-3.5 text-muted-foreground transition-transform", vaultOpen && "rotate-90")}
-                  />
+                  <div className="flex items-center gap-1.5">
+                    {authParsed && authParsed.parsed > 0 ? (
+                      <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                        已识别 {authParsed.parsed}
+                      </Badge>
+                    ) : null}
+                    <ChevronRight
+                      className={cn("size-3.5 text-muted-foreground transition-transform", vaultOpen && "rotate-90")}
+                    />
+                  </div>
                 </CollapsibleTrigger>
                 <CollapsibleContent className="space-y-2.5 border-t border-border/60 p-3">
-                  <label className="flex cursor-pointer items-center justify-between text-[11px]">
-                    <span className="text-muted-foreground">启用多角色登录凭据</span>
-                    <Switch checked={enableVaultCreds} onCheckedChange={setEnableVaultCreds} />
-                  </label>
-
-                  {enableVaultCreds ? (
-                    <div className="space-y-2">
-                      {vaultRoles.map((role, idx) => (
-                        <div key={role.id} className="space-y-1.5 rounded-lg border bg-muted/20 p-2 text-xs">
-                          <div className="flex items-center gap-1.5">
-                            <Input
-                              className="h-7 flex-1 font-mono text-[11px]"
-                              placeholder="角色名"
-                              value={role.role_name}
-                              onChange={(e) =>
-                                setVaultRoles((prev) =>
-                                  prev.map((r, i) => (i === idx ? { ...r, role_name: e.target.value } : r)),
-                                )
-                              }
-                            />
-                            <Select
-                              value={role.auth_kind}
-                              onValueChange={(v) =>
-                                setVaultRoles((prev) =>
-                                  prev.map((r, i) =>
-                                    i === idx ? { ...r, auth_kind: v as InlineVaultRole["auth_kind"] } : r,
-                                  ),
-                                )
-                              }
-                            >
-                              <SelectTrigger className="h-7 w-[88px] text-[11px]">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="json">JSON</SelectItem>
-                                <SelectItem value="form">表单</SelectItem>
-                                <SelectItem value="cookie">Cookie</SelectItem>
-                                <SelectItem value="bearer">Token</SelectItem>
-                              </SelectContent>
-                            </Select>
-                            {vaultRoles.length > 1 ? (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="size-6 text-destructive"
-                                onClick={() => setVaultRoles((prev) => prev.filter((_, i) => i !== idx))}
-                              >
-                                <Trash2 className="size-3" />
-                              </Button>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    无需填参数。直接粘贴自然语言账号、登录后 Burp 原始 HTTP 请求、Copy as cURL 或 fetch，系统自动识别、AES 加密并热注入蜂群。
+                  </p>
+                  <Textarea
+                    rows={5}
+                    className="bg-background font-mono text-[11px] leading-relaxed"
+                    placeholder={"可直接混贴任意格式：\n1) 管理员 admin 密码 Admin@123 登录 https://app.example.com/login\n2) 普通用户A: alice/Pass123；用户B cookie: sid=xxx\n3) 粘贴 Burp 请求 / curl 命令 / fetch(...) 代码"}
+                    value={authText}
+                    onChange={(e) => setAuthText(e.target.value)}
+                  />
+                  {authParsed && authParsed.bindings.length > 0 ? (
+                    <div className="max-h-40 space-y-1.5 overflow-y-auto">
+                      {authParsed.bindings.slice(0, 8).map((b, idx) => (
+                        <div key={`${b.role_name || idx}-${idx}`} className="rounded-lg border border-border/70 bg-muted/20 px-2.5 py-1.5 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono font-semibold text-foreground">{b.role_name || `role_${idx + 1}`}</span>
+                            <Badge variant="outline" className="h-4 px-1 text-[9px]">
+                              {SOURCE_FORMAT_LABELS[b.source_format || ""] || b.source_format || "已识别"}
+                            </Badge>
+                            {b.target && b.target !== "*" ? (
+                              <span className="truncate font-mono text-[10px] text-muted-foreground">{b.target}</span>
                             ) : null}
                           </div>
-                          {role.auth_kind === "cookie" || role.auth_kind === "bearer" ? (
-                            <Input
-                              className="h-7 font-mono text-[11px]"
-                              placeholder="粘贴 Cookie / Token"
-                              value={role.cookies_or_token}
-                              onChange={(e) =>
-                                setVaultRoles((prev) =>
-                                  prev.map((r, i) => (i === idx ? { ...r, cookies_or_token: e.target.value } : r)),
-                                )
-                              }
-                            />
-                          ) : (
-                            <div className="space-y-1">
-                              <Input
-                                className="h-7 text-[11px]"
-                                placeholder="用户名"
-                                value={role.username}
-                                onChange={(e) =>
-                                  setVaultRoles((prev) =>
-                                    prev.map((r, i) => (i === idx ? { ...r, username: e.target.value } : r)),
-                                  )
-                                }
-                              />
-                              <Input
-                                type="password"
-                                className="h-7 text-[11px]"
-                                placeholder="密码（AES 加密）"
-                                value={role.password}
-                                onChange={(e) =>
-                                  setVaultRoles((prev) =>
-                                    prev.map((r, i) => (i === idx ? { ...r, password: e.target.value } : r)),
-                                  )
-                                }
-                              />
-                              <Input
-                                className="h-7 font-mono text-[11px]"
-                                placeholder="登录 URL（可选）"
-                                value={role.login_url}
-                                onChange={(e) =>
-                                  setVaultRoles((prev) =>
-                                    prev.map((r, i) => (i === idx ? { ...r, login_url: e.target.value } : r)),
-                                  )
-                                }
-                              />
-                            </div>
-                          )}
+                          <div className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
+                            {b.masked_preview || (b.kinds || []).join(" / ")}
+                          </div>
                         </div>
                       ))}
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-7 w-full gap-1 text-[11px]"
-                        onClick={() =>
-                          setVaultRoles((prev) => [
-                            ...prev,
-                            makeEmptyRole(prev.length === 1 ? "user_b" : `role_${prev.length + 1}`),
-                          ])
-                        }
-                      >
-                        <Plus className="size-3" /> 添加对比角色
-                      </Button>
-                    </div>
-                  ) : null}
-
-                  <button
-                    type="button"
-                    onClick={() => setBatchAuthOpen((v) => !v)}
-                    className="w-full text-left text-[11px] text-primary hover:underline"
-                  >
-                    {batchAuthOpen ? "收起批量粘贴" : "批量粘贴 Cookie/Token"}
-                  </button>
-                  {batchAuthOpen ? (
-                    <div className="space-y-1.5">
-                      <Textarea
-                        rows={2}
-                        className="bg-background font-mono text-[11px]"
-                        placeholder="https://app.example.com Cookie: sid=xxx"
-                        value={authText}
-                        onChange={(e) => setAuthText(e.target.value)}
-                      />
-                      {authParsed ? (
-                        <Badge variant="secondary" className="text-[10px]">
-                          已识别 {authParsed.parsed} 条
-                        </Badge>
+                      {authParsed.bindings.length > 8 ? (
+                        <div className="text-center text-[10px] text-muted-foreground">
+                          另有 {authParsed.bindings.length - 8} 条已识别，创建后统一加密入库
+                        </div>
                       ) : null}
                     </div>
                   ) : null}

@@ -27,6 +27,7 @@ import { Progress } from "@/components/ui/progress";
 import { Textarea } from "@/components/ui/textarea";
 import {
   riddleApi,
+  type ParseAuthBatchResult,
   type TaskCredentialItem,
   type TaskIntentsResponse,
 } from "@/lib/riddle-api";
@@ -44,13 +45,13 @@ const DIMENSION_OPTIONS = [
   { id: "audit_verify", label: "存量线索复核与证据闭环" },
 ];
 
-const AUTH_KIND_OPTIONS = [
-  { id: "cookie", label: "Cookie 会话态" },
-  { id: "bearer", label: "Bearer / JWT Token" },
-  { id: "form", label: "表单登录 (支持 TOTP)" },
-  { id: "json", label: "JSON API 登录 (支持 TOTP)" },
-  { id: "basic", label: "HTTP Basic 认证" },
-];
+const SOURCE_FORMAT_LABELS: Record<string, string> = {
+  http_request: "HTTP 抓包",
+  curl: "cURL",
+  fetch: "fetch",
+  natural_language: "自然语言",
+  batch_line: "批量行",
+};
 
 function dimStateStyle(state: string): { label: string; cls: string } {
   switch (state) {
@@ -232,11 +233,11 @@ export function IntentFrontierPanel({
           </CardContent>
         </Card>
 
-        {/* Planner Cross-Wakeup Todo + Manual Intent Injection */}
+        {/* Natural-Language Live Directive Broadcast */}
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-base">Planner 待办与人工注入</CardTitle>
-            <CardDescription className="text-xs">跨唤醒持久待办清单，支持随时人工插队高优探索意图</CardDescription>
+            <CardTitle className="text-base">自然语言实时指挥</CardTitle>
+            <CardDescription className="text-xs">无需选维度填参数，一句话直接下发给蜂群自行拆解执行</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             {todos.length > 0 ? (
@@ -261,40 +262,45 @@ export function IntentFrontierPanel({
               </div>
             ) : null}
 
-            <form onSubmit={(e) => void handleCreateIntent(e)} className="space-y-2 pt-1">
-              <Input
-                placeholder="目标 URL（如 https://app.example.com）"
-                value={targetUrl}
-                onChange={(e) => setTargetUrl(e.target.value)}
-                className="h-8 text-xs font-mono"
-              />
-              <select
-                value={dimension}
-                onChange={(e) => setDimension(e.target.value)}
-                className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs"
-              >
-                {DIMENSION_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label} ({opt.id})
-                  </option>
-                ))}
-              </select>
-              <Input
-                placeholder="专攻命题标题（如：核验订单导出接口跨租户越权）"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="h-8 text-xs"
-              />
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const text = directive.trim() || title.trim();
+                if (!text) {
+                  toast.error("请输入一句指挥指令");
+                  return;
+                }
+                setAdding(true);
+                try {
+                  await riddleApi.createTaskIntent(taskId, {
+                    target_url: targetUrl.trim() || "https://auto.local",
+                    dimension: "auth_idor",
+                    title: text.slice(0, 60),
+                    directive: text,
+                    priority: 220,
+                  });
+                  setTitle("");
+                  setDirective("");
+                  toast.success("指令已注入蜂群前沿队列");
+                  await onRefresh();
+                } catch (err) {
+                  toast.error(`下发失败：${err instanceof Error ? err.message : String(err)}`);
+                } finally {
+                  setAdding(false);
+                }
+              }}
+              className="space-y-2.5 pt-1"
+            >
               <Textarea
-                rows={2}
-                placeholder="可选具体指令与假设…"
+                rows={5}
+                placeholder={"例如：\n优先测订单导出接口的水平越权，带上刚贴的 user_b 会话；如果遇 403/429 自动降速并换代理。"}
                 value={directive}
                 onChange={(e) => setDirective(e.target.value)}
-                className="text-xs"
+                className="text-xs leading-relaxed"
               />
-              <Button type="submit" size="sm" variant="secondary" className="w-full h-8 text-xs" disabled={adding}>
-                {adding ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <Plus className="mr-1.5 size-3.5" />}
-                注入高优探索意图
+              <Button type="submit" size="sm" className="w-full h-8 text-xs" disabled={adding}>
+                {adding ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <Sparkles className="mr-1.5 size-3.5" />}
+                广播指令至智能体
               </Button>
             </form>
           </CardContent>
@@ -409,45 +415,35 @@ export function CredentialVaultPanel({
   onRefresh: () => Promise<void> | void;
 }) {
   const [saving, setSaving] = React.useState(false);
-  const [roleName, setRoleName] = React.useState("user_a");
-  const [authKind, setAuthKind] = React.useState("cookie");
-  const [targetScope, setTargetScope] = React.useState("*");
-  const [loginUrl, setLoginUrl] = React.useState("");
-  const [username, setUsername] = React.useState("");
-  const [secretValue, setSecretValue] = React.useState("");
-  const [totpSecret, setTotpSecret] = React.useState("");
-  const [note, setNote] = React.useState("");
+  const [rawText, setRawText] = React.useState("");
+  const [parsed, setParsed] = React.useState<ParseAuthBatchResult | null>(null);
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!roleName.trim()) {
-      toast.error("请填写角色标识（如 admin / user_a / user_b）");
+  React.useEffect(() => {
+    if (!rawText.trim()) {
+      setParsed(null);
       return;
     }
-    if (!secretValue.trim()) {
-      toast.error("请填写密码、Token 或 Cookie 值");
+    const timer = setTimeout(() => {
+      riddleApi.parseAuthBatch(rawText.trim()).then(setParsed).catch(() => setParsed(null));
+    }, 380);
+    return () => clearTimeout(timer);
+  }, [rawText]);
+
+  const handleSmartImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rawText.trim()) {
+      toast.error("请直接粘贴自然语言账号、Raw HTTP 抓包、cURL 或 fetch 代码");
       return;
     }
     setSaving(true);
     try {
-      await riddleApi.createTaskCredential(taskId, {
-        role_name: roleName.trim(),
-        auth_kind: authKind,
-        target_scope: targetScope.trim() || "*",
-        login_url: loginUrl.trim(),
-        username: username.trim(),
-        password: authKind === "form" || authKind === "json" || authKind === "basic" ? secretValue : "",
-        token: authKind === "bearer" ? secretValue.trim() : "",
-        cookies: authKind === "cookie" ? secretValue.trim() : "",
-        totp_secret: totpSecret.trim(),
-        note: note.trim(),
-      });
-      setSecretValue("");
-      setTotpSecret("");
-      toast.success(`角色 ${roleName.trim()} 凭据已加密入库`);
+      const res = await riddleApi.importSmartCredentials(taskId, rawText.trim());
+      setRawText("");
+      setParsed(null);
+      toast.success(`已自动识别并加密注入 ${res.imported} 条凭据（实时热注入蜂群）`);
       await onRefresh();
     } catch (err) {
-      toast.error(`保存凭据失败：${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`智能导入失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setSaving(false);
     }
@@ -475,117 +471,49 @@ export function CredentialVaultPanel({
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-      {/* Add Encrypted Role Credential */}
+      {/* Zero-Form Smart Credential Paste */}
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="flex items-center gap-2 text-base">
-            <Lock className="size-4 text-primary" /> 录入多角色加密凭据
+            <Lock className="size-4 text-primary" /> 智能凭据直贴（热注入蜂群）
           </CardTitle>
           <CardDescription className="text-xs">
-            采用认证加密落库，提示词零明文暴露；支持 RFC 6238 TOTP 动态口令与连续 401/403 自动熔断保护。
+            无需手动填任何参数。直接粘贴自然语言多账号、登录后 Burp 原始请求、Copy as cURL 或 fetch，自动加密入库并同步到运行中的蜂群。
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={(e) => void handleCreate(e)} className="space-y-2.5 text-xs">
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label className="text-[11px]">角色标识 (session_role)</Label>
-                <Input
-                  placeholder="admin / user_a / user_b"
-                  value={roleName}
-                  onChange={(e) => setRoleName(e.target.value)}
-                  className="h-8 text-xs font-mono"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-[11px]">认证方式</Label>
-                <select
-                  value={authKind}
-                  onChange={(e) => setAuthKind(e.target.value)}
-                  className="flex h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-                >
-                  {AUTH_KIND_OPTIONS.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label className="text-[11px]">适用域名范围</Label>
-                <Input
-                  placeholder="* 或 *.example.com"
-                  value={targetScope}
-                  onChange={(e) => setTargetScope(e.target.value)}
-                  className="h-8 text-xs font-mono"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-[11px]">登录/探活 URL</Label>
-                <Input
-                  placeholder="https://app.example.com/login"
-                  value={loginUrl}
-                  onChange={(e) => setLoginUrl(e.target.value)}
-                  className="h-8 text-xs font-mono"
-                />
-              </div>
-            </div>
-
-            {authKind === "form" || authKind === "json" || authKind === "basic" ? (
-              <div className="space-y-1">
-                <Label className="text-[11px]">登录账号 (username)</Label>
-                <Input
-                  placeholder="test_user_a"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  className="h-8 text-xs font-mono"
-                />
-              </div>
-            ) : null}
-
-            <div className="space-y-1">
-              <Label className="text-[11px]">
-                {authKind === "cookie"
-                  ? "Cookie 字符串（如 SESSION=xxx; uid=101）"
-                  : authKind === "bearer"
-                    ? "Bearer / JWT Token"
-                    : "登录密码（加密托管，不进模型上下文）"}
-              </Label>
-              <Input
-                type="password"
-                placeholder="敏感凭据密文存储"
-                value={secretValue}
-                onChange={(e) => setSecretValue(e.target.value)}
-                className="h-8 text-xs font-mono"
-              />
-            </div>
-
-            {authKind === "form" || authKind === "json" ? (
-              <div className="space-y-1">
-                <Label className="text-[11px]">TOTP 二步验证种子（可选 Base32）</Label>
-                <Input
-                  type="password"
-                  placeholder="JBSWY3DPEHPK3PXP"
-                  value={totpSecret}
-                  onChange={(e) => setTotpSecret(e.target.value)}
-                  className="h-8 text-xs font-mono"
-                />
-              </div>
-            ) : null}
-
-            <Input
-              placeholder="备注说明（如：普通租户 A 账号，用于水平越权对照）"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              className="h-8 text-xs"
+          <form onSubmit={(e) => void handleSmartImport(e)} className="space-y-3 text-xs">
+            <Textarea
+              rows={9}
+              placeholder={"支持任意混合粘贴：\n\n管理员 admin 密码 Admin@123 登录 https://app.example.com/login\n\n普通用户A: alice/Pass123；用户B cookie: sid=xxx\n\ncurl 'https://app.example.com/api/me' -H 'Authorization: Bearer eyJ...'\n\nGET /api/profile HTTP/1.1\nHost: app.example.com\nCookie: SESSION=abc"}
+              value={rawText}
+              onChange={(e) => setRawText(e.target.value)}
+              className="font-mono text-[11px] leading-relaxed"
             />
-
+            {parsed && parsed.bindings.length > 0 ? (
+              <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-lg border bg-muted/15 p-2">
+                <div className="text-[11px] font-medium text-muted-foreground">
+                  实时预览（已脱敏 · 共识别 {parsed.parsed} 条）
+                </div>
+                {parsed.bindings.slice(0, 8).map((b, idx) => (
+                  <div key={`${b.role_name || idx}-${idx}`} className="rounded border bg-background px-2 py-1 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono font-semibold">{b.role_name || `role_${idx + 1}`}</span>
+                      <Badge variant="outline" className="h-4 px-1 text-[9px]">
+                        {SOURCE_FORMAT_LABELS[b.source_format || ""] || b.source_format || "已识别"}
+                      </Badge>
+                      {b.target && b.target !== "*" ? (
+                        <span className="truncate font-mono text-[10px] text-muted-foreground">{b.target}</span>
+                      ) : null}
+                    </div>
+                    <div className="truncate font-mono text-[10px] text-muted-foreground">{b.masked_preview}</div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
             <Button type="submit" size="sm" className="w-full h-8 text-xs" disabled={saving}>
               {saving ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <KeyRound className="mr-1.5 size-3.5" />}
-              加密保存至凭据保险库
+              自动识别并加密注入智能体
             </Button>
           </form>
         </CardContent>

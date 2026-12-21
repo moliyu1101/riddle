@@ -40,6 +40,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { riddleApi, type UnifiedToolCatalogItem } from "@/lib/riddle-api";
 import { type AtomicPrimitiveItem, v3Api } from "@/lib/v3-api";
@@ -72,6 +73,8 @@ export default function ToolsDirectoryPage() {
   const [saving, setSaving] = React.useState(false);
 
   const [createOpen, setCreateOpen] = React.useState(false);
+  const [createMode, setCreateMode] = React.useState<"paste" | "manual">("paste");
+  const [pasteRequest, setPasteRequest] = React.useState("");
   const [newName, setNewName] = React.useState("");
   const [newDesc, setNewDesc] = React.useState("");
   const [newKind, setNewKind] = React.useState<"http_template" | "command_template" | "python_script">("http_template");
@@ -170,6 +173,75 @@ export default function ToolsDirectoryPage() {
       await loadTools();
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleCreateFromPaste = async () => {
+    const raw = pasteRequest.trim().replace(/[\\^]\s*\r?\n\s*/g, " ");
+    if (!raw) {
+      toast.error("请粘贴 cURL 命令或原始 HTTP 请求");
+      return;
+    }
+    try {
+      let method = "GET";
+      let url = "";
+      const headers: Record<string, string> = {};
+      if (/^curl(?:\.exe)?\s+/i.test(raw)) {
+        const mMethod = raw.match(/(?:-X|--request)\s+['"]?([A-Z]+)['"]?/i);
+        if (mMethod) method = mMethod[1].toUpperCase();
+        const mUrl = raw.match(/(https?:\/\/[^\s'"<>\\]+)/i);
+        if (mUrl) url = mUrl[1];
+        for (const mH of raw.matchAll(/(?:-H|--header)\s+(?:"([^"]+)"|'([^']+)')/gi)) {
+          const line = (mH[1] || mH[2] || "").trim();
+          const idx = line.indexOf(":");
+          if (idx > 0) headers[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+        }
+        if (/-d\s|--data/i.test(raw) && method === "GET") method = "POST";
+      } else {
+        const lines = pasteRequest.trim().replace(/\r\n/g, "\n").split("\n");
+        const mStart = lines[0].match(/^(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH)\s+(\S+)\s+HTTP/i);
+        if (!mStart) throw new Error("未识别到 cURL 或标准 HTTP 请求行");
+        method = mStart[1].toUpperCase();
+        const path = mStart[2];
+        let host = "";
+        for (const ln of lines.slice(1)) {
+          if (!ln.trim()) break;
+          const idx = ln.indexOf(":");
+          if (idx <= 0) continue;
+          const k = ln.slice(0, idx).trim();
+          const v = ln.slice(idx + 1).trim();
+          if (k.toLowerCase() === "host") host = v;
+          else headers[k] = v;
+        }
+        url = path.startsWith("http") ? path : `https://${host}${path}`;
+      }
+      if (!url) throw new Error("未能提取目标 URL");
+      const slug = (() => {
+        try {
+          const segs = new URL(url).pathname.split("/").filter(Boolean);
+          const clean = (segs[segs.length - 1] || "probe").toLowerCase().replace(/[^a-z0-9_]/g, "_");
+          return /^[a-z]/.test(clean) ? clean.slice(0, 32) : `tool_${clean.slice(0, 26)}`;
+        } catch {
+          return `http_probe_${Date.now().toString(36).slice(-4)}`;
+        }
+      })();
+      const finalName = newName.trim() || slug;
+      await riddleApi.upsertCustomTool({
+        name: finalName,
+        description: newDesc.trim() || `从 ${method} 请求自动生成`,
+        exec_kind: "http_template",
+        parameters_schema: { type: "object", properties: { base_url: { type: "string", description: "目标根地址（可选覆写）" } } },
+        template_spec: { method, url, headers },
+        enabled: true,
+      });
+      toast.success(`已自动生成工具 ${finalName}`);
+      setCreateOpen(false);
+      setPasteRequest("");
+      setNewName("");
+      setNewDesc("");
+      await loadTools();
+    } catch (err) {
+      toast.error(`生成失败：${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -435,58 +507,77 @@ export default function ToolsDirectoryPage() {
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>新建自定义工具</DialogTitle>
-            <DialogDescription>支持 HTTP 模板或受控命令模板，保存后自动暴露给引擎调用。</DialogDescription>
+            <DialogDescription>直接粘贴 cURL 或原始 HTTP 请求自动生成工具，无需手写 JSON Schema。</DialogDescription>
           </DialogHeader>
-          <div className="space-y-3 text-xs">
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="space-y-1">
-                <Label className="text-xs">工具名称 *</Label>
-                <Input className="font-mono text-xs" placeholder="my_probe" value={newName} onChange={(e) => setNewName(e.target.value)} />
+          <Tabs value={createMode} onValueChange={(v) => setCreateMode(v as "paste" | "manual")} className="space-y-3">
+            <TabsList className="grid w-full grid-cols-2">
+              <TabsTrigger value="paste" className="text-xs">粘贴 cURL / 请求（推荐）</TabsTrigger>
+              <TabsTrigger value="manual" className="text-xs">模板 JSON / Python</TabsTrigger>
+            </TabsList>
+            <TabsContent value="paste" className="space-y-2.5 text-xs">
+              <Textarea
+                rows={7}
+                className="font-mono text-[11px] leading-relaxed"
+                placeholder={"直接粘贴 Copy as cURL 或 Burp 原始 HTTP 请求：\n\ncurl 'https://app.example.com/api/info' -H 'X-Token: xxx'"}
+                value={pasteRequest}
+                onChange={(e) => setPasteRequest(e.target.value)}
+              />
+              <div className="grid grid-cols-2 gap-2.5">
+                <Input className="font-mono text-xs" placeholder="工具名（可选，自动生成）" value={newName} onChange={(e) => setNewName(e.target.value)} />
+                <Input className="text-xs" placeholder="用途说明（可选）" value={newDesc} onChange={(e) => setNewDesc(e.target.value)} />
+              </div>
+            </TabsContent>
+            <TabsContent value="manual" className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <Label className="text-xs">工具名称 *</Label>
+                  <Input className="font-mono text-xs" placeholder="my_probe" value={newName} onChange={(e) => setNewName(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">执行类型</Label>
+                  <Select
+                    value={newKind}
+                    onValueChange={(v) => {
+                      const kind = v as "http_template" | "command_template" | "python_script";
+                      setNewKind(kind);
+                      if (kind === "python_script") {
+                        setNewSpec(
+                          '{\n  "script": "import json, os\\nargs = json.loads(os.environ.get(\\"RIDDLE_TOOL_ARGS\\", \\"{}\\"))\\nprint(json.dumps({\\"ok\\": True, \\"echo\\": args}))"\n}',
+                        );
+                        setNewSchema('{\n  "type": "object",\n  "properties": {\n    "input": { "type": "string" }\n  }\n}');
+                      } else if (kind === "command_template") {
+                        setNewSpec('{\n  "command": "curl -sI {{url}}"\n}');
+                      } else {
+                        setNewSpec('{\n  "method": "GET",\n  "url": "{{url}}"\n}');
+                      }
+                    }}
+                  >
+                    <SelectTrigger className="text-xs"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="http_template">HTTP 模板</SelectItem>
+                      <SelectItem value="command_template">命令模板</SelectItem>
+                      <SelectItem value="python_script">Python 脚本（AST 审计）</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">执行类型</Label>
-                <Select
-                  value={newKind}
-                  onValueChange={(v) => {
-                    const kind = v as "http_template" | "command_template" | "python_script";
-                    setNewKind(kind);
-                    if (kind === "python_script") {
-                      setNewSpec(
-                        '{\n  "script": "import json, os\\nargs = json.loads(os.environ.get(\\"RIDDLE_TOOL_ARGS\\", \\"{}\\"))\\nprint(json.dumps({\\"ok\\": True, \\"echo\\": args}))"\n}',
-                      );
-                      setNewSchema('{\n  "type": "object",\n  "properties": {\n    "input": { "type": "string" }\n  }\n}');
-                    } else if (kind === "command_template") {
-                      setNewSpec('{\n  "command": "curl -sI {{url}}"\n}');
-                    } else {
-                      setNewSpec('{\n  "method": "GET",\n  "url": "{{url}}"\n}');
-                    }
-                  }}
-                >
-                  <SelectTrigger className="text-xs"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="http_template">HTTP 模板</SelectItem>
-                    <SelectItem value="command_template">命令模板</SelectItem>
-                    <SelectItem value="python_script">Python 脚本（AST 审计）</SelectItem>
-                  </SelectContent>
-                </Select>
+                <Label className="text-xs">描述</Label>
+                <Input className="text-xs" value={newDesc} onChange={(e) => setNewDesc(e.target.value)} />
               </div>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">描述</Label>
-              <Input className="text-xs" value={newDesc} onChange={(e) => setNewDesc(e.target.value)} />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">模板定义 (JSON)</Label>
-              <Textarea rows={4} className="font-mono text-[11px]" value={newSpec} onChange={(e) => setNewSpec(e.target.value)} />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">参数 Schema (JSON)</Label>
-              <Textarea rows={4} className="font-mono text-[11px]" value={newSchema} onChange={(e) => setNewSchema(e.target.value)} />
-            </div>
-          </div>
+              <div className="space-y-1">
+                <Label className="text-xs">模板定义 (JSON)</Label>
+                <Textarea rows={4} className="font-mono text-[11px]" value={newSpec} onChange={(e) => setNewSpec(e.target.value)} />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">参数 Schema (JSON)</Label>
+                <Textarea rows={4} className="font-mono text-[11px]" value={newSchema} onChange={(e) => setNewSchema(e.target.value)} />
+              </div>
+            </TabsContent>
+          </Tabs>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreateOpen(false)}>取消</Button>
-            <Button onClick={() => void handleCreateCustom()}>创建工具</Button>
+            <Button onClick={() => void (createMode === "paste" ? handleCreateFromPaste() : handleCreateCustom())}>创建工具</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

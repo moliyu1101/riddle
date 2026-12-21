@@ -31,6 +31,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { riddleApi, type MCPPresetItem, type MCPServerItem } from "@/lib/riddle-api";
 import { cn } from "@/lib/utils";
@@ -58,6 +59,8 @@ export default function McpHubPage() {
   const [formHeaders, setFormHeaders] = React.useState("");
   const [formEnv, setFormEnv] = React.useState("");
   const [formInsecureTls, setFormInsecureTls] = React.useState(true);
+  const [pasteText, setPasteText] = React.useState("");
+  const [addMode, setAddMode] = React.useState<"paste" | "manual">("paste");
   const [saving, setSaving] = React.useState(false);
 
   const loadAll = React.useCallback(async () => {
@@ -94,6 +97,82 @@ export default function McpHubPage() {
       setTimeout(() => setCopied(false), 1800);
     } catch {
       toast.error("复制失败");
+    }
+  };
+
+  const handleSmartImportMcp = async () => {
+    const raw = pasteText.trim();
+    if (!raw) {
+      toast.error("请粘贴 mcpServers JSON、启动命令或 HTTP/SSE 地址");
+      return;
+    }
+    setSaving(true);
+    try {
+      const toCreate: Array<{ name: string; transport: string; endpoint: string; args: string[]; env?: Record<string, string>; headers?: Record<string, string>; insecure_tls?: boolean }> = [];
+      if (raw.startsWith("{")) {
+        const obj = JSON.parse(raw) as Record<string, unknown>;
+        const map = (obj.mcpServers && typeof obj.mcpServers === "object" ? obj.mcpServers : obj) as Record<string, Record<string, unknown>>;
+        for (const [key, cfg] of Object.entries(map)) {
+          if (!cfg || typeof cfg !== "object") continue;
+          if (typeof cfg.url === "string" && cfg.url.trim()) {
+            const url = cfg.url.trim();
+            toCreate.push({
+              name: key,
+              transport: url.includes("/sse") ? "sse" : "http",
+              endpoint: url,
+              args: [],
+              headers: (cfg.headers as Record<string, string>) || {},
+              env: (cfg.env as Record<string, string>) || {},
+              insecure_tls: true,
+            });
+          } else if (typeof cfg.command === "string" && cfg.command.trim()) {
+            toCreate.push({
+              name: key,
+              transport: "stdio",
+              endpoint: cfg.command.trim(),
+              args: Array.isArray(cfg.args) ? cfg.args.map(String) : [],
+              env: (cfg.env as Record<string, string>) || {},
+              insecure_tls: true,
+            });
+          }
+        }
+      } else if (/^https?:\/\//i.test(raw)) {
+        const hostName = (() => {
+          try {
+            return new URL(raw).hostname.replace(/[^a-zA-Z0-9_-]/g, "-");
+          } catch {
+            return "mcp-remote";
+          }
+        })();
+        toCreate.push({
+          name: hostName,
+          transport: raw.includes("/sse") ? "sse" : "http",
+          endpoint: raw,
+          args: [],
+          insecure_tls: true,
+        });
+      } else {
+        const parts = raw.split(/\s+/).filter(Boolean);
+        const cmd = parts[0];
+        const args = parts.slice(1);
+        const inferred = args.find((a) => !a.startsWith("-"))?.split("/").pop()?.replace(/@.*$/, "") || cmd;
+        toCreate.push({ name: inferred, transport: "stdio", endpoint: cmd, args, insecure_tls: true });
+      }
+      if (toCreate.length === 0) {
+        toast.error("未识别到有效的 MCP 服务配置");
+        return;
+      }
+      for (const item of toCreate) {
+        await riddleApi.createMcpServerFull(item);
+      }
+      toast.success(`已自动识别并挂载 ${toCreate.length} 个 MCP 服务`);
+      setAddOpen(false);
+      setPasteText("");
+      await loadAll();
+    } catch (err) {
+      toast.error(`解析挂载失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -331,74 +410,90 @@ export default function McpHubPage() {
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>挂载外部 MCP 服务</DialogTitle>
-            <DialogDescription>支持 HTTP / SSE / stdio 传输协议。</DialogDescription>
+            <DialogDescription>直接粘贴 Claude / Cursor 配置 JSON、启动命令或 URL，一键自动导入。</DialogDescription>
           </DialogHeader>
-          <div className="space-y-3 text-xs">
-            {presets.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {presets.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      setFormName(p.title || p.name);
-                      setFormTransport(p.transport || "stdio");
-                      setFormEndpoint(p.endpoint || "");
-                      setFormArgs((p.args || []).join(" "));
-                    }}
-                    className="rounded-md border bg-muted/30 px-2 py-1 text-[11px] hover:border-primary/40"
-                  >
-                    {p.title || p.name}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-            <div className="grid grid-cols-3 gap-2.5">
-              <div className="col-span-2 space-y-1">
-                <Label className="text-xs">名称 *</Label>
-                <Input value={formName} onChange={(e) => setFormName(e.target.value)} placeholder="如 nuclei-mcp" />
+          <Tabs value={addMode} onValueChange={(v) => setAddMode(v as "paste" | "manual")} className="space-y-3">
+            <TabsList className="grid w-full grid-cols-2">
+              <TabsTrigger value="paste" className="text-xs">智能直贴（推荐）</TabsTrigger>
+              <TabsTrigger value="manual" className="text-xs">高级参数</TabsTrigger>
+            </TabsList>
+            <TabsContent value="paste" className="space-y-2.5 text-xs">
+              <Textarea
+                rows={7}
+                className="font-mono text-[11px] leading-relaxed"
+                placeholder={'支持直接粘贴任意格式：\n\n1) { "mcpServers": { "playwright": { "command": "npx", "args": ["-y", "@playwright/mcp@latest"] } } }\n2) npx -y @modelcontextprotocol/server-fetch\n3) http://127.0.0.1:9876/sse'}
+                value={pasteText}
+                onChange={(e) => setPasteText(e.target.value)}
+              />
+              {presets.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {presets.slice(0, 6).map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() =>
+                        setPasteText(
+                          p.transport === "stdio"
+                            ? `${p.endpoint} ${(p.args || []).join(" ")}`.trim()
+                            : p.endpoint,
+                        )
+                      }
+                      className="rounded-md border bg-muted/30 px-2 py-1 text-[11px] hover:border-primary/40"
+                    >
+                      {p.title || p.name}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </TabsContent>
+            <TabsContent value="manual" className="space-y-3 text-xs">
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="col-span-2 space-y-1">
+                  <Label className="text-xs">名称 *</Label>
+                  <Input value={formName} onChange={(e) => setFormName(e.target.value)} placeholder="如 nuclei-mcp" />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">协议</Label>
+                  <Select value={formTransport} onValueChange={setFormTransport}>
+                    <SelectTrigger className="text-xs"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="http">HTTP</SelectItem>
+                      <SelectItem value="sse">SSE</SelectItem>
+                      <SelectItem value="stdio">stdio</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">协议</Label>
-                <Select value={formTransport} onValueChange={setFormTransport}>
-                  <SelectTrigger className="text-xs"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="http">HTTP</SelectItem>
-                    <SelectItem value="sse">SSE</SelectItem>
-                    <SelectItem value="stdio">stdio</SelectItem>
-                  </SelectContent>
-                </Select>
+                <Label className="text-xs">端点 URL 或启动命令 *</Label>
+                <Input className="font-mono text-xs" value={formEndpoint} onChange={(e) => setFormEndpoint(e.target.value)} placeholder="http://127.0.0.1:9000/mcp 或 npx" />
               </div>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">端点 URL 或启动命令 *</Label>
-              <Input className="font-mono text-xs" value={formEndpoint} onChange={(e) => setFormEndpoint(e.target.value)} placeholder="http://127.0.0.1:9000/mcp 或 npx" />
-            </div>
-            {formTransport === "stdio" ? (
-              <div className="space-y-1">
-                <Label className="text-xs">命令参数（空格分隔）</Label>
-                <Input className="font-mono text-xs" value={formArgs} onChange={(e) => setFormArgs(e.target.value)} />
+              {formTransport === "stdio" ? (
+                <div className="space-y-1">
+                  <Label className="text-xs">命令参数（空格分隔）</Label>
+                  <Input className="font-mono text-xs" value={formArgs} onChange={(e) => setFormArgs(e.target.value)} />
+                </div>
+              ) : null}
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">请求头 Headers (JSON，可选)</Label>
+                  <Textarea rows={2} className="font-mono text-[11px]" placeholder='{"Authorization":"Bearer ..."}' value={formHeaders} onChange={(e) => setFormHeaders(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">环境变量 Env (JSON，可选)</Label>
+                  <Textarea rows={2} className="font-mono text-[11px]" placeholder='{"API_KEY":"..."}' value={formEnv} onChange={(e) => setFormEnv(e.target.value)} />
+                </div>
               </div>
-            ) : null}
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label className="text-xs">请求头 Headers (JSON，可选)</Label>
-                <Textarea rows={2} className="font-mono text-[11px]" placeholder='{"Authorization":"Bearer ..."}' value={formHeaders} onChange={(e) => setFormHeaders(e.target.value)} />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">环境变量 Env (JSON，可选)</Label>
-                <Textarea rows={2} className="font-mono text-[11px]" placeholder='{"API_KEY":"..."}' value={formEnv} onChange={(e) => setFormEnv(e.target.value)} />
-              </div>
-            </div>
-            <label className="flex cursor-pointer items-center justify-between rounded-lg border border-border/70 px-3 py-2 text-xs">
-              <span className="text-muted-foreground">忽略自签名 TLS 证书（内网 MCP）</span>
-              <Switch checked={formInsecureTls} onCheckedChange={setFormInsecureTls} />
-            </label>
-          </div>
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-border/70 px-3 py-2 text-xs">
+                <span className="text-muted-foreground">忽略自签名 TLS 证书（内网 MCP）</span>
+                <Switch checked={formInsecureTls} onCheckedChange={setFormInsecureTls} />
+              </label>
+            </TabsContent>
+          </Tabs>
           <DialogFooter>
             <Button variant="outline" onClick={() => setAddOpen(false)}>取消</Button>
-            <Button disabled={saving} onClick={() => void handleCreateServer()}>
-              {saving ? "添加中…" : "确认挂载"}
+            <Button disabled={saving} onClick={() => void (addMode === "paste" ? handleSmartImportMcp() : handleCreateServer())}>
+              {saving ? "挂载中…" : "确认挂载"}
             </Button>
           </DialogFooter>
         </DialogContent>

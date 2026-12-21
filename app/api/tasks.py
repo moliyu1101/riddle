@@ -663,6 +663,13 @@ async def create_task(req: CreateTaskRequest, session: AsyncSession = Depends(ge
                     objective=(task.name or "自主安全评估与漏洞实证")[:500],
                     priority=120.0,
                 )
+        if task.auth_bindings:
+            try:
+                _, cap_specs = await _sync_bindings_to_vault_and_swarm(session, task.id, list(task.auth_bindings))
+                await session.commit()
+                _publish_swarm_capabilities(task.id, cap_specs)
+            except Exception:
+                logger.debug("auto vault sync skipped task=%s", task.id, exc_info=True)
     except Exception:
         logger.debug("riddle 1.0 mandate/swarm auto-provision skipped task=%s", task.id, exc_info=True)
     return _task_to_dto(task)
@@ -1724,6 +1731,132 @@ async def create_task_credential(
     await session.commit()
     await session.refresh(cred)
     return public_credential_dto(cred)
+
+
+async def _sync_bindings_to_vault_and_swarm(
+    session: AsyncSession,
+    task_id: str,
+    bindings: list[dict],
+) -> tuple[list[dict], list[dict]]:
+    """Encrypt parsed auth bindings into TaskCredential vault; return (public_dtos, capability_specs)."""
+    from app.vault import VALID_AUTH_KINDS, encrypt_secret_payload, public_credential_dto
+
+    created_dtos: list[dict] = []
+    cap_specs: list[dict] = []
+    for idx, b in enumerate(bindings, 1):
+        if not isinstance(b, dict):
+            continue
+        kinds = b.get("kinds") or []
+        if not kinds:
+            continue
+        auth_kind = str(b.get("auth_kind") or "").strip().lower()
+        if auth_kind not in VALID_AUTH_KINDS:
+            if "cookie" in kinds:
+                auth_kind = "cookie"
+            elif "bearer" in kinds:
+                auth_kind = "bearer"
+            else:
+                auth_kind = "json"
+        role_name = str(b.get("role_name") or "").strip()[:64] or (f"user_a" if idx == 1 else f"account_{idx}")
+        headers = b.get("headers") if isinstance(b.get("headers"), dict) else {}
+        auth_hdr = str(b.get("authorization") or headers.get("Authorization") or "").strip()
+        secret_payload = {
+            "password": str(b.get("password") or ""),
+            "token": auth_hdr,
+            "cookies": str(b.get("cookie") or ""),
+            "totp_secret": str(b.get("totp_secret") or ""),
+            "username_field": str(b.get("username_field") or "username"),
+            "password_field": str(b.get("password_field") or "password"),
+            "totp_field": str(b.get("totp_field") or "totp"),
+            "headers": headers,
+        }
+        cred = TaskCredential(
+            task_id=task_id,
+            role_name=role_name,
+            auth_kind=auth_kind,
+            login_url=str(b.get("login_url") or "")[:500],
+            target_scope=str(b.get("target") or "*")[:255] or "*",
+            username=str(b.get("username") or "")[:160],
+            encrypted_secret=encrypt_secret_payload(secret_payload),
+            note=str(b.get("note") or f"智能粘贴导入 ({b.get('source_format') or 'auto'})")[:300],
+            last_status="ready",
+        )
+        session.add(cred)
+        await session.flush()
+        created_dtos.append(public_credential_dto(cred))
+        cap_specs.append(
+            {
+                "kind": "session",
+                "label": f"auth:{role_name}:{auth_kind}",
+                "scope": str(b.get("target") or "*"),
+                "secret_material": {
+                    "credential_id": cred.id,
+                    "role_name": role_name,
+                    "auth_kind": auth_kind,
+                    "cookie": str(b.get("cookie") or ""),
+                    "headers": headers,
+                    "username": str(b.get("username") or ""),
+                    "password": str(b.get("password") or ""),
+                    "login_url": str(b.get("login_url") or ""),
+                },
+            }
+        )
+    return created_dtos, cap_specs
+
+
+def _publish_swarm_capabilities(task_id: str, cap_specs: list[dict]) -> None:
+    """Publish zero-plaintext Swarm capabilities AFTER async SQLite commit (avoids write-lock deadlock)."""
+    if not cap_specs:
+        return
+    try:
+        from app.evidence_graph import CapabilityUnlocker
+
+        unlocker = CapabilityUnlocker()
+        for spec in cap_specs:
+            unlocker.register_capability(
+                task_id=task_id,
+                kind=spec["kind"],
+                label=spec["label"],
+                secret_material=spec["secret_material"],
+                scope=spec["scope"],
+                source_bee_id="user_smart_paste",
+            )
+    except Exception:
+        logger.debug("swarm capability registration skipped task=%s", task_id, exc_info=True)
+
+
+@router.post("/{task_id}/credentials/import-smart")
+async def import_smart_credentials(
+    task_id: str,
+    req: ParseAuthBatchRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    """Paste natural language, Burp raw HTTP, cURL, or fetch to auto-parse, encrypt & hot-inject into Swarm."""
+    if _is_observer(request):
+        raise HTTPException(403, "观摩模式禁止写入凭据")
+    task = await session.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "任务不存在")
+    from app.agents.auth_bootstrap import preview_auth_batch
+
+    preview = preview_auth_batch(req.text or "")
+    bindings = preview.get("bindings") or []
+    if not bindings:
+        raise HTTPException(400, "未识别出有效凭据，请粘贴包含 Cookie / Token / 请求头 / 账密 / 抓包请求的内容")
+
+    dtos, cap_specs = await _sync_bindings_to_vault_and_swarm(session, task_id, bindings)
+    merged = list(task.auth_bindings or [])
+    merged.extend(bindings)
+    task.auth_bindings = merged[-200:]
+    await session.commit()
+    _publish_swarm_capabilities(task_id, cap_specs)
+    return {
+        "ok": True,
+        "imported": len(dtos),
+        "credentials": dtos,
+        "by_kind": preview.get("by_kind") or {},
+    }
 
 
 @router.post("/{task_id}/credentials/{cred_id}/reset-breaker")

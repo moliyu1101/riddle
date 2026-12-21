@@ -506,10 +506,19 @@ export interface ParseQueryResult {
   field_sheet: Array<Record<string, string>>;
 }
 
+export interface ParseAuthBatchBinding extends AuthBindingInput {
+  role_name?: string;
+  auth_kind?: string;
+  source_format?: string;
+  masked_preview?: string;
+  headers?: Record<string, string>;
+  kinds?: string[];
+}
+
 export interface ParseAuthBatchResult {
   total_lines: number;
   parsed: number;
-  bindings: AuthBindingInput[];
+  bindings: ParseAuthBatchBinding[];
   ignored: string[];
   ignored_total: number;
   by_kind: Record<string, number>;
@@ -1116,6 +1125,16 @@ export const riddleApi = {
     riddleFetch<TaskCredentialItem>(`/tasks/${encodeURIComponent(taskId)}/credentials`, {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+  importSmartCredentials: (taskId: string, text: string) =>
+    riddleFetch<{
+      ok: boolean;
+      imported: number;
+      credentials: TaskCredentialItem[];
+      by_kind: Record<string, number>;
+    }>(`/tasks/${encodeURIComponent(taskId)}/credentials/import-smart`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
     }),
   resetTaskCredentialBreaker: (taskId: string, credId: string) =>
     riddleFetch<TaskCredentialItem>(
