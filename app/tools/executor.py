@@ -449,7 +449,10 @@ class ToolExecutor:
             return {"ok": True, "return_code": 0, "elapsed_sec": 0.0,
                     "output": state_hint or "（shell 状态已更新）", "output_file": ""}
 
-        # Honeyguard 蜜罐反制层：命令高危模式静态检测（critical/high 默认拦截；medium 留痕）
+        _guard_fail_open = os.environ.get("RIDDLE_GUARD_FAIL_OPEN", "0").strip().lower() in ("1", "true", "yes", "on")
+        _ask_compat_allow = os.environ.get("RIDDLE_ASK_COMPAT_ALLOW", "0").strip().lower() in ("1", "true", "yes", "on")
+
+        # Honeyguard 蜜罐反制层：命令高危模式静态检测（默认 fail-closed；异常时仅在显式开启 RIDDLE_GUARD_FAIL_OPEN=1 下放行）
         try:
             from app.tools.honeyguard import scan_command as _hg_scan
 
@@ -459,8 +462,15 @@ class ToolExecutor:
                     "ok": False, "blocked": True, "honeyguard_blocked": True, "honeyguard": _hg,
                     "error": "Honeyguard 反制拦截：" + str(_hg.get("summary") or ""),
                 }
-        except Exception:
-            pass
+        except Exception as _hg_exc:
+            if not _guard_fail_open:
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "honeyguard_blocked": True,
+                    "guard_error": True,
+                    "error": f"Honeyguard 检查异常（fail-closed 已阻断）：{type(_hg_exc).__name__}: {_hg_exc}",
+                }
 
         # OPSEC 命令级身份统一：扫描器自动补统一 UA + CURL_HOME/SQLMAP_AGENT 兜底
         self._opsec_identity_env: dict[str, str] = {}
@@ -485,8 +495,8 @@ class ToolExecutor:
         except CommandBlocked as e:
             return {"ok": False, "blocked": True, "error": str(e)}
 
-        # 融合层三层命令拦截：记录审批台账；judge 层优先交窄视野 LLM 裁判（无模型通道时退回启发式），
-        # 裁判拒绝或人工拒绝均直接阻执行。ask 层待人工审批期间保留原有“未勾选即放行”的兼容语义。
+        # 融合层三层命令拦截：默认 fail-closed；ask 层待人工审批期间阻断等待审批
+        # （如需旧版兼容放行，显式设置 RIDDLE_ASK_COMPAT_ALLOW=1）。
         try:
             from app.fusion import intercept as fusion_intercept
 
@@ -510,8 +520,28 @@ class ToolExecutor:
                 return {"ok": False, "blocked": True, "error": f"人工审批台账已拒绝：{ic.get('reason')}"}
             if ic.get("tier") == "judge" and ic.get("action") == "deny":
                 return {"ok": False, "blocked": True, "error": f"命令裁判拒绝执行：{ic.get('reason')}"}
-        except Exception:
-            pass
+            if (
+                not _ask_compat_allow
+                and ic.get("tier") == "ask"
+                and ic.get("approval_status", "pending") == "pending"
+                and ic.get("rule") != "manual_decision"
+            ):
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "awaiting_approval": True,
+                    "approval_id": str(ic.get("entry_id") or ic.get("id") or ""),
+                    "error": f"命令已进入人工审批队列，批准后才可执行：{ic.get('reason')}",
+                    "guidance": "请在控制台「护栏与审批」或 /api/v1/workflows 批准后再重试。",
+                }
+        except Exception as _ic_exc:
+            if not _guard_fail_open:
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "guard_error": True,
+                    "error": f"命令拦截层异常（fail-closed 已阻断）：{type(_ic_exc).__name__}: {_ic_exc}",
+                }
 
         # 命令历史去重：重复执行时提示，避免 worker 反复跑同一命令。
         self._shell_history.append(command)

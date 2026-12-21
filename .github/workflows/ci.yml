@@ -19,6 +19,9 @@ jobs:
           pip install -r requirements.txt -r requirements-dev.txt
       - name: Compile check
         run: python -m compileall -q app tests
+      - name: Dockerfile syntax sanity check
+        run: |
+          python -c "from pathlib import Path; txt=Path('Dockerfile').read_text(encoding='utf-8'); assert '\\\\n    ||' not in txt and '\\\\n' not in txt.replace('\\\\n\"', ''), 'Found literal backslash-n in Dockerfile'"
       - name: i18n dictionary check
         run: python scripts/i18n_check.py
       - name: Test suite
@@ -31,8 +34,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Install & build frontend
+      - name: Install & verify frontend
         run: |
           cd frontend
           npm ci
+          npx tsc --noEmit
           npm run build

@@ -21,6 +21,7 @@ node_modules/
 *.db-journal
 
 # 本机调试临时脚本（含绝对路径/本机 data 路径，勿上传）
+/_tmp*
 /_tmp_*.py
 /_inspect_*.py
 /_dump_*.py

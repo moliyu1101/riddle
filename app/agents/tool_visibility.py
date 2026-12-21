@@ -96,9 +96,9 @@ def split_tools(
     """返回 {visible, deferred, limit}；limit<=0 时原样返回。"""
     if limit is None:
         try:
-            limit = int(os.environ.get("RIDDLE_TOOL_VISIBILITY_LIMIT", "0") or 0)
+            limit = int(os.environ.get("RIDDLE_TOOL_VISIBILITY_LIMIT", "24") or 0)
         except Exception:
-            limit = 0
+            limit = 24
     tool_list = list(tools or [])
     if limit is None or int(limit) <= 0 or len(tool_list) <= int(limit):
         return {"visible": tool_list, "deferred": [], "limit": int(limit or 0), "enabled": False}

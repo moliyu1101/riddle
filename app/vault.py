@@ -59,8 +59,15 @@ def _keystream(enc_key: bytes, nonce: bytes, length: int) -> bytes:
     return bytes(out[:length])
 
 
-def encrypt_secret_payload(payload: dict[str, Any]) -> str:
-    """对凭据敏感字典执行认证加密（SHA-256 CTR 流 + HMAC-SHA256 完整性校验）。"""
+_VAULT_V2_AAD = b"riddle-vault-v2"
+
+
+def _derive_v2_aes_key(master: bytes) -> bytes:
+    return hmac.new(master, b"riddle-vault-aes256gcm-v2", hashlib.sha256).digest()
+
+
+def _encrypt_v1_legacy(payload: dict[str, Any]) -> str:
+    """旧版 v1 加密（仅用于兼容回测；新写入统一使用 v2 AES-256-GCM）。"""
     master = _vault_key_bytes()
     enc_key = hmac.new(master, b"riddle-vault-enc-v1", hashlib.sha256).digest()
     mac_key = hmac.new(master, b"riddle-vault-mac-v1", hashlib.sha256).digest()
@@ -74,11 +81,38 @@ def encrypt_secret_payload(payload: dict[str, Any]) -> str:
     return f"v1:{token}"
 
 
+def encrypt_secret_payload(payload: dict[str, Any]) -> str:
+    """对凭据敏感字典执行标准 AES-256-GCM 认证加密（v2 格式）。"""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    key = _derive_v2_aes_key(_vault_key_bytes())
+    plaintext = json.dumps(payload or {}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    nonce = secrets.token_bytes(12)
+    ct_and_tag = AESGCM(key).encrypt(nonce, plaintext, _VAULT_V2_AAD)
+    token = base64.urlsafe_b64encode(nonce + ct_and_tag).decode("ascii")
+    return f"v2:{token}"
+
+
 def decrypt_secret_payload(ciphertext_token: str) -> dict[str, Any]:
-    """解密并校验凭据密文；篡改或密钥不匹配时抛 ValueError。"""
+    """解密并校验凭据密文（支持 v2 AES-256-GCM 与旧版 v1 向下兼容）；篡改或密钥不匹配时抛 ValueError。"""
     raw = (ciphertext_token or "").strip()
     if not raw:
         return {}
+    if raw.startswith("v2:"):
+        from cryptography.exceptions import InvalidTag
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        blob = base64.urlsafe_b64decode(raw[3:].encode("ascii"))
+        if len(blob) < 28:
+            raise ValueError("凭据密文长度损坏")
+        nonce, ct_and_tag = blob[:12], blob[12:]
+        key = _derive_v2_aes_key(_vault_key_bytes())
+        try:
+            plaintext = AESGCM(key).decrypt(nonce, ct_and_tag, _VAULT_V2_AAD)
+        except InvalidTag as exc:
+            raise ValueError("凭据密文完整性校验失败（密钥变更或数据损坏）") from exc
+        parsed = json.loads(plaintext.decode("utf-8"))
+        return parsed if isinstance(parsed, dict) else {}
     if not raw.startswith("v1:"):
         raise ValueError("不支持的凭据密文版本")
     blob = base64.urlsafe_b64decode(raw[3:].encode("ascii"))
