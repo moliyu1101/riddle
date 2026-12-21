@@ -152,7 +152,7 @@ export function SearchDialog() {
             {!query && (
               <CommandGroup heading="快捷操作">
                 <CommandItem onSelect={() => { handleOpenChange(false); router.push("/function/workflows"); }}>
-                  打开 v3 假设树与验证作战台
+                  打开自主编排态势台（实时运行态）
                 </CommandItem>
                 <CommandItem onSelect={() => { handleOpenChange(false); router.push("/function/tasks"); }}>
                   新建 / 管理挖掘任务

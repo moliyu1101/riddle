@@ -1673,6 +1673,122 @@ if not any(
             },
         },
     })
+
+_V3_CAPABILITY_SCHEMAS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "authz_matrix_check",
+            "description": "多角色权限矩阵与语义 JSON 差分审计（自动检测越权与未授权暴露）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "endpoints": {"type": "array", "items": {"type": "object"}, "description": "待核验接口列表"},
+                    "role_headers": {"type": "object", "description": "各角色请求头字典"},
+                    "owner_role": {"type": "string", "description": "资源归属基线角色名"},
+                },
+                "required": ["endpoints", "role_headers"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "concurrency_race_check",
+            "description": "屏障同步并发请求检测 TOCTOU / 竞态双花边界（上限 25 并发）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "目标接口 URL"},
+                    "method": {"type": "string", "description": "HTTP 方法"},
+                    "headers": {"type": "object", "description": "请求头"},
+                    "json_body": {"type": "object", "description": "JSON 请求体"},
+                    "concurrency": {"type": "integer", "description": "并发数（2-25）"},
+                },
+                "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "static_to_dynamic_bridge",
+            "description": "灰白盒源码/JS 路由与危险汇点提取，直接产出动态验证线索。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "source_text": {"type": "string", "description": "源码或 JS 片段"},
+                    "base_url": {"type": "string", "description": "目标基础 URL"},
+                    "filename": {"type": "string", "description": "来源文件名"},
+                },
+                "required": ["source_text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_runtime_audit",
+            "description": "Playwright/CDP SPA 运行时接口、WebStorage 与 postMessage 审计。",
+            "parameters": {
+                "type": "object",
+                "properties": {"url": {"type": "string", "description": "SPA 页面 URL"}},
+                "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "risk_chain_synthesize",
+            "description": "图驱动多跳攻击链合成，关联低中危事实升级为高危验证计划。",
+            "parameters": {
+                "type": "object",
+                "properties": {"facts": {"type": "array", "items": {"type": "object"}, "description": "事实/线索列表"}},
+                "required": ["facts"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "graphql_audit",
+            "description": "GraphQL 匿名内省、批量查询与敏感字段权限审计。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "GraphQL 端点 URL"},
+                    "headers": {"type": "object", "description": "请求头"},
+                    "sample_query": {"type": "string", "description": "可选敏感字段核验查询"},
+                },
+                "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "websocket_origin_audit",
+            "description": "WebSocket 跨站 Origin 握手（CSWSH）边界检查。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ws_url": {"type": "string", "description": "ws:// 或 wss:// 地址"},
+                    "evil_origin": {"type": "string", "description": "测试用跨站 Origin"},
+                },
+                "required": ["ws_url"],
+            },
+        },
+    },
+]
+_existing_tool_names = {
+    (t.get("function") or {}).get("name") for t in TOOL_SCHEMAS if isinstance(t, dict)
+}
+for _cap_schema in _V3_CAPABILITY_SCHEMAS:
+    _cname = (_cap_schema.get("function") or {}).get("name")
+    if _cname not in _existing_tool_names:
+        TOOL_SCHEMAS.append(_cap_schema)
+        _existing_tool_names.add(_cname)
 JS_ANALYZER_TOOL_SCHEMAS = _compact_descriptions(JS_ANALYZER_TOOL_SCHEMAS)
 SESSION_TOOL_SCHEMAS = _compact_descriptions(SESSION_TOOL_SCHEMAS)
 # 向后兼容别名（历史命名，全模式已可用）。

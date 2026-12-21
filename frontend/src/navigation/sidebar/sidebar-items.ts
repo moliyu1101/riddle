@@ -76,7 +76,7 @@ export const sidebarItems: NavGroup[] = [
     id: 2,
     label: "自主编排 (v3)",
     items: [
-      { id: "workflows", title: "假设树与验证台", url: "/function/workflows", icon: GitBranch, badge: "new" },
+      { id: "workflows", title: "自主编排态势", url: "/function/workflows", icon: GitBranch, badge: "new" },
       { id: "tasks", title: "挖掘任务", url: "/function/tasks", icon: Target },
       { id: "findings", title: "漏洞与复审", url: "/function/findings", icon: Bug },
     ],

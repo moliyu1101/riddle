@@ -600,6 +600,52 @@ class DeepTrackMixin:
                         if chained is not None:
                             chained_count += 1
 
+            # 自治多跳攻击链合成：基于本任务真实沉淀的 Finding + ExplorationIntent.facts 自动派生关联深挖意图
+            if task_row and (facts or findings):
+                try:
+                    from app.capabilities.chain_analyzer import synthesize_risk_chains
+
+                    task_findings = (
+                        await session.execute(select(Finding).where(Finding.task_id == task_id))
+                    ).scalars().all()
+                    task_intents = (
+                        await session.execute(
+                            select(ExplorationIntent).where(ExplorationIntent.task_id == task_id)
+                        )
+                    ).scalars().all()
+                    fact_pool: list[dict[str, Any]] = [
+                        {"kind": f.vuln_type or "", "title": f.title or ""}
+                        for f in task_findings
+                        if (f.status or "") != "superseded"
+                    ]
+                    for ti in task_intents:
+                        for fx in (ti.facts or []):
+                            fact_pool.append({"kind": ti.dimension or "", "title": str(fx)})
+                    existing_titles = {str(ti.title or "") for ti in task_intents}
+                    chain_res = synthesize_risk_chains(fact_pool)
+                    for ch in (chain_res.get("chains") or [])[:3]:
+                        c_title = f"[自治攻击链] {ch['title']}"[:300]
+                        if c_title in existing_titles:
+                            continue
+                        existing_titles.add(c_title)
+                        session.add(
+                            ExplorationIntent(
+                                task_id=task_id,
+                                parent_intent_id=intent_id,
+                                target_url=it_row.target_url,
+                                host=it_row.host,
+                                dimension="chain_escalate",
+                                title=c_title,
+                                hypothesis="；".join(ch.get("supporting_facts") or [])[:500],
+                                directive="；".join(ch.get("verification_steps") or [])[:800],
+                                priority=192.0 if ch.get("severity") == "critical" else 182.0,
+                                state="open",
+                            )
+                        )
+                        chained_count += 1
+                except Exception:
+                    logger.debug("auto chain synthesis skipped intent=%s", intent_id[:8], exc_info=True)
+
             await session.commit()
             if facts or chained_count > 0:
                 self._planner_force_wakeup = True

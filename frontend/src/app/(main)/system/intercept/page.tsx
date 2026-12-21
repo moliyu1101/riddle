@@ -186,7 +186,7 @@ export default function FusionGovernAndInterceptPage() {
         actions={
           <div className="flex items-center gap-2">
             <Button variant="secondary" size="sm" asChild>
-              <a href="/function/workflows">v3 工作流审批台</a>
+              <a href="/function/workflows">自主编排与审批态势</a>
             </Button>
             <Button variant="outline" size="sm" onClick={() => void loadAll()} disabled={loading}>
               <RefreshCw className={`mr-1.5 size-3.5 ${loading ? "animate-spin" : ""}`} />

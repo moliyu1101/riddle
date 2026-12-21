@@ -1,4 +1,4 @@
-/** Typed client for Riddle v3.0 unified /api/v1/* endpoints. */
+/** Typed client for Riddle v3.0 real-state /api/v1/* endpoints (zero mock/demo data). */
 
 async function v1Request<T>(path: string, init?: RequestInit): Promise<T> {
   const token =
@@ -24,46 +24,123 @@ async function v1Request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export interface V3WorkflowStep {
+export interface AutonomyTaskSummary {
   id: string;
-  run_id: string;
-  step_index: number;
-  step_key: string;
-  title: string;
-  step_type: string;
-  state: string;
-  approval_note: string;
-  approved_by: string;
-  output: Record<string, unknown>;
-  error: string;
-  updated_at: string;
+  name: string;
+  status: string;
+  track_mode: string;
+  src_type: string;
+  engine: string;
 }
 
-export interface V3WorkflowRun {
+export interface AutonomyTarget {
+  id: string;
+  host: string;
+  url: string;
+  status: string;
+  verdict: string;
+  priority_score: number;
+}
+
+export interface AutonomyIntent {
   id: string;
   task_id: string;
-  name: string;
+  parent_intent_id: string;
+  anchor_finding_id: string;
+  target_url: string;
+  host: string;
+  dimension: string;
+  dimension_label: string;
+  title: string;
+  hypothesis: string;
+  directive: string;
+  priority: number;
   state: string;
-  current_step_index: number;
-  steps: V3WorkflowStep[];
+  assigned_worker: string;
+  attempt_count: number;
+  result_summary: string;
+  facts: string[];
+  reflection: string;
   created_at: string;
   updated_at: string;
 }
 
-export interface V3HypothesisNode {
+export interface AutonomyFinding {
   id: string;
-  task_id: string;
-  parent_id: string;
-  target_url: string;
-  dimension: string;
+  target_id: string;
   title: string;
-  rationale: string;
-  success_criteria: string;
-  failure_criteria: string;
-  priority: number;
-  confidence: number;
+  vuln_type: string;
+  severity: string;
   status: string;
-  evidence: Array<Record<string, unknown>>;
+  target_url: string;
+}
+
+export interface AutonomyCoverageDimension {
+  dimension: string;
+  label: string;
+  state: string;
+  total_intents: number;
+  open_count: number;
+  running_count: number;
+  done_count: number;
+  findings_count: number;
+}
+
+export interface AutonomyApprovalItem {
+  id: string;
+  task_id?: string;
+  tool?: string;
+  command?: string;
+  host?: string;
+  rule?: string;
+  reason?: string;
+  status?: string;
+  created_at?: string;
+}
+
+export interface AutonomyOverviewResponse {
+  tasks: AutonomyTaskSummary[];
+  selected_task: AutonomyTaskSummary | null;
+  targets: AutonomyTarget[];
+  intents: AutonomyIntent[];
+  findings: AutonomyFinding[];
+  coverage_matrix: {
+    dimensions: AutonomyCoverageDimension[];
+    covered_count: number;
+    total_dimensions: number;
+    coverage_ratio: number;
+  };
+  live_workers: Array<Record<string, unknown>>;
+  autopilot: {
+    controller: Record<string, unknown>;
+    watchdog: Record<string, unknown>;
+  };
+  pending_approvals: {
+    intercept: AutonomyApprovalItem[];
+    internal_recon: AutonomyApprovalItem[];
+    total: number;
+  };
+  runtime: {
+    sandbox: {
+      configured_mode: string;
+      active_backend: string;
+      docker_available: boolean;
+      image: string;
+      zero_trust_isolation: boolean;
+    };
+    identity_broker: {
+      enabled: boolean;
+      zero_secret_mode: boolean;
+      injected_count: number;
+      blocked_scope_count: number;
+    };
+    callback_plane: {
+      decoupled_url: string;
+      hmac_configured: boolean;
+      service_module: string;
+    };
+    autonomous_tools: string[];
+  };
 }
 
 export interface V3SandboxStatus {
@@ -109,75 +186,24 @@ export interface V3Principal {
   last_used_at: string;
 }
 
-export interface V3BenchmarkReport {
-  ok: boolean;
-  scenarios_total: number;
-  true_positives: number;
-  true_negatives: number;
-  false_positives: number;
-  false_negatives: number;
-  recall: number;
-  precision: number;
-  f1_score: number;
-  duration_ms: number;
-  results: Record<string, boolean>;
-}
-
 export const v3Api = {
   getSandboxStatus: () => v1Request<V3SandboxStatus>("/sandbox/status"),
-  listWorkflows: (params?: { task_id?: string; state?: string }) => {
-    const qs = new URLSearchParams();
-    if (params?.task_id) qs.set("task_id", params.task_id);
-    if (params?.state) qs.set("state", params.state);
-    const suffix = qs.toString() ? `?${qs.toString()}` : "";
-    return v1Request<{ items: V3WorkflowRun[]; count: number }>(`/workflows${suffix}`);
+  listWorkflows: () => v1Request<{ items: Array<Record<string, unknown>>; count: number }>("/workflows"),
+  getAutonomyOverview: (taskId?: string) => {
+    const qs = taskId ? `?task_id=${encodeURIComponent(taskId)}` : "";
+    return v1Request<AutonomyOverviewResponse>(`/autonomy/overview${qs}`);
   },
-  createWorkflow: (body: { name: string; task_id?: string; steps: Array<Record<string, unknown>> }) =>
-    v1Request<V3WorkflowRun>("/workflows", { method: "POST", body: JSON.stringify(body) }),
-  approveWorkflowStep: (runId: string, stepId: string, decision: "approve" | "reject", note = "", actor = "operator") =>
-    v1Request<V3WorkflowRun>(`/workflows/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepId)}/approve`, {
-      method: "POST",
-      body: JSON.stringify({ decision, note, actor }),
-    }),
-  recoverWorkflows: () => v1Request<{ ok: boolean; recovered: number }>("/workflows/recover", { method: "POST" }),
-  listHypotheses: (taskId: string) =>
-    v1Request<{ task_id: string; items: V3HypothesisNode[]; count: number }>(
-      `/hypotheses?task_id=${encodeURIComponent(taskId)}`,
-    ),
-  seedHypotheses: (body: {
-    task_id: string;
-    target_url: string;
-    endpoints?: string[];
-    has_credentials?: boolean;
-    signals?: string[];
+  decideApproval: (body: {
+    source: "intercept" | "internal_recon";
+    item_id: string;
+    decision: "approve" | "deny";
+    note?: string;
+    actor?: string;
   }) =>
-    v1Request<{ ok: boolean; created: V3HypothesisNode[]; count: number }>("/hypotheses/seed", {
+    v1Request<{ ok: boolean; source: string; item_id: string; approved: boolean }>("/autonomy/approvals/decide", {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  synthesizeChains: (body: { task_id?: string; facts: Array<Record<string, unknown>> }) =>
-    v1Request<{ ok: boolean; chains_found: number; chains: Array<Record<string, unknown>> }>(
-      "/hypotheses/chains/synthesize",
-      { method: "POST", body: JSON.stringify(body) },
-    ),
-  runStaticToDynamic: (body: { source_text: string; base_url?: string; filename?: string }) =>
-    v1Request<{ ok: boolean; routes: string[]; auth_guard_detected: boolean; sinks: Array<Record<string, unknown>>; hypotheses: Array<Record<string, unknown>> }>(
-      "/capabilities/static-to-dynamic",
-      { method: "POST", body: JSON.stringify(body) },
-    ),
-  runVerifySpec: (body: {
-    finding_id?: string;
-    title?: string;
-    method?: string;
-    url: string;
-    expected_status?: number;
-    must_contain?: string[];
-  }) =>
-    v1Request<{ verdict: string; verified: boolean; status_code?: number; checks: Array<Record<string, unknown>>; error?: string; sandbox_backend: string }>(
-      "/capabilities/verify-spec",
-      { method: "POST", body: JSON.stringify(body) },
-    ),
-  runV3Benchmark: () => v1Request<V3BenchmarkReport>("/capabilities/benchmark-v3", { method: "POST" }),
   listAuditEvents: (limit = 50) =>
     v1Request<{ items: V3AuditEvent[]; count: number }>(`/audit/events?limit=${limit}`),
   listPrincipals: () => v1Request<{ items: V3Principal[]; count: number }>("/audit/principals"),

@@ -380,7 +380,7 @@ export default function TasksPage() {
               刷新
             </Button>
             <Button variant="secondary" size="sm" asChild>
-              <Link href="/function/workflows">v3 假设树与验证台</Link>
+              <Link href="/function/workflows">自主编排态势</Link>
             </Button>
             <Button
               variant="outline"
