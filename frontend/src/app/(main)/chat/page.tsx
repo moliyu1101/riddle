@@ -821,11 +821,11 @@ export default function ChatPage() {
     filteredConvs.length > 0 && filteredConvs.every((c) => selectedIds.has(c.id));
 
   return (
-    <div className="flex h-[calc(100svh-4.25rem)] min-h-[540px] flex-col gap-3 overflow-hidden">
-      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(10rem,14rem)_minmax(0,1fr)] gap-3 md:grid-cols-[18rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:gap-4">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(9rem,12rem)_minmax(0,1fr)] md:grid-cols-[260px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
         {/* Left Conversation Rail */}
-        <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border bg-card">
-          <div className="flex flex-col gap-2 border-b p-2.5">
+        <div className="flex min-h-0 flex-col overflow-hidden border-b border-border/75 bg-card/50 md:border-r md:border-b-0">
+          <div className="flex flex-col gap-2 border-b border-border/60 p-3">
             <Button
               size="sm"
               className="w-full"
