@@ -169,23 +169,24 @@ class ReviewMixin:
             f = await s.get(Finding, finding_id)
             if f is None:
                 return
-            f.status = "reviewed"
+            f.status = "unverified_dropped"
             s.add(Review(
                 finding_id=finding_id, task_id=task_id,
-                verdict="accepted", confidence="uncertain",
-                severity_final=f.severity_claimed or None, score=0.0,
+                verdict="needs_verification", confidence="uncertain",
+                severity_final=None, score=0.0,
                 in_scope=True, is_duplicate=False,
-                ignore_reasons=[], downgrade_reasons=[],
+                ignore_reasons=["unverified_after_max_review_attempts"],
+                downgrade_reasons=[],
                 reproduced=False,
                 reviewer_notes=(
-                    f"[系统] AI 初审连续 {attempts} 次失败（{reason}），已自动放行进人工复审队列，"
-                    "请人工核实后裁决。"
+                    f"[Riddle 1.0 硬门禁] AI/独立复核连续 {attempts} 次失败（{reason}）。"
+                    "按「无实证不出报告」铁律，严禁自动放行 accepted，已隔离为 unverified_dropped。"
                 ),
             ))
             await s.commit()
             await self._log(s, "reviewer", "review_giveup",
-                            f"审核连续 {attempts} 次失败（{reason}），已放行进人工复审队列",
-                            level="error", finding_id=finding_id)
+                            f"审核连续 {attempts} 次失败（{reason}），已按无实证不出报告门禁隔离（unverified_dropped）",
+                            level="warn", finding_id=finding_id)
 
     async def _run_review(self, task_id: str, finding_id: str) -> None:
         # try/finally 兜底：任何异常路径都释放 inflight，避免 finding 永久卡死不被审核

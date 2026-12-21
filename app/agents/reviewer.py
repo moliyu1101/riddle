@@ -476,13 +476,14 @@ class Reviewer:
         elif _maybe_deepen_ignored(finding, review, self.src_type):
             self._emit("review_auto_deepen", title=finding.title, directive=review.deepen_directive)
 
-        # 阶段③：仅 accepted 且 严重/高危 才触发复现验证。
+        # 阶段③（Riddle 1.0 强化）：严重/高危强制复现；中/低危只要具备可执行 PoC/请求也走独立复现验证。
         # 写/删 PoC 禁止现场复放：URL 含 delete 不是破坏性 SQL，复放既不安全
         # 也会把已取证的高危洞误降成 deepen，最后埋进「AI 未采纳」。
+        _has_executable_poc = bool((finding.poc or "").strip() or (finding.raw_request or "").strip())
         if (
             self.enable_reproduce
             and review.verdict == ReviewVerdict.accepted
-            and review.severity_final in _HIGH_VALUE
+            and (review.severity_final in _HIGH_VALUE or _has_executable_poc)
         ):
             skip_replay, skip_why = should_skip_live_replay(finding, finding.poc)
             if skip_replay:

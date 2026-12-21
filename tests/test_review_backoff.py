@@ -64,8 +64,8 @@ class ReviewGiveupTests(unittest.IsolatedAsyncioTestCase):
             sl.return_value = ctx
             for _ in range(3):
                 await runner._run_review("t1", "f1")
-            self.assertEqual(finding.status, "reviewed")
-            sess.add.assert_called()          # 写入放行 Review 记录
+            self.assertEqual(finding.status, "unverified_dropped")
+            sess.add.assert_called()          # 写入隔离 Review 记录（严禁未复现 accepted）
             self.assertNotIn("f1", runner._review_attempts)
             self.assertNotIn("f1", runner._review_backoff)
 
