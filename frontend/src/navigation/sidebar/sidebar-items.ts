@@ -68,7 +68,7 @@ export const sidebarItems: NavGroup[] = [
     id: 2,
     label: "底座与配置",
     items: [
-      { id: "agents", title: "智能体与能力", url: "/system/agents", icon: Bot },
+      { id: "agents", title: "引擎与能力", url: "/system/agents", icon: Bot },
       { id: "infra", title: "基础设施", url: "/system/oob", icon: Server },
       { id: "governance", title: "治理与系统", url: "/system/governance", icon: ShieldAlert },
     ],

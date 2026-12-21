@@ -3,41 +3,32 @@
 import * as React from "react";
 import Link from "next/link";
 import {
-  Bot,
+  Boxes,
+  Brain,
   Code2,
+  Cpu,
+  ExternalLink,
   GitBranch,
+  Globe,
   History,
-  Plus,
+  KeyRound,
+  Layers,
+  Loader2,
+  Plug,
+  Radio,
   RotateCcw,
   Save,
   Search,
-  Trash2,
+  ShieldCheck,
+  Sparkles,
+  Wrench,
 } from "lucide-react";
 import { toast } from "sonner";
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -48,14 +39,13 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   type AgentAssemblyChainResponse,
   type AgentProfileDetail,
-  type AgentProfileItem,
   type MCPServerItem,
   type SkillPackageItem,
   type UnifiedToolCatalogItem,
   riddleApi,
 } from "@/lib/riddle-api";
+import { v3Api, type SwarmOverviewResponse } from "@/lib/v3-api";
 import { cn } from "@/lib/utils";
-import { useT } from "@/lib/i18n";
 
 const EFFORT_LABELS: Record<string, string> = {
   "": "跟随默认",
@@ -64,218 +54,108 @@ const EFFORT_LABELS: Record<string, string> = {
   high: "High · 深度推理",
 };
 
-function AgentGridCard({
-  agent,
-  onOpen,
-  onOpenChain,
-  onDeleted,
-}: {
-  agent: AgentProfileItem;
-  onOpen: () => void;
-  onOpenChain: () => void;
-  onDeleted: () => void;
-}) {
-  return (
-    <div className="group relative flex flex-col gap-2 rounded-lg border p-4 transition-colors hover:border-primary/50">
-      <button type="button" onClick={onOpen} className="flex flex-col gap-2 text-left">
-        <div className="flex flex-wrap items-center gap-2 pr-12">
-          <Bot className="size-4 shrink-0 text-muted-foreground" />
-          <span className="font-medium text-sm">{agent.name}</span>
-          <span className="font-mono text-muted-foreground text-xs">{agent.key}</span>
-          {agent.builtin ? (
-            <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
-              内置
-            </Badge>
-          ) : (
-            <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-              自定义
-            </Badge>
-          )}
-          {agent.has_custom_prompt ? (
-            <Badge variant="outline" className="border-primary/40 px-1.5 py-0 text-[10px] text-primary">
-              独立提示词
-            </Badge>
-          ) : null}
-        </div>
+const ATOMIC_PRIMITIVES: Array<{ name: string; label: string; desc: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { name: "http_client", label: "HTTP 请求引擎", desc: "支持单包、双角色越权差分与 Barrier 同步竞态，零明文凭据代注。", icon: Globe },
+  { name: "browser_runtime", label: "浏览器运行时", desc: "Playwright 交互渲染与 SPA XHR / GraphQL / WS 契约自动采集。", icon: Layers },
+  { name: "sandbox_exec", label: "隔离执行沙箱", desc: "容器化 Shell / Python 验证与逆向脚本执行。", icon: Cpu },
+  { name: "oob_channel", label: "带外回连通道", desc: "DNS / HTTP / SMTP 令牌生成与异步回连断言。", icon: Radio },
+  { name: "code_analyzer", label: "源码污点分析", desc: "Python AST 污点溯源 + 可选 Semgrep 路由与鉴权审计。", icon: Code2 },
+  { name: "asset_discover", label: "资产与指纹侦察", desc: "统一空间测绘、子域发现与组件指纹识别。", icon: Search },
+  { name: "evidence_graph", label: "可修订证据图", desc: "版本化事实断言、冲突级联作废与零明文能力注册。", icon: GitBranch },
+  { name: "memory_recall", label: "经验记忆检索", desc: "前置条件核验的跨任务向量经验召回。", icon: Brain },
+  { name: "ticket_control", label: "蜂群协同控制", desc: "按预算裂变子任务、广播信息素与 WAF 限流避让。", icon: Boxes },
+  { name: "submit_candidate", label: "候选盲测提交", desc: "触发异源空白同伴工蜂独立复现与负对照校验。", icon: ShieldCheck },
+  { name: "mcp_invoke", label: "外部 MCP 调用", desc: "受出站与注入防火墙保护的外部 MCP 工具扩展。", icon: Plug },
+  { name: "task_control", label: "策略与状态读取", desc: "读取任务授权边界、目标进度与待处理项。", icon: KeyRound },
+];
 
-        <p className="line-clamp-2 min-h-8 text-muted-foreground text-xs leading-relaxed">
-          {agent.description || "（无描述）"}
-        </p>
-
-        <div className="flex flex-wrap gap-1.5 text-[10px] text-muted-foreground">
-          <span className="rounded border px-1.5 py-0.5">MCP {agent.mcp_count}</span>
-          <span className="rounded border px-1.5 py-0.5">Skill {agent.skill_count}</span>
-          <span className="rounded border px-1.5 py-0.5">工具 {agent.tool_count}</span>
-          {agent.reasoning_effort ? (
-            <span className="rounded border px-1.5 py-0.5 font-mono">思考 {agent.reasoning_effort}</span>
-          ) : null}
-        </div>
-      </button>
-
-      <Button
-        variant="ghost"
-        size="icon"
-        title="查看全链路装配"
-        className={cn(
-          "absolute top-2 size-7 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100",
-          agent.builtin ? "right-2" : "right-9",
-        )}
-        onClick={(e) => {
-          e.stopPropagation();
-          onOpenChain();
-        }}
-      >
-        <GitBranch className="size-3.5" />
-      </Button>
-
-      {!agent.builtin ? (
-        <AlertDialog>
-          <AlertDialogTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              title="删除自定义 Agent"
-              className="absolute top-2 right-2 size-7 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <Trash2 className="size-3.5" />
-            </Button>
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>删除 Agent「{agent.name}」？</AlertDialogTitle>
-              <AlertDialogDescription>
-                将一并移除该智能体的独立提示词、版本记录与工具挂载配置。此操作不可撤销。
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>取消</AlertDialogCancel>
-              <AlertDialogAction
-                onClick={async () => {
-                  await riddleApi.deleteCustomAgent(agent.key);
-                  toast.success(`已删除 Agent「${agent.name}」`);
-                  onDeleted();
-                }}
-              >
-                删除
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      ) : null}
-    </div>
-  );
-}
-
-export default function AgentsAssemblyPage() {
-  const t = useT();
-  const [agents, setAgents] = React.useState<AgentProfileItem[]>([]);
-  const [skills, setSkills] = React.useState<SkillPackageItem[]>([]);
-  const [mcpServers, setMcpServers] = React.useState<MCPServerItem[]>([]);
-  const [toolCatalog, setToolCatalog] = React.useState<UnifiedToolCatalogItem[]>([]);
-
-  // Active Agent Editor Sheet
-  const [editingKey, setEditingKey] = React.useState<string | null>(null);
-  const [detail, setDetail] = React.useState<AgentProfileDetail | null>(null);
+export default function EngineCapabilitiesPage() {
+  const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
-  const [toolFilter, setToolFilter] = React.useState("");
+  const [profile, setProfile] = React.useState<AgentProfileDetail | null>(null);
+  const [skills, setSkills] = React.useState<SkillPackageItem[]>([]);
+  const [mcps, setMcps] = React.useState<MCPServerItem[]>([]);
+  const [tools, setTools] = React.useState<UnifiedToolCatalogItem[]>([]);
+  const [swarm, setSwarm] = React.useState<SwarmOverviewResponse | null>(null);
 
-  // Draft State inside Sheet
-  const [draftName, setDraftName] = React.useState("");
-  const [draftDesc, setDraftDesc] = React.useState("");
-  const [draftPromptMode, setDraftPromptMode] = React.useState("append");
-  const [draftCustomPrompt, setDraftCustomPrompt] = React.useState("");
-  const [draftModelOverride, setDraftModelOverride] = React.useState("");
-  const [draftEffort, setDraftEffort] = React.useState("");
-  const [draftMaxTurns, setDraftMaxTurns] = React.useState(0);
-  const [draftTimeoutSec, setDraftTimeoutSec] = React.useState(600);
-  const [draftBoundSkills, setDraftBoundSkills] = React.useState<string[]>([]);
-  const [draftBoundMcps, setDraftBoundMcps] = React.useState<string[]>([]);
-  const [draftDisabledTools, setDraftDisabledTools] = React.useState<string[]>([]);
-  const [draftCustomTools, setDraftCustomTools] = React.useState<string[]>([]);
+  // Unified global policy state (no hardcoded roles!)
+  const [promptMode, setPromptMode] = React.useState<"append" | "prepend" | "replace">("append");
+  const [customPrompt, setCustomPrompt] = React.useState("");
+  const [modelOverride, setModelOverride] = React.useState("");
+  const [reasoningEffort, setReasoningEffort] = React.useState("");
+  const [maxTurns, setMaxTurns] = React.useState(0);
+  const [timeoutSec, setTimeoutSec] = React.useState(600);
+  const [boundSkills, setBoundSkills] = React.useState<string[]>([]);
+  const [boundMcps, setBoundMcps] = React.useState<string[]>(["*"]);
+  const [disabledTools, setDisabledTools] = React.useState<string[]>([]);
+  const [toolSearch, setToolSearch] = React.useState("");
 
-  // Gate-Flow Chain Sheet
+  // Read-only chain projection drawer
   const [chainOpen, setChainOpen] = React.useState(false);
-  const [chainAgentKey, setChainAgentKey] = React.useState<string>("worker");
+  const [chainLoading, setChainLoading] = React.useState(false);
   const [chainData, setChainData] = React.useState<AgentAssemblyChainResponse | null>(null);
-  const [loadingChain, setLoadingChain] = React.useState(false);
 
-  // Create Agent Dialog
-  const [createOpen, setCreateOpen] = React.useState(false);
-  const [newKey, setNewKey] = React.useState("");
-  const [newName, setNewName] = React.useState("");
-  const [newDesc, setNewDesc] = React.useState("");
-  const [creating, setCreating] = React.useState(false);
+  const hydrateProfile = (d: AgentProfileDetail) => {
+    setProfile(d);
+    const pm = d.prompt_mode;
+    setPromptMode(pm === "prepend" || pm === "replace" ? pm : "append");
+    setCustomPrompt(d.custom_prompt || "");
+    setModelOverride(d.llm_model_override || "");
+    setReasoningEffort(d.reasoning_effort || "");
+    setMaxTurns(Number(d.max_turns || 0));
+    setTimeoutSec(Number(d.timeout_sec || 600));
+    setBoundSkills(d.bound_skills ?? []);
+    setBoundMcps(d.bound_mcps ?? ["*"]);
+    setDisabledTools(d.disabled_tools ?? []);
+  };
 
   const loadAll = React.useCallback(async () => {
-    const [agRes, skRes, mcpRes, tlRes] = await Promise.allSettled([
-      riddleApi.listAgentProfiles(),
-      riddleApi.listSkillPackages(),
-      riddleApi.listMCPServers(),
-      riddleApi.getUnifiedToolCatalog(),
-    ]);
-    if (agRes.status === "fulfilled") setAgents(agRes.value.items ?? []);
-    if (skRes.status === "fulfilled") setSkills(skRes.value.items ?? []);
-    if (mcpRes.status === "fulfilled") setMcpServers(mcpRes.value.items ?? []);
-    if (tlRes.status === "fulfilled") setToolCatalog(tlRes.value.items ?? []);
+    setLoading(true);
+    try {
+      const [profRes, skRes, mcpRes, toolRes, swRes] = await Promise.allSettled([
+        riddleApi.getAgentProfileDetail("worker"),
+        riddleApi.listSkillPackages(),
+        riddleApi.listMCPServers(),
+        riddleApi.getUnifiedToolCatalog(),
+        v3Api.getSwarmOverview(),
+      ]);
+      if (profRes.status === "fulfilled") hydrateProfile(profRes.value);
+      if (skRes.status === "fulfilled") setSkills(skRes.value.items ?? []);
+      if (mcpRes.status === "fulfilled") setMcps(mcpRes.value.items ?? []);
+      if (toolRes.status === "fulfilled") setTools(toolRes.value.items ?? []);
+      if (swRes.status === "fulfilled") setSwarm(swRes.value);
+    } catch (err) {
+      toast.error(`加载引擎配置失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   React.useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
-  const hydrateDraft = (d: AgentProfileDetail) => {
-    setDetail(d);
-    setDraftName(d.name);
-    setDraftDesc(d.description);
-    setDraftPromptMode(d.prompt_mode || "append");
-    setDraftCustomPrompt(d.custom_prompt || "");
-    setDraftModelOverride(d.llm_model_override || "");
-    setDraftEffort(d.reasoning_effort || "");
-    setDraftMaxTurns(d.max_turns || 0);
-    setDraftTimeoutSec(d.timeout_sec || 600);
-    setDraftBoundSkills(d.bound_skills || []);
-    setDraftBoundMcps(
-      (d.bound_mcps || []).includes("*") ? mcpServers.map((m) => m.id) : d.bound_mcps || [],
-    );
-    setDraftDisabledTools(d.disabled_tools || []);
-    const allCustomRaw = toolCatalog
-      .filter((t) => t.source === "custom")
-      .map((t) => t.raw_name || t.name.replace(/^custom_/, ""));
-    setDraftCustomTools((d.custom_tools || []).includes("*") ? allCustomRaw : d.custom_tools || []);
-  };
-
-  const openAgentEditor = async (agentKey: string) => {
-    setEditingKey(agentKey);
-    try {
-      const d = await riddleApi.getAgentProfileDetail(agentKey);
-      hydrateDraft(d);
-    } catch (err) {
-      toast.error(`读取配置失败：${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-
-  const handleSaveAgent = async () => {
-    if (!editingKey) return;
+  const handleSave = async () => {
     setSaving(true);
     try {
-      const res = await riddleApi.updateAgentProfile(editingKey, {
-        name: draftName.trim(),
-        description: draftDesc.trim(),
-        prompt_mode: draftPromptMode,
-        custom_prompt: draftCustomPrompt,
-        llm_model_override: draftModelOverride.trim(),
-        reasoning_effort: draftEffort,
-        max_turns: draftMaxTurns,
-        timeout_sec: draftTimeoutSec,
-        bound_skills: draftBoundSkills,
-        bound_mcps: draftBoundMcps,
-        disabled_tools: draftDisabledTools,
-        custom_tools: draftCustomTools,
-      });
-      hydrateDraft(res.agent);
-      await loadAll();
-      toast.success(`已保存「${res.agent.name}」配置`);
+      const patch = {
+        prompt_mode: promptMode,
+        custom_prompt: customPrompt,
+        llm_model_override: modelOverride.trim(),
+        reasoning_effort: reasoningEffort,
+        max_turns: Math.max(0, Number(maxTurns) || 0),
+        timeout_sec: Math.max(60, Number(timeoutSec) || 600),
+        bound_skills: boundSkills,
+        bound_mcps: boundMcps,
+        disabled_tools: disabledTools,
+      };
+      // Persist unified policy to both autonomous execution ("worker") and interactive command ("assistant")
+      const [wRes] = await Promise.all([
+        riddleApi.updateAgentProfile("worker", patch),
+        riddleApi.updateAgentProfile("assistant", patch).catch(() => null),
+      ]);
+      hydrateProfile(wRes.agent);
+      toast.success("已保存全局统一引擎配置（作用于全平台自主蜂群与 AI 指挥台）");
     } catch (err) {
       toast.error(`保存失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -283,509 +163,425 @@ export default function AgentsAssemblyPage() {
     }
   };
 
-  const openChainView = async (agentKey: string) => {
-    setChainAgentKey(agentKey);
+  const handleOpenChain = async () => {
     setChainOpen(true);
-    setLoadingChain(true);
+    setChainLoading(true);
     try {
-      setChainData(await riddleApi.getAgentAssemblyChain(agentKey));
-    } finally {
-      setLoadingChain(false);
-    }
-  };
-
-  const handleCreateAgent = async () => {
-    const cleanKey = newKey.trim().toLowerCase();
-    if (!/^[a-z][a-z0-9_]*$/.test(cleanKey) || !newName.trim()) {
-      toast.error("Key 需小写字母开头（仅含小写字母/数字/下划线），且名称不能为空");
-      return;
-    }
-    setCreating(true);
-    try {
-      const res = await riddleApi.createCustomAgent({
-        key: cleanKey,
-        name: newName.trim(),
-        description: newDesc.trim(),
-        bound_skills: ["web-api-hunting"],
-      });
-      toast.success(`已创建 Agent「${res.agent.name}」`);
-      setCreateOpen(false);
-      setNewKey("");
-      setNewName("");
-      setNewDesc("");
-      await loadAll();
-      void openAgentEditor(res.agent.key);
+      setChainData(await riddleApi.getAgentAssemblyChain("worker"));
     } catch (err) {
-      toast.error(`创建失败：${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`读取全链路透视失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      setCreating(false);
+      setChainLoading(false);
     }
   };
 
+  const handleRollback = async (versionId: number) => {
+    try {
+      const res = await riddleApi.rollbackAgentPromptVersion("worker", versionId);
+      hydrateProfile(res.agent);
+      toast.success("已回滚全局补充准则到历史版本");
+    } catch (err) {
+      toast.error(`回滚失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const toggleSkill = (name: string) => {
+    setBoundSkills((prev) => (prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]));
+  };
+
+  const toggleMcp = (id: string) => {
+    setBoundMcps((prev) => {
+      if (prev.includes("*")) {
+        return mcps.map((m) => m.id).filter((x) => x !== id);
+      }
+      return prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+    });
+  };
+
+  const toggleTool = (name: string) => {
+    setDisabledTools((prev) => (prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]));
+  };
+
+  const allMcpsSelected = boundMcps.includes("*");
   const filteredTools = React.useMemo(() => {
-    const q = toolFilter.trim().toLowerCase();
-    if (!q) return toolCatalog;
-    return toolCatalog.filter(
-      (t) =>
-        t.name.toLowerCase().includes(q) ||
-        t.category.toLowerCase().includes(q) ||
-        t.description.toLowerCase().includes(q),
-    );
-  }, [toolCatalog, toolFilter]);
+    const q = toolSearch.trim().toLowerCase();
+    return tools.filter((t) => !q || t.name.toLowerCase().includes(q) || (t.description || "").toLowerCase().includes(q));
+  }, [tools, toolSearch]);
+
+  const enabledToolCount = Math.max(0, tools.length - disabledTools.length);
 
   return (
-    <div className="flex flex-1 flex-col gap-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="font-semibold text-xl tracking-tight">{t("Agent")}</h1>
-          <p className="text-muted-foreground text-sm">
-            {t("内置智能体的提示词/资源绑定，以及自定义会话智能体的创建与管理")}
-          </p>
+    <div className="ops-fade-in flex flex-1 flex-col gap-5">
+      {/* Role-Free Engine Header */}
+      <section className="ops-hero rounded-2xl px-6 py-5">
+        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="outline" className="border-primary/40 bg-primary/10 font-mono text-[10px] text-primary">
+                RIDDLE 1.0
+              </Badge>
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                <span className="ops-pulse-dot" aria-hidden />
+                无预设角色 · 同质蜂群统一驱动
+              </span>
+            </div>
+            <h1 className="font-semibold text-2xl tracking-tight">引擎与能力</h1>
+            <p className="max-w-2xl text-muted-foreground text-sm">
+              不再拆分固定专家角色。全局使用统一 Super-Agent 与同质蜂群工蜂，按目标动态组合 12 个原子原语、技能包与 MCP 扩展。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" className="gap-1.5" onClick={() => void handleOpenChain()}>
+              <GitBranch className="size-3.5" />
+              全链路透视
+            </Button>
+            <Button size="sm" className="gap-1.5 shadow-sm" onClick={() => void handleSave()} disabled={saving || loading}>
+              {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
+              保存全局配置
+            </Button>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void openChainView("worker")}>
-            <GitBranch className="mr-1.5 size-3.5" /> 全链路
-          </Button>
-          <Button size="sm" onClick={() => setCreateOpen(true)}>
-            <Plus className="mr-1.5 size-3.5" /> 新建 Agent
-          </Button>
+      </section>
+
+      {/* Compact Runtime Capability Strip */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="ops-surface rounded-xl p-3.5">
+          <div className="text-xs text-muted-foreground">原子原语</div>
+          <div className="ops-kpi-value mt-1 font-semibold text-xl">12 个</div>
+        </div>
+        <div className="ops-surface rounded-xl p-3.5">
+          <div className="text-xs text-muted-foreground">底层可用工具</div>
+          <div className="ops-kpi-value mt-1 font-semibold text-xl">
+            {enabledToolCount} <span className="font-normal text-xs text-muted-foreground">/ {tools.length}</span>
+          </div>
+        </div>
+        <div className="ops-surface rounded-xl p-3.5">
+          <div className="text-xs text-muted-foreground">已挂载技能 / MCP</div>
+          <div className="ops-kpi-value mt-1 font-semibold text-xl">
+            {boundSkills.length} <span className="font-normal text-xs text-muted-foreground">技能 ·</span>{" "}
+            {allMcpsSelected ? mcps.length : boundMcps.length} <span className="font-normal text-xs text-muted-foreground">MCP</span>
+          </div>
+        </div>
+        <div className="ops-surface rounded-xl p-3.5">
+          <div className="text-xs text-muted-foreground">蜂群并发上限</div>
+          <div className="ops-kpi-value mt-1 font-semibold text-xl">
+            {swarm?.budget.max_active_bees ?? 6} <span className="font-normal text-xs text-muted-foreground">工蜂 · 深度 {swarm?.budget.max_fission_depth ?? 3}</span>
+          </div>
         </div>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Agent 清单</CardTitle>
-          <CardDescription>共 {agents.length} 个 · 点击卡片打开配置抽屉</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {agents.length === 0 ? (
-            <p className="py-8 text-center text-muted-foreground text-sm">（暂无 Agent）</p>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {agents.map((ag) => (
-                <AgentGridCard
-                  key={ag.key}
-                  agent={ag}
-                  onOpen={() => void openAgentEditor(ag.key)}
-                  onOpenChain={() => void openChainView(ag.key)}
-                  onDeleted={() => void loadAll()}
-                />
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      {/* Unified Configuration Tabs */}
+      <Tabs defaultValue="policy" className="space-y-4">
+        <TabsList className="w-fit">
+          <TabsTrigger value="policy" className="gap-1.5 text-xs">
+            <Brain className="size-3.5" /> 全局引擎策略
+          </TabsTrigger>
+          <TabsTrigger value="primitives" className="gap-1.5 text-xs">
+            <Boxes className="size-3.5" /> 12 原子原语与工具
+          </TabsTrigger>
+          <TabsTrigger value="extensions" className="gap-1.5 text-xs">
+            <Sparkles className="size-3.5" /> 技能包与 MCP 挂载
+          </TabsTrigger>
+        </TabsList>
 
-      {/* Create Custom Agent Dialog */}
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>新建自定义 Agent</DialogTitle>
-            <DialogDescription>创建会话与专职智能体；Key 用于内部标识，创建后即可配置提示词与工具。</DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-3.5 py-2">
-            <div className="grid gap-1.5">
-              <Label className="text-xs">Key</Label>
-              <Input
-                className="font-mono text-xs"
-                placeholder="如 api_fuzzer"
-                value={newKey}
-                onChange={(e) => setNewKey(e.target.value)}
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <Label className="text-xs">名称</Label>
-              <Input
-                className="text-xs"
-                placeholder="如 接口模糊测试助手"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <Label className="text-xs">描述</Label>
-              <Textarea
-                rows={2}
-                className="text-xs"
-                placeholder="一句话说明该 Agent 的职责"
-                value={newDesc}
-                onChange={(e) => setNewDesc(e.target.value)}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setCreateOpen(false)}>
-              取消
-            </Button>
-            <Button disabled={creating} onClick={() => void handleCreateAgent()}>
-              创建
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Right-Side 4-Tab Agent Editor Sheet */}
-      <Sheet open={Boolean(editingKey)} onOpenChange={(o) => !o && setEditingKey(null)}>
-        <SheetContent
-          side="right"
-          className="flex w-full flex-col gap-0 p-0 sm:w-[46vw] sm:min-w-[480px] sm:max-w-[46vw]"
-        >
-          <SheetHeader className="border-b px-5 py-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
-              <div>
-                <SheetTitle className="flex items-center gap-2 text-base">
-                  <span>{detail?.name || editingKey}</span>
-                  <span className="font-mono font-normal text-muted-foreground text-xs">{editingKey}</span>
-                </SheetTitle>
-                <SheetDescription>{detail?.description || "提示词、参数、可见资源与工具绑定"}</SheetDescription>
-              </div>
-              {editingKey ? (
-                <Button variant="outline" size="sm" onClick={() => void openChainView(editingKey)}>
-                  <GitBranch className="mr-1.5 size-3.5" /> 全链路
-                </Button>
-              ) : null}
-            </div>
-          </SheetHeader>
-
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-4">
-            <Tabs defaultValue="prompt" className="space-y-4">
-              <TabsList className="grid w-full grid-cols-4">
-                <TabsTrigger value="prompt">提示词</TabsTrigger>
-                <TabsTrigger value="skills">Skill（{draftBoundSkills.length}）</TabsTrigger>
-                <TabsTrigger value="mcp">MCP（{draftBoundMcps.length}）</TabsTrigger>
-                <TabsTrigger value="tools">工具</TabsTrigger>
-              </TabsList>
-
-              <TabsContent value="prompt" className="space-y-4">
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="grid gap-1.5">
-                    <Label className="text-xs">名称</Label>
-                    <Input className="text-xs" value={draftName} onChange={(e) => setDraftName(e.target.value)} />
-                  </div>
-                  <div className="grid gap-1.5">
-                    <Label className="text-xs">思考强度（Effort）</Label>
-                    <Select
-                      value={draftEffort || "inherit"}
-                      onValueChange={(v) => setDraftEffort(v === "inherit" ? "" : v)}
-                    >
-                      <SelectTrigger className="text-xs">
+        <TabsContent value="policy" className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <Card className="lg:col-span-2">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">运行参数与全局补充准则</CardTitle>
+                <CardDescription className="text-xs">
+                  单份配置统一生效于 AI 指挥台与所有自主蜂群工蜂，无需按角色重复维护。
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">思考强度</Label>
+                    <Select value={reasoningEffort || "default"} onValueChange={(v) => setReasoningEffort(v === "default" ? "" : v)}>
+                      <SelectTrigger className="h-8 text-xs">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="inherit">{EFFORT_LABELS[""]}</SelectItem>
-                        <SelectItem value="low">{EFFORT_LABELS.low}</SelectItem>
-                        <SelectItem value="medium">{EFFORT_LABELS.medium}</SelectItem>
-                        <SelectItem value="high">{EFFORT_LABELS.high}</SelectItem>
+                        {Object.entries(EFFORT_LABELS).map(([k, label]) => (
+                          <SelectItem key={k || "default"} value={k || "default"}>
+                            {label}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="grid gap-1.5">
-                    <Label className="text-xs">指定模型（可选）</Label>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">模型覆盖（可选）</Label>
                     <Input
-                      className="font-mono text-xs"
-                      placeholder="留空继承全局"
-                      value={draftModelOverride}
-                      onChange={(e) => setDraftModelOverride(e.target.value)}
+                      className="h-8 text-xs"
+                      placeholder="留空继承全局主力模型"
+                      value={modelOverride}
+                      onChange={(e) => setModelOverride(e.target.value)}
                     />
                   </div>
-                  <div className="grid gap-1.5">
-                    <Label className="text-xs">最大轮数（0=自适应）</Label>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">单工蜂轮次上限</Label>
                     <Input
                       type="number"
-                      className="text-xs"
-                      value={draftMaxTurns}
-                      onChange={(e) => setDraftMaxTurns(Number(e.target.value) || 0)}
+                      min={0}
+                      max={60}
+                      className="h-8 text-xs tabular-nums"
+                      value={maxTurns}
+                      onChange={(e) => setMaxTurns(Number(e.target.value))}
                     />
                   </div>
-                  <div className="grid gap-1.5">
-                    <Label className="text-xs">超时（秒）</Label>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">单任务超时 (秒)</Label>
                     <Input
                       type="number"
-                      className="text-xs"
-                      value={draftTimeoutSec}
-                      onChange={(e) => setDraftTimeoutSec(Number(e.target.value) || 600)}
+                      min={60}
+                      max={3600}
+                      className="h-8 text-xs tabular-nums"
+                      value={timeoutSec}
+                      onChange={(e) => setTimeoutSec(Number(e.target.value))}
                     />
                   </div>
                 </div>
 
-                <div className="grid gap-1.5">
-                  <Label className="text-xs">描述</Label>
-                  <Input className="text-xs" value={draftDesc} onChange={(e) => setDraftDesc(e.target.value)} />
-                </div>
+                <Separator />
 
-                <div className="space-y-2 rounded-lg border p-3">
+                <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Label className="text-xs">独立提示词模式</Label>
-                    <div className="flex gap-1.5">
-                      {[
-                        { id: "append", label: "追加" },
-                        { id: "prepend", label: "前置" },
-                        { id: "replace", label: "替换" },
-                      ].map((m) => (
-                        <Button
-                          key={m.id}
-                          type="button"
-                          size="sm"
-                          variant={draftPromptMode === m.id ? "default" : "outline"}
-                          className="h-7 px-2.5 text-xs"
-                          onClick={() => setDraftPromptMode(m.id)}
-                        >
-                          {m.label}
-                        </Button>
-                      ))}
-                    </div>
+                    <Label className="text-xs">全局补充策略 / 准则（可选）</Label>
+                    <Select value={promptMode} onValueChange={(v) => setPromptMode(v as "append" | "prepend" | "replace")}>
+                      <SelectTrigger className="h-7 w-36 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="append">追加到内核后</SelectItem>
+                        <SelectItem value="prepend">前置注入</SelectItem>
+                        <SelectItem value="replace">完全替换</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
                   <Textarea
-                    rows={9}
+                    rows={7}
+                    value={customPrompt}
+                    onChange={(e) => setCustomPrompt(e.target.value)}
+                    placeholder="例如：优先验证业务越权与未授权敏感接口；报告输出遵循 EduSRC 审核口径。"
                     className="font-mono text-xs leading-relaxed"
-                    placeholder="留空则保持内置基础提示词…"
-                    value={draftCustomPrompt}
-                    onChange={(e) => setDraftCustomPrompt(e.target.value)}
                   />
                 </div>
+              </CardContent>
+            </Card>
 
-                {detail?.versions && detail.versions.length > 0 ? (
-                  <div className="space-y-2 rounded-lg border p-3">
-                    <div className="flex items-center gap-1.5 font-medium text-xs">
-                      <History className="size-3.5" /> 历史版本
-                    </div>
-                    <div className="max-h-36 space-y-1.5 overflow-y-auto">
-                      {detail.versions.map((v) => (
-                        <div key={v.id} className="flex items-center justify-between rounded border px-2.5 py-1.5 text-xs">
-                          <span className="truncate text-muted-foreground">
-                            <b className="font-mono text-foreground">v{v.version_num}</b> · {v.prompt_mode} ·{" "}
-                            {v.custom_prompt.length} 字
-                          </span>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-6 px-2 text-xs"
-                            onClick={async () => {
-                              if (!editingKey) return;
-                              const res = await riddleApi.rollbackAgentPromptVersion(editingKey, v.id);
-                              hydrateDraft(res.agent);
-                              await loadAll();
-                              toast.success("已回滚至所选版本");
-                            }}
-                          >
-                            <RotateCcw className="mr-1 size-3" /> 回滚
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-1.5 text-base">
+                  <History className="size-4 text-muted-foreground" /> 策略版本历史
+                </CardTitle>
+                <CardDescription className="text-xs">每次修改自动留档，支持一键回滚</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                {(profile?.versions ?? []).length === 0 ? (
+                  <div className="flex h-32 items-center justify-center rounded-lg border border-dashed text-xs text-muted-foreground">
+                    暂无历史修改记录。
                   </div>
-                ) : null}
-              </TabsContent>
-
-              <TabsContent value="skills" className="space-y-2">
-                {skills.map((sk) => {
-                  const checked = draftBoundSkills.includes(sk.name);
-                  return (
-                    <label
-                      key={sk.name}
-                      className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border p-3 text-xs hover:bg-muted/40"
-                    >
-                      <div>
-                        <div className="font-mono font-medium">{sk.name}</div>
-                        <div className="mt-0.5 text-muted-foreground">{sk.description || sk.title}</div>
-                      </div>
-                      <Checkbox
-                        checked={checked}
-                        onCheckedChange={(v) =>
-                          setDraftBoundSkills((prev) =>
-                            v === true ? Array.from(new Set([...prev, sk.name])) : prev.filter((x) => x !== sk.name),
-                          )
-                        }
-                      />
-                    </label>
-                  );
-                })}
-              </TabsContent>
-
-              <TabsContent value="mcp" className="space-y-2">
-                {mcpServers.length === 0 ? (
-                  <p className="rounded-lg border border-dashed p-6 text-center text-muted-foreground text-xs">
-                    暂无 MCP 服务器，可前往 <Link href="/system/mcp" className="text-primary underline">MCP 页面</Link> 添加。
-                  </p>
                 ) : (
-                  mcpServers.map((m) => {
-                    const checked = draftBoundMcps.includes(m.id);
-                    return (
-                      <label
-                        key={m.id}
-                        className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border p-3 text-xs hover:bg-muted/40"
-                      >
-                        <div>
-                          <div className="flex items-center gap-2 font-mono font-medium">
-                            <span>{m.name}</span>
-                            <Badge variant="outline" className="uppercase text-[10px]">
-                              {m.transport}
-                            </Badge>
-                          </div>
-                          <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">{m.endpoint}</div>
-                        </div>
-                        <Checkbox
-                          checked={checked}
-                          onCheckedChange={(v) =>
-                            setDraftBoundMcps((prev) =>
-                              v === true ? Array.from(new Set([...prev, m.id])) : prev.filter((x) => x !== m.id),
-                            )
-                          }
-                        />
-                      </label>
-                    );
-                  })
-                )}
-              </TabsContent>
-
-              <TabsContent value="tools" className="space-y-3">
-                <div className="relative">
-                  <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" />
-                  <Input
-                    className="h-8 pl-8 text-xs"
-                    placeholder="筛选工具…"
-                    value={toolFilter}
-                    onChange={(e) => setToolFilter(e.target.value)}
-                  />
-                </div>
-                <div className="max-h-[400px] space-y-1.5 overflow-y-auto pr-1">
-                  {filteredTools.map((t) => {
-                    const isBuiltin = t.source === "builtin";
-                    const rawCustom = t.raw_name || t.name.replace(/^custom_/, "");
-                    const checked = isBuiltin
-                      ? !draftDisabledTools.includes(t.name)
-                      : draftCustomTools.includes(rawCustom);
-                    return (
-                      <label
-                        key={t.name}
-                        className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border px-3 py-2 text-xs hover:bg-muted/40"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 font-mono font-medium">
-                            <Code2 className="size-3.5 text-muted-foreground" />
-                            <span>{t.name}</span>
-                          </div>
-                          <p className="mt-0.5 line-clamp-1 text-[11px] text-muted-foreground">{t.description}</p>
-                        </div>
-                        <Checkbox
-                          disabled={t.locked_core}
-                          checked={checked}
-                          onCheckedChange={(v) => {
-                            if (isBuiltin) {
-                              setDraftDisabledTools((prev) =>
-                                v === true ? prev.filter((x) => x !== t.name) : [...prev, t.name],
-                              );
-                            } else {
-                              setDraftCustomTools((prev) =>
-                                v === true ? [...prev, rawCustom] : prev.filter((x) => x !== rawCustom),
-                              );
-                            }
-                          }}
-                        />
-                      </label>
-                    );
-                  })}
-                </div>
-              </TabsContent>
-            </Tabs>
-          </div>
-
-          <Separator />
-          <div className="flex items-center gap-2 p-4">
-            <Button size="sm" disabled={saving} onClick={() => void handleSaveAgent()}>
-              <Save className="mr-1.5 size-3.5" /> {saving ? "保存中…" : "保存"}
-            </Button>
-          </div>
-        </SheetContent>
-      </Sheet>
-
-      {/* Gate-Flow Full Assembly Chain Sheet */}
-      <Sheet open={chainOpen} onOpenChange={setChainOpen}>
-        <SheetContent
-          side="right"
-          className="flex w-full flex-col gap-0 p-0 sm:w-[46vw] sm:min-w-[480px] sm:max-w-[46vw]"
-        >
-          <SheetHeader className="border-b px-5 py-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
-              <div>
-                <SheetTitle className="flex items-center gap-2 text-base">
-                  <GitBranch className="size-4" /> 全链路装配透视图
-                </SheetTitle>
-                <SheetDescription>只读预览真实进入模型的提示词段落、Token 估算与可见资源</SheetDescription>
-              </div>
-              <Select value={chainAgentKey} onValueChange={(k) => void openChainView(k)}>
-                <SelectTrigger className="h-8 w-48 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {agents.map((a) => (
-                    <SelectItem key={a.key} value={a.key}>
-                      {a.name} ({a.key})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </SheetHeader>
-
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
-            {loadingChain || !chainData ? (
-              <div className="py-16 text-center text-muted-foreground">正在加载装配链路…</div>
-            ) : (
-              <>
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                  <div className="rounded-lg border p-2.5">
-                    <div className="text-[11px] text-muted-foreground">模型</div>
-                    <div className="mt-0.5 truncate font-mono font-medium">
-                      {chainData.llm_resolution.model_override}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border p-2.5">
-                    <div className="text-[11px] text-muted-foreground">Effort</div>
-                    <div className="mt-0.5 font-mono font-medium uppercase">
-                      {chainData.llm_resolution.reasoning_effort}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border p-2.5">
-                    <div className="text-[11px] text-muted-foreground">预估系统提示词</div>
-                    <div className="mt-0.5 font-mono font-medium">~{chainData.estimated_prompt_tokens} tokens</div>
-                  </div>
-                  <div className="rounded-lg border p-2.5">
-                    <div className="text-[11px] text-muted-foreground">挂载资源</div>
-                    <div className="mt-0.5 font-mono font-medium">
-                      {chainData.active_skills.length}S · {chainData.active_mcps.length}M ·{" "}
-                      {chainData.active_tools.length}T
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-2.5">
-                  {chainData.segments.map((seg) => (
-                    <div
-                      key={seg.id}
-                      className={cn(
-                        "rounded-lg border p-3",
-                        seg.id === "terminal_guard_tail" && "border-emerald-500/50 bg-emerald-500/5",
-                        seg.gated && "border-dashed opacity-60",
-                      )}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-medium">{seg.title}</span>
-                        <span className="font-mono text-[11px] text-muted-foreground">
-                          {seg.status} · {seg.chars} chars
-                        </span>
+                  (profile?.versions ?? []).slice(0, 8).map((v) => (
+                    <div key={v.id} className="space-y-1.5 rounded-lg border bg-muted/20 p-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <Badge variant="outline" className="font-mono text-[10px]">
+                          v{v.version_num} · {v.prompt_mode}
+                        </Badge>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 gap-1 px-2 text-[11px]"
+                          onClick={() => void handleRollback(v.id)}
+                        >
+                          <RotateCcw className="size-3" /> 回滚
+                        </Button>
                       </div>
-                      <pre className="mt-2 whitespace-pre-wrap rounded bg-muted/40 p-2 font-mono text-[11px] text-muted-foreground">
-                        {seg.preview}
-                      </pre>
+                      <p className="line-clamp-2 font-mono text-[11px] text-muted-foreground">
+                        {v.custom_prompt || "（空）"}
+                      </p>
                     </div>
-                  ))}
+                  ))
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="primitives" className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {ATOMIC_PRIMITIVES.map((p) => {
+              const Icon = p.icon;
+              return (
+                <div key={p.name} className="ops-card-interactive rounded-xl p-4">
+                  <div className="flex items-center gap-2">
+                    <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                      <Icon className="size-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-sm">{p.label}</div>
+                      <div className="font-mono text-[11px] text-muted-foreground">{p.name}</div>
+                    </div>
+                  </div>
+                  <p className="mt-2.5 text-xs leading-relaxed text-muted-foreground">{p.desc}</p>
                 </div>
+              );
+            })}
+          </div>
+
+          <Card>
+            <CardHeader className="flex flex-col gap-2 pb-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <CardTitle className="flex items-center gap-1.5 text-base">
+                  <Wrench className="size-4 text-muted-foreground" /> 底层工具开关（{enabledToolCount}/{tools.length}）
+                </CardTitle>
+                <CardDescription className="text-xs">勾选启用底层原子实现；禁用项不会暴露给引擎</CardDescription>
+              </div>
+              <div className="relative w-full sm:w-60">
+                <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground" />
+                <Input
+                  value={toolSearch}
+                  onChange={(e) => setToolSearch(e.target.value)}
+                  placeholder="检索工具名或描述…"
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
+            </CardHeader>
+            <CardContent className="grid max-h-[420px] grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+              {filteredTools.map((t) => {
+                const enabled = !disabledTools.includes(t.name);
+                return (
+                  <label
+                    key={t.name}
+                    className={cn(
+                      "flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-xs transition-colors",
+                      enabled ? "border-border hover:border-primary/40" : "border-border/50 bg-muted/30 opacity-70",
+                    )}
+                  >
+                    <Checkbox checked={enabled} onCheckedChange={() => toggleTool(t.name)} className="mt-0.5" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate font-mono font-medium">{t.name}</span>
+                        <Badge variant="outline" className="px-1 py-0 text-[9px]">{t.source}</Badge>
+                      </div>
+                      <p className="mt-0.5 line-clamp-1 text-[11px] text-muted-foreground">{t.description}</p>
+                    </div>
+                  </label>
+                );
+              })}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="extensions" className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
+              <div>
+                <CardTitle className="text-base">技能包挂载</CardTitle>
+                <CardDescription className="text-xs">按需为全局引擎提供方法论与领域知识</CardDescription>
+              </div>
+              <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" asChild>
+                <Link href="/system/skills">
+                  管理技能 <ExternalLink className="size-3" />
+                </Link>
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {skills.length === 0 ? (
+                <div className="rounded-lg border border-dashed p-6 text-center text-xs text-muted-foreground">暂无技能包。</div>
+              ) : (
+                skills.map((s) => (
+                  <label key={s.name} className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-xs hover:border-primary/40">
+                    <Checkbox checked={boundSkills.includes(s.name)} onCheckedChange={() => toggleSkill(s.name)} className="mt-0.5" />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium">{s.title || s.name}</div>
+                      <div className="mt-0.5 line-clamp-1 text-[11px] text-muted-foreground">{s.description}</div>
+                    </div>
+                  </label>
+                ))
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
+              <div>
+                <CardTitle className="text-base">外部 MCP 扩展</CardTitle>
+                <CardDescription className="text-xs">
+                  {allMcpsSelected ? "当前默认挂载全部已启用 MCP 服务" : `已选 ${boundMcps.length} 个 MCP 服务`}
+                </CardDescription>
+              </div>
+              <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" asChild>
+                <Link href="/system/mcp">
+                  管理 MCP <ExternalLink className="size-3" />
+                </Link>
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <label className="flex cursor-pointer items-center gap-2 rounded-lg border bg-muted/25 p-2.5 text-xs font-medium">
+                <Checkbox
+                  checked={allMcpsSelected}
+                  onCheckedChange={(checked) => setBoundMcps(checked ? ["*"] : [])}
+                />
+                <span>默认自动挂载全部已启用 MCP 服务</span>
+              </label>
+              {mcps.map((m) => (
+                <label key={m.id} className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-xs hover:border-primary/40">
+                  <Checkbox
+                    checked={allMcpsSelected || boundMcps.includes(m.id)}
+                    onCheckedChange={() => toggleMcp(m.id)}
+                    className="mt-0.5"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium">{m.name}</div>
+                    <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">{m.transport}</div>
+                  </div>
+                </label>
+              ))}
+              {mcps.length === 0 && (
+                <div className="rounded-lg border border-dashed p-6 text-center text-xs text-muted-foreground">暂无外部 MCP 服务。</div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      {/* Read-only Assembly Chain Drawer */}
+      <Sheet open={chainOpen} onOpenChange={setChainOpen}>
+        <SheetContent className="w-full overflow-y-auto sm:max-w-[540px]">
+          <SheetHeader>
+            <SheetTitle>全局引擎全链路透视</SheetTitle>
+            <SheetDescription>查看最终注入模型的提示词分段与 Token 估算</SheetDescription>
+          </SheetHeader>
+          <div className="mt-4 space-y-3 text-xs">
+            {chainLoading ? (
+              <div className="flex items-center gap-2 py-8 text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" /> 正在分析装配链路…
+              </div>
+            ) : chainData ? (
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-lg border bg-muted/20 p-3">
+                    <div className="text-muted-foreground">预估字符</div>
+                    <div className="font-mono font-semibold text-base">{chainData.estimated_prompt_chars}</div>
+                  </div>
+                  <div className="rounded-lg border bg-muted/20 p-3">
+                    <div className="text-muted-foreground">预估 Token</div>
+                    <div className="font-mono font-semibold text-base">{chainData.estimated_prompt_tokens}</div>
+                  </div>
+                </div>
+                {chainData.segments.map((seg) => (
+                  <div key={seg.id} className="space-y-1 rounded-lg border p-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium">{seg.title}</span>
+                      <Badge variant="outline" className="font-mono text-[10px]">{seg.chars} chars</Badge>
+                    </div>
+                    <p className="line-clamp-3 font-mono text-[11px] text-muted-foreground">{seg.preview || "（空）"}</p>
+                  </div>
+                ))}
               </>
-            )}
+            ) : null}
           </div>
         </SheetContent>
       </Sheet>
