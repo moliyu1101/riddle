@@ -1,5 +1,7 @@
 "use client";
 
+import { HubTabs } from "@/components/hub-tabs";
+
 import * as React from "react";
 
 import { BarChart3Icon, ChevronLeftIcon, ChevronRightIcon, Loader2Icon, SearchIcon, TerminalIcon } from "lucide-react";
@@ -133,6 +135,7 @@ export default function CommandsPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <HubTabs group="tasks" />
       <PageHeader
         title="执行回放"
         description={`按任务检索 Worker 调用 Shell / HTTP / 浏览器等安全工具的历史记录与耗时分布（共 ${total} 条）。`}

@@ -1,5 +1,7 @@
 "use client";
 
+import { HubTabs } from "@/components/hub-tabs";
+
 import * as React from "react";
 import { Flame, RefreshCw, Search, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -148,6 +150,7 @@ export default function VulnIntelPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-5">
+      <HubTabs group="assets" />
       <PageHeader
         title="情报与 CVE 时间流"
         description="跨任务实战情报沉淀 (Utility 效用打分 + Intel Curator) · NVD/KEV 时间流同步 · 语义版本区间反查。"

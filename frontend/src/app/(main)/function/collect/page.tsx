@@ -1,5 +1,7 @@
 "use client";
 
+import { HubTabs } from "@/components/hub-tabs";
+
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -232,6 +234,7 @@ export default function AIAssetCollectPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-5">
+      <HubTabs group="assets" />
       <PageHeader
         title="AI 自然语言资产收集"
         description="用自然语言描述目标资产与侦察意图，AI 自主思考拆解范围，多轮编排证书透明度、测绘引擎、DNS 解析与 HTTP 指纹探测，并实时沉淀至双图资产中心。"

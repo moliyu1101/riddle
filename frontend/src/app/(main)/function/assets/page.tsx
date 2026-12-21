@@ -1,5 +1,7 @@
 "use client";
 
+import { HubTabs } from "@/components/hub-tabs";
+
 import * as React from "react";
 import Link from "next/link";
 import { Database, Flame, GitBranch, Play, Radar, RefreshCw, RotateCcw, Search, ShieldBan, Sparkles, Zap } from "lucide-react";
@@ -210,6 +212,7 @@ export default function AssetsAndHardTargetsPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-5">
+      <HubTabs group="assets" />
       <PageHeader
         title="双图资产中心"
         description="全局共享六类资产真值库（企业/根域/子域/IP/服务/应用/接口）、资产图 × 探索图双图血缘拓扑，以及硬骨头与通杀调度。"

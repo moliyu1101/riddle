@@ -1,5 +1,7 @@
 "use client";
 
+import { HubTabs } from "@/components/hub-tabs";
+
 import * as React from "react";
 import {
   Activity,
@@ -234,6 +236,7 @@ export default function TrafficLedgerPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-5">
+      <HubTabs group="tasks" />
       <PageHeader
         title="实证流量库"
         description="按任务归集 executor 留痕的 HTTP 原始流量，支持 baseline / proof / verification / supporting 四类证据链绑定与公文报告引用。"

@@ -1,5 +1,7 @@
 "use client";
 
+import { HubTabs } from "@/components/hub-tabs";
+
 import * as React from "react";
 import Link from "next/link";
 import {
@@ -370,6 +372,7 @@ export default function TasksPage() {
         onChange={(e) => void handleImportExternalZip(e.target.files?.[0] ?? null)}
       />
 
+      <HubTabs group="tasks" />
       <PageHeader
         title="挖掘任务"
         description="按 Web/API、移动 APP、微信小程序、固件与网络设备分类驱动多智能体逆向解析、范围确权与漏洞复现。"

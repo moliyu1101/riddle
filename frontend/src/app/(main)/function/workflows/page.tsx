@@ -1,5 +1,7 @@
 "use client";
 
+import { HubTabs } from "@/components/hub-tabs";
+
 import * as React from "react";
 import Link from "next/link";
 import {
@@ -257,6 +259,7 @@ export default function WorkflowsPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-5">
+      <HubTabs group="tasks" />
       {/* Real Autonomous Operations Hero */}
       <section className="ops-hero rounded-2xl p-5 md:p-6">
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
