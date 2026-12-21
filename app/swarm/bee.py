@@ -47,6 +47,7 @@ class SwarmBeeResult:
     rounds_used: int = 0
     tokens_used: int = 0
     elapsed_ms: int = 0
+    recalled_experience_ids: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -59,6 +60,7 @@ class SwarmBeeResult:
             "rounds_used": self.rounds_used,
             "tokens_used": self.tokens_used,
             "elapsed_ms": self.elapsed_ms,
+            "recalled_experience_ids": self.recalled_experience_ids,
         }
 
 
@@ -137,24 +139,71 @@ class SwarmBee:
         task_id: str,
         parent_bee_id: str = "",
         depth: int = 0,
-        max_rounds: int = 12,
+        max_rounds: int | None = None,
         executor: Any = None,
         db_path: str | Path | None = None,
     ) -> None:
+        from app.superagent.engine_policy import get_engine_policy
+
         self.llm = llm
         self.registry = registry
         self.task_id = str(task_id)
         self.parent_bee_id = str(parent_bee_id)
         self.depth = max(0, int(depth))
-        self.max_rounds = max(1, min(int(max_rounds or 12), 20))
-        self.executor = executor
         self.db_path = db_path
+        self.policy = get_engine_policy(db_path)
+        eff_rounds = self.policy.max_rounds_per_bee if max_rounds is None else max_rounds
+        self.max_rounds = max(1, min(int(eff_rounds or 12), 40))
+        self.executor = executor
         self.board = SwarmBoard(db_path=db_path)
         self.fission = FissionGuard(db_path=db_path)
+        self._last_recalled_exp_ids: list[str] = []
+
+    def _recall_experiences_for_ticket(self, ticket: SwarmTicket) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Auto-recall positive playbooks and negative anti-patterns for this ticket."""
+        positives: list[dict[str, Any]] = []
+        negatives: list[dict[str, Any]] = []
+        try:
+            from app.knowledge_memory.vector_store import VectorExperienceStore
+
+            store = VectorExperienceStore(db_path=self.db_path)
+            query = f"{ticket.kind} {ticket.title} {ticket.objective} {ticket.host} {ticket.target_url}".strip()
+            ctx = dict(ticket.context or {})
+            if ticket.host:
+                ctx.setdefault("host", ticket.host)
+            all_pos = store.recall_verified_experiences(
+                query,
+                ctx,
+                top_k=3,
+                require_preconditions=False,
+                min_similarity=0.08,
+            )
+            positives = [x for x in all_pos if str(x.get("polarity") or "positive") != "negative"][:3]
+            neg_candidates = [x for x in all_pos if str(x.get("polarity") or "positive") == "negative"][:2]
+            negatives = neg_candidates
+            self._last_recalled_exp_ids = [str(x["id"]) for x in [*positives, *negatives] if x.get("id")]
+        except Exception:
+            self._last_recalled_exp_ids = []
+        return positives, negatives
 
     def _build_messages(self, ticket: SwarmTicket) -> list[dict[str, Any]]:
+        from app.superagent.engine_policy import compose_bee_system_prompt, get_engine_policy
+
+        pol = get_engine_policy(self.db_path)
+        self.policy = pol
+        sys_prompt = compose_bee_system_prompt(STATIC_BEE_SYSTEM_PROMPT, pol)
+        try:
+            from app.fusion.role_router import skill_index_block
+
+            sk_idx = skill_index_block(max_chars=1200)
+            if sk_idx:
+                sys_prompt = f"{sys_prompt}\n\n{sk_idx}"
+        except Exception:
+            pass
+
         waf_alert = self.board.active_waf_throttle(self.task_id, ticket.host)
         caps = self.board.active_capabilities(self.task_id, limit=10)
+        pos_exps, neg_exps = self._recall_experiences_for_ticket(ticket)
         dynamic_ctx = {
             "ticket_id": ticket.id,
             "kind": ticket.kind,
@@ -163,12 +212,32 @@ class SwarmBee:
             "title": ticket.title,
             "objective": ticket.objective,
             "depth": ticket.depth,
+            "reasoning_effort": pol.reasoning_effort,
             "context": ticket.context,
             "active_waf_throttle": waf_alert.to_dict() if waf_alert else None,
             "shared_capabilities": [c.payload for c in caps],
+            "recalled_experiences": [
+                {
+                    "id": e["id"],
+                    "kind": e.get("kind"),
+                    "fingerprint": e.get("fingerprint"),
+                    "method_summary": e.get("method_summary"),
+                    "payload_template": e.get("payload_template"),
+                    "reliability": e.get("reliability"),
+                }
+                for e in pos_exps
+            ],
+            "anti_patterns_to_avoid": [
+                {
+                    "id": e["id"],
+                    "fingerprint": e.get("fingerprint"),
+                    "method_summary": e.get("method_summary"),
+                }
+                for e in neg_exps
+            ],
         }
         return [
-            {"role": "system", "content": STATIC_BEE_SYSTEM_PROMPT},
+            {"role": "system", "content": sys_prompt},
             {"role": "user", "content": json.dumps(dynamic_ctx, ensure_ascii=False, sort_keys=True)},
         ]
 
@@ -264,6 +333,7 @@ class SwarmBee:
                     rounds_used=rounds_used,
                     tokens_used=tokens_used,
                     elapsed_ms=elapsed,
+                    recalled_experience_ids=list(self._last_recalled_exp_ids),
                 )
 
             elapsed = int((time.perf_counter() - t0) * 1000)
@@ -276,6 +346,7 @@ class SwarmBee:
                 rounds_used=rounds_used,
                 tokens_used=tokens_used,
                 elapsed_ms=elapsed,
+                recalled_experience_ids=list(self._last_recalled_exp_ids),
             )
         except Exception as exc:
             elapsed = int((time.perf_counter() - t0) * 1000)
@@ -288,6 +359,7 @@ class SwarmBee:
                 rounds_used=rounds_used,
                 tokens_used=tokens_used,
                 elapsed_ms=elapsed,
+                recalled_experience_ids=list(self._last_recalled_exp_ids),
             )
 
     @staticmethod

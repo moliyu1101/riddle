@@ -245,6 +245,58 @@ export const v3Api = {
   },
   getEvidenceGraph: (taskId: string) =>
     v1Request<EvidenceGraphResponse>(`/evidence/graph?task_id=${encodeURIComponent(taskId)}`),
+  // ── Riddle 1.0 Unified Engine Policy, Primitives, Model Tiers & Tool-Forge ──
+  getEnginePolicy: () => v1Request<{ ok: boolean; policy: GlobalEnginePolicy }>("/engine/policy"),
+  updateEnginePolicy: (patch: Partial<GlobalEnginePolicy>) =>
+    v1Request<{ ok: boolean; policy: GlobalEnginePolicy }>("/engine/policy", {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }),
+  listEnginePrimitives: () =>
+    v1Request<{ ok: boolean; count: number; items: AtomicPrimitiveItem[] }>("/engine/primitives"),
+  updateEnginePrimitive: (name: string, body: { enabled: boolean; custom_description?: string }) =>
+    v1Request<{ ok: boolean; item: AtomicPrimitiveItem }>(`/engine/primitives/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  listModelTiers: () =>
+    v1Request<{ ok: boolean; count: number; items: ModelTierProfileItem[] }>("/engine/model-tiers"),
+  probeModelTiers: () =>
+    v1Request<{ ok: boolean; probed: number; items: ModelTierProfileItem[] }>("/engine/model-tiers/probe", {
+      method: "POST",
+    }),
+  listForgedTools: () =>
+    v1Request<{ ok: boolean; count: number; items: Array<Record<string, unknown>> }>("/engine/tools/forged"),
+  // ── Riddle 1.0 Self-Evolving Memory & Distillation ──
+  getEvolutionOverview: () => v1Request<EvolutionOverviewResponse>("/evolution/overview"),
+  listExperiences: (params?: { polarity?: string; status?: string; origin?: string; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.polarity) qs.set("polarity", params.polarity);
+    if (params?.status) qs.set("status", params.status);
+    if (params?.origin) qs.set("origin", params.origin);
+    if (params?.q) qs.set("q", params.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return v1Request<{ ok: boolean; count: number; items: ExperienceItem[] }>(`/evolution/experiences${suffix}`);
+  },
+  recallExperiences: (body: { query: string; target_context?: Record<string, unknown>; top_k?: number; require_preconditions?: boolean }) =>
+    v1Request<{ ok: boolean; count: number; items: ExperienceItem[] }>("/evolution/recall", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  lockExperience: (id: string, locked: boolean) =>
+    v1Request<{ ok: boolean; id: string; locked: boolean }>(`/evolution/experiences/${encodeURIComponent(id)}/lock`, {
+      method: "POST",
+      body: JSON.stringify({ locked }),
+    }),
+  promoteExperience: (id: string) =>
+    v1Request<{ ok: boolean; promoted?: boolean; skill_name?: string; reason?: string }>(
+      `/evolution/experiences/${encodeURIComponent(id)}/promote`,
+      { method: "POST" },
+    ),
+  compileVulnIntel: () =>
+    v1Request<{ ok: boolean; compiled: number; skipped: number }>("/evolution/compile-intel", {
+      method: "POST",
+    }),
 };
 
 export interface SuperAgentStatusResponse {
@@ -368,4 +420,103 @@ export interface EvidenceGraphResponse {
     unlocked_tickets_count: number;
     source_bee_id: string;
   }>;
+}
+
+export interface GlobalEnginePolicy {
+  id: string;
+  custom_prompt: string;
+  prompt_mode: "append" | "replace" | "prepend";
+  reasoning_effort: "auto" | "low" | "medium" | "high";
+  max_rounds_per_bee: number;
+  max_active_bees: number;
+  max_fission_depth: number;
+  max_token_budget: number;
+  auto_evolve_enabled: boolean;
+  auto_tool_forge_enabled: boolean;
+  auto_tier_routing_enabled: boolean;
+  disabled_primitives: string[];
+  active_skills: string[];
+  active_mcps: string[];
+  updated_at: string;
+}
+
+export interface AtomicPrimitiveItem {
+  name: string;
+  default_description: string;
+  description: string;
+  custom_description: string;
+  enabled: boolean;
+  read_only: boolean;
+  category: string;
+  parameters: Record<string, unknown>;
+  stats: {
+    calls: number;
+    ok_calls: number;
+    success_rate: number;
+    avg_ms: number;
+  };
+}
+
+export interface ModelTierProfileItem {
+  endpoint_id: string;
+  model_name: string;
+  auto_tier: "fast" | "standard" | "deep" | "vision";
+  supports_tools: boolean;
+  supports_vision: boolean;
+  latency_ms: number;
+  success_rate: number;
+  total_calls: number;
+  failed_calls: number;
+  error_streak: number;
+  circuit_open: boolean;
+  circuit_open_until: string;
+  probed_at: string;
+}
+
+export interface ExperienceItem {
+  id: string;
+  kind: string;
+  polarity: "positive" | "negative" | "evasion";
+  status: "active" | "promoted" | "archived";
+  origin: string;
+  fingerprint: string;
+  preconditions: Record<string, unknown>;
+  method_summary: string;
+  payload_template: string;
+  success_criteria: string;
+  failure_criteria: string;
+  success_count: number;
+  fail_count: number;
+  reliability: number;
+  distinct_hosts: string[];
+  promoted_skill: string;
+  locked: boolean;
+  similarity?: number;
+  score?: number;
+  preconditions_met?: boolean;
+  updated_at: string;
+}
+
+export interface EvolutionEventItem {
+  id: string;
+  kind: string;
+  summary: string;
+  source_task_id: string;
+  experience_id: string;
+  target_ref: string;
+  detail: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface EvolutionOverviewResponse {
+  ok: boolean;
+  counts: {
+    total: number;
+    positive: number;
+    negative: number;
+    evasion: number;
+    promoted_skills: number;
+    archived: number;
+  };
+  events: EvolutionEventItem[];
 }

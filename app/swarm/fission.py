@@ -18,6 +18,9 @@ class FissionGuard:
 
     def snapshot(self, task_id: str) -> SwarmBudgetSnapshot:
         mandate = get_mandate(task_id, db_path=self.db_path)
+        from app.superagent.engine_policy import get_engine_policy
+
+        pol = get_engine_policy(self.db_path)
         with sync_connection(self.db_path) as conn:
             row = conn.execute(
                 "SELECT COUNT(*) AS c FROM swarm_bees WHERE task_id = ? AND state IN ('running', 'idle')",
@@ -26,10 +29,10 @@ class FissionGuard:
         active = int(row["c"]) if row is not None else 0
         return SwarmBudgetSnapshot(
             task_id=str(task_id),
-            max_active_bees=mandate.max_active_bees if mandate else 6,
+            max_active_bees=mandate.max_active_bees if mandate else pol.max_active_bees,
             active_bees=active,
-            max_fission_depth=mandate.max_fission_depth if mandate else 3,
-            max_token_budget=mandate.max_token_budget if mandate else 500000,
+            max_fission_depth=mandate.max_fission_depth if mandate else pol.max_fission_depth,
+            max_token_budget=mandate.max_token_budget if mandate else pol.max_token_budget,
             budget_used_tokens=mandate.budget_used_tokens if mandate else 0,
         )
 

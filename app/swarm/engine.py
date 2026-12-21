@@ -29,9 +29,11 @@ class SwarmEngine:
         registry: ToolRegistry,
         *,
         executor: Any = None,
-        max_rounds: int = 12,
+        max_rounds: int | None = None,
         worker_host: str = "local",
     ) -> SwarmBeeResult | None:
+        from app.swarm.default_executor import DefaultSwarmExecutor
+
         gate = self.fission.can_spawn(task_id, parent_depth=-1)
         if not gate["allowed"]:
             return None
@@ -41,13 +43,14 @@ class SwarmEngine:
             with sync_connection(self.db_path, commit=True) as conn:
                 conn.execute("UPDATE swarm_bees SET state = 'terminated' WHERE id = ?", (bee_id,))
             return None
+        eff_executor = executor if executor is not None else DefaultSwarmExecutor(db_path=self.db_path)
         bee = SwarmBee(
             llm,
             registry,
             task_id=task_id,
             depth=ticket.depth,
             max_rounds=max_rounds,
-            executor=executor,
+            executor=eff_executor,
             db_path=self.db_path,
         )
         res = bee.run(ticket, bee_id=bee_id)
@@ -59,6 +62,13 @@ class SwarmEngine:
             result=res.to_dict(),
             elapsed_ms=res.elapsed_ms,
         )
+        # Autonomous post-ticket evolution hook (never breaks Swarm execution)
+        try:
+            from app.knowledge_memory.evolution import distill_from_bee_result
+
+            distill_from_bee_result(task_id, ticket, res, db_path=self.db_path)
+        except Exception:
+            pass
         return res
 
     def overview(self, task_id: str = "", *, limit: int = 50) -> dict[str, Any]:

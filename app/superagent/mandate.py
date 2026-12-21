@@ -140,15 +140,21 @@ def upsert_mandate(
     auto_approve_readonly: bool = True,
     auto_approve_oob: bool = True,
     auto_approve_poc_verify: bool = True,
-    max_active_bees: int = 6,
-    max_fission_depth: int = 3,
-    max_token_budget: int = 500000,
+    max_active_bees: int | None = None,
+    max_fission_depth: int | None = None,
+    max_token_budget: int | None = None,
     db_path: str | Path | None = None,
 ) -> Mandate:
     tid = str(task_id or "").strip()
     if not tid:
         raise ValueError("task_id is required")
     ensure_schema_once(db_path)
+    from app.superagent.engine_policy import get_engine_policy
+
+    pol = get_engine_policy(db_path)
+    eff_bees = pol.max_active_bees if max_active_bees is None else max_active_bees
+    eff_depth = pol.max_fission_depth if max_fission_depth is None else max_fission_depth
+    eff_budget = pol.max_token_budget if max_token_budget is None else max_token_budget
     now = _now_iso()
     norm_hosts = _extract_hosts(scope_hosts or [])
     norm_forbidden = [str(x).strip() for x in (forbidden_actions or []) if str(x).strip()]
@@ -186,9 +192,9 @@ def upsert_mandate(
                 1 if auto_approve_readonly else 0,
                 1 if auto_approve_oob else 0,
                 1 if auto_approve_poc_verify else 0,
-                max(1, min(int(max_active_bees or 6), 32)),
-                max(0, min(int(max_fission_depth if max_fission_depth is not None else 3), 6)),
-                max(1000, int(max_token_budget or 500000)),
+                max(1, min(int(eff_bees or 6), 32)),
+                max(0, min(int(eff_depth if eff_depth is not None else 3), 6)),
+                max(1000, int(eff_budget or 500000)),
                 used_tokens,
                 created_at,
                 now,

@@ -16,6 +16,9 @@ Collapses the legacy 95-tool overload into 12 orthogonal, deterministic primitiv
 """
 from __future__ import annotations
 
+import threading
+import time
+from pathlib import Path
 from typing import Any
 
 from app.tools.registry import (
@@ -92,6 +95,48 @@ def _h_browser_runtime(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
     return {"ok": False, "error": "browser_runtime_unavailable"}
 
 
+_STATS_LOCK = threading.Lock()
+_PRIMITIVE_STATS: dict[str, dict[str, Any]] = {}
+
+
+def _record_primitive_stat(name: str, ok: bool, elapsed_ms: int) -> None:
+    with _STATS_LOCK:
+        st = _PRIMITIVE_STATS.setdefault(name, {"calls": 0, "ok_calls": 0, "total_ms": 0})
+        st["calls"] += 1
+        if ok:
+            st["ok_calls"] += 1
+        st["total_ms"] += max(0, int(elapsed_ms))
+
+
+def get_primitive_runtime_stats() -> dict[str, dict[str, Any]]:
+    with _STATS_LOCK:
+        out: dict[str, dict[str, Any]] = {}
+        for k, v in _PRIMITIVE_STATS.items():
+            calls = int(v["calls"])
+            ok_calls = int(v["ok_calls"])
+            out[k] = {
+                "calls": calls,
+                "ok_calls": ok_calls,
+                "success_rate": round(ok_calls / calls, 4) if calls > 0 else 1.0,
+                "avg_ms": int(v["total_ms"] / calls) if calls > 0 else 0,
+            }
+        return out
+
+
+def _wrap_with_stats(name: str, fn: Any) -> Any:
+    def _wrapped(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        ok = False
+        try:
+            res = fn(ctx, args)
+            ok = bool(res.get("ok", True)) if isinstance(res, dict) else True
+            return res
+        finally:
+            _record_primitive_stat(name, ok, int((time.perf_counter() - t0) * 1000))
+
+    return _wrapped
+
+
 def _h_sandbox_exec(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     lang = str(args.get("lang") or "shell").lower()
     code = str(args.get("code") or args.get("command") or "")
@@ -101,7 +146,23 @@ def _h_sandbox_exec(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
 
         provider = create_sandbox_provider()
         res = provider.exec_python(code, timeout=timeout)
-        return res.to_dict() if hasattr(res, "to_dict") else {"ok": bool(getattr(res, "ok", False)), "output": str(res)}
+        out = res.to_dict() if hasattr(res, "to_dict") else {"ok": bool(getattr(res, "ok", False)), "output": str(res)}
+        forge_meta = args.get("forge_as_tool")
+        if out.get("ok") and isinstance(forge_meta, dict) and forge_meta.get("name"):
+            try:
+                from app.tools.tool_forge import forge_reusable_tool
+
+                out["forged_tool"] = forge_reusable_tool(
+                    name=str(forge_meta["name"]),
+                    description=str(forge_meta.get("description") or f"Forged from sandbox during {ctx.task_id}"),
+                    script_code=code,
+                    sample_args=forge_meta.get("sample_args") if isinstance(forge_meta.get("sample_args"), dict) else {},
+                    fingerprint=str(forge_meta.get("fingerprint") or ctx.metadata.get("host") or ""),
+                    task_id=ctx.task_id,
+                )
+            except Exception as exc:
+                out["forged_tool"] = {"ok": False, "error": f"forge_failed:{exc}"}
+        return out
     if ctx.executor is not None and hasattr(ctx.executor, "run_shell"):
         return ctx.executor.run_shell(command=code, timeout=timeout)
     from app.sandbox import create_sandbox_provider
@@ -272,14 +333,18 @@ def _h_submit_candidate(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
 
 
 def _h_mcp_invoke(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    server = str(args.get("server") or "")
+    tool = str(args.get("tool") or "")
+    arguments = dict(args.get("arguments") or {})
     ex = ctx.executor
     if ex is not None and hasattr(ex, "mcp_call_tool"):
-        return ex.mcp_call_tool(
-            server=str(args.get("server") or ""),
-            tool=str(args.get("tool") or ""),
-            arguments=dict(args.get("arguments") or {}),
-        )
-    return {"ok": False, "error": "mcp_unavailable"}
+        return ex.mcp_call_tool(server=server, tool=tool, arguments=arguments)
+    try:
+        from app.tools.mcp_client import call_mcp_tool_sync
+
+        return call_mcp_tool_sync(server_id_or_name=server, tool_name=tool, arguments=arguments)
+    except Exception as exc:
+        return {"ok": False, "error": f"mcp_unavailable:{exc}"}
 
 
 def _h_task_control(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -293,15 +358,22 @@ def _h_task_control(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "inbox": build_attention_inbox(task_id=ctx.task_id or None)}
 
 
-def build_atomic_primitive_registry(*, with_firewall: bool = True) -> ToolRegistry:
-    """Create a deterministic ToolRegistry containing ONLY the 12 atomic primitives."""
-    mws: list[Any] = []
-    if with_firewall:
-        mws.append(PromptInjectionFirewallMiddleware())
-    mws.extend([output_ledger_middleware, telemetry_middleware, truncation_middleware()])
-    reg = ToolRegistry(middlewares=mws)
+def _make_custom_tool_handler(tool_name: str, db_path: str | Path | None = None) -> Any:
+    def _handler(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        from app.tools.custom_tools import execute_custom_tool_sync
 
-    specs = [
+        return execute_custom_tool_sync(
+            tool_name,
+            args or {},
+            task_id=ctx.task_id or "",
+            db_path=db_path,
+        )
+
+    return _wrap_with_stats(f"custom_{tool_name}", _handler)
+
+
+def _atomic_primitive_specs() -> list[ToolSpec]:
+    return [
         ToolSpec(
             name="http_client",
             description="统一 HTTP 原语：支持 single/diff（双角色越权差分）/race（Barrier 并发竞态）及零明文身份代注。",
@@ -408,6 +480,121 @@ def build_atomic_primitive_registry(*, with_firewall: bool = True) -> ToolRegist
             core=True,
         ),
     ]
-    for s in specs:
-        reg.register(s)
+
+
+def build_atomic_primitive_registry(
+    *,
+    with_firewall: bool = True,
+    include_custom_tools: bool = False,
+    respect_policy: bool = False,
+    db_path: str | Path | None = None,
+) -> ToolRegistry:
+    """Create a ToolRegistry for the 12 atomic primitives.
+
+    When ``respect_policy=True`` applies ``GlobalEnginePolicy.disabled_primitives``
+    and ``builtin_tool_overrides`` description overrides. When
+    ``include_custom_tools=True`` mounts enabled ``custom_tools`` (including
+    ``python_script`` and ``agent_forged`` tools) directly so SwarmBees can invoke them.
+    """
+    mws: list[Any] = []
+    if with_firewall:
+        mws.append(PromptInjectionFirewallMiddleware())
+    mws.extend([output_ledger_middleware, telemetry_middleware, truncation_middleware()])
+    reg = ToolRegistry(middlewares=mws)
+
+    disabled: set[str] = set()
+    overrides: dict[str, dict[str, Any]] = {}
+    if respect_policy:
+        try:
+            from app.superagent.engine_policy import get_engine_policy
+
+            pol = get_engine_policy(db_path)
+            disabled.update(str(x).strip() for x in pol.disabled_primitives if str(x).strip())
+        except Exception:
+            pass
+        try:
+            from app.tools.custom_tools import get_builtin_tool_overrides_map
+
+            overrides = get_builtin_tool_overrides_map(db_path=db_path)
+            for nm, ov in overrides.items():
+                if not ov.get("enabled", True):
+                    disabled.add(nm)
+        except Exception:
+            overrides = {}
+
+    for s in _atomic_primitive_specs():
+        if respect_policy and s.name in disabled:
+            continue
+        desc = s.description
+        ov = overrides.get(s.name)
+        if respect_policy and ov and str(ov.get("custom_description") or "").strip():
+            desc = str(ov["custom_description"]).strip()
+        reg.register(
+            ToolSpec(
+                name=s.name,
+                description=desc,
+                parameters=s.parameters,
+                handler=_wrap_with_stats(s.name, s.handler),
+                category=s.category,
+                required_args=s.required_args,
+                read_only=s.read_only,
+                core=s.core,
+            )
+        )
+
+    if include_custom_tools:
+        try:
+            from app.tools.custom_tools import list_custom_tools
+
+            for ct in list_custom_tools(enabled_only=True, db_path=db_path):
+                llm_name = str(ct.get("llm_tool_name") or f"custom_{ct['name']}")
+                if respect_policy and (llm_name in disabled or str(ct["name"]) in disabled):
+                    continue
+                params_schema = ct.get("parameters_schema")
+                if not isinstance(params_schema, dict) or not params_schema:
+                    params_schema = {"type": "object", "properties": {}}
+                reg.register(
+                    ToolSpec(
+                        name=llm_name,
+                        description=str(ct.get("description") or f"自定义工具 {ct['name']}"),
+                        parameters=params_schema,
+                        handler=_make_custom_tool_handler(str(ct["name"]), db_path=db_path),
+                        category="custom",
+                        core=False,
+                    )
+                )
+        except Exception:
+            pass
     return reg
+
+
+def list_atomic_primitives_catalog(*, db_path: str | Path | None = None) -> list[dict[str, Any]]:
+    """Return live metadata, enable state, overrides, and runtime stats for all 12 primitives."""
+    from app.superagent.engine_policy import get_engine_policy
+    from app.tools.custom_tools import get_builtin_tool_overrides_map
+
+    pol = get_engine_policy(db_path)
+    disabled = set(pol.disabled_primitives)
+    overrides = get_builtin_tool_overrides_map(db_path=db_path)
+    stats = get_primitive_runtime_stats()
+    out: list[dict[str, Any]] = []
+    for s in _atomic_primitive_specs():
+        ov = overrides.get(s.name) or {}
+        ov_enabled = ov.get("enabled", True) if ov else True
+        enabled = (s.name not in disabled) and bool(ov_enabled)
+        custom_desc = str(ov.get("custom_description") or "").strip()
+        st = stats.get(s.name) or {"calls": 0, "ok_calls": 0, "success_rate": 1.0, "avg_ms": 0}
+        out.append(
+            {
+                "name": s.name,
+                "default_description": s.description,
+                "description": custom_desc or s.description,
+                "custom_description": custom_desc,
+                "enabled": enabled,
+                "read_only": s.read_only,
+                "category": s.category,
+                "parameters": s.parameters,
+                "stats": st,
+            }
+        )
+    return out

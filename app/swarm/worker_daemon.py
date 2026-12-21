@@ -37,20 +37,28 @@ def run_once(
     task_id: str = "",
     db_path: str | Path | None = None,
     executor: Any = None,
-    max_rounds: int = 12,
+    max_rounds: int | None = None,
     worker_host: str = "",
 ) -> dict[str, Any]:
     """Execute one distributed worker claim/run cycle across open SwarmTickets."""
+    from app.swarm.default_executor import DefaultSwarmExecutor
+
     host = worker_host or socket.gethostname()
     engine = SwarmEngine(db_path=db_path)
-    reg = build_atomic_primitive_registry(with_firewall=True)
+    reg = build_atomic_primitive_registry(
+        with_firewall=True,
+        include_custom_tools=True,
+        respect_policy=True,
+        db_path=db_path,
+    )
+    eff_executor = executor if executor is not None else DefaultSwarmExecutor(db_path=db_path)
     targets = [task_id] if task_id else list_active_swarm_tasks(db_path=db_path)
     for tid in targets:
         res = engine.run_single_tick(
             tid,
             llm,
             reg,
-            executor=executor,
+            executor=eff_executor,
             max_rounds=max_rounds,
             worker_host=host,
         )

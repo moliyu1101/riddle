@@ -42,27 +42,29 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { riddleApi, type UnifiedToolCatalogItem } from "@/lib/riddle-api";
+import { type AtomicPrimitiveItem, v3Api } from "@/lib/v3-api";
 import { cn } from "@/lib/utils";
 
-const PRIMITIVES = [
-  { name: "http_client", label: "HTTP 请求引擎", icon: Globe },
-  { name: "browser_runtime", label: "浏览器运行时", icon: Layers },
-  { name: "sandbox_exec", label: "隔离执行沙箱", icon: Cpu },
-  { name: "oob_channel", label: "带外回连通道", icon: Radio },
-  { name: "code_analyzer", label: "源码污点分析", icon: Code2 },
-  { name: "asset_discover", label: "资产与指纹侦察", icon: Search },
-  { name: "evidence_graph", label: "可修订证据图", icon: GitBranch },
-  { name: "memory_recall", label: "经验记忆检索", icon: Brain },
-  { name: "ticket_control", label: "蜂群协同控制", icon: Boxes },
-  { name: "submit_candidate", label: "候选盲测提交", icon: ShieldCheck },
-  { name: "mcp_invoke", label: "外部 MCP 调用", icon: Plug },
-  { name: "task_control", label: "策略与状态读取", icon: KeyRound },
-];
+const PRIMITIVE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  http_client: Globe,
+  browser_runtime: Layers,
+  sandbox_exec: Cpu,
+  oob_channel: Radio,
+  code_analyzer: Code2,
+  asset_discover: Search,
+  evidence_graph: GitBranch,
+  memory_recall: Brain,
+  ticket_control: Boxes,
+  submit_candidate: ShieldCheck,
+  mcp_invoke: Plug,
+  task_control: KeyRound,
+};
 
 export default function ToolsDirectoryPage() {
+  const [primitives, setPrimitives] = React.useState<AtomicPrimitiveItem[]>([]);
   const [tools, setTools] = React.useState<UnifiedToolCatalogItem[]>([]);
   const [loading, setLoading] = React.useState(true);
-  const [sourceFilter, setSourceFilter] = React.useState<"all" | "builtin" | "custom">("all");
+  const [sourceFilter, setSourceFilter] = React.useState<"all" | "builtin" | "forged" | "custom">("all");
   const [search, setSearch] = React.useState("");
   const [selectedName, setSelectedName] = React.useState<string | null>(null);
 
@@ -72,7 +74,7 @@ export default function ToolsDirectoryPage() {
   const [createOpen, setCreateOpen] = React.useState(false);
   const [newName, setNewName] = React.useState("");
   const [newDesc, setNewDesc] = React.useState("");
-  const [newKind, setNewKind] = React.useState<"http_template" | "command_template">("http_template");
+  const [newKind, setNewKind] = React.useState<"http_template" | "command_template" | "python_script">("http_template");
   const [newSpec, setNewSpec] = React.useState('{\n  "method": "GET",\n  "url": "{{url}}"\n}');
   const [newSchema, setNewSchema] = React.useState('{\n  "type": "object",\n  "properties": {\n    "url": { "type": "string" }\n  },\n  "required": ["url"]\n}');
 
@@ -83,9 +85,13 @@ export default function ToolsDirectoryPage() {
   const loadTools = React.useCallback(async () => {
     setLoading(true);
     try {
-      const res = await riddleApi.getUnifiedToolCatalog();
+      const [res, primRes] = await Promise.all([
+        riddleApi.getUnifiedToolCatalog(),
+        v3Api.listEnginePrimitives().catch(() => ({ ok: true, count: 0, items: [] as AtomicPrimitiveItem[] })),
+      ]);
       const items = res.items ?? [];
       setTools(items);
+      setPrimitives(primRes.items ?? []);
       if (items.length > 0 && !selectedName) setSelectedName(items[0].name);
     } catch (err) {
       toast.error(`加载工具目录失败：${err instanceof Error ? err.message : String(err)}`);
@@ -98,10 +104,17 @@ export default function ToolsDirectoryPage() {
     void loadTools();
   }, [loadTools]);
 
+  const isForgedTool = (t: UnifiedToolCatalogItem): boolean => {
+    const spec = (t as unknown as { template_spec?: Record<string, unknown> }).template_spec;
+    return t.source === "custom" && spec?.origin === "agent_forged";
+  };
+
   const filtered = React.useMemo(() => {
     const q = search.trim().toLowerCase();
     return tools.filter((t) => {
-      if (sourceFilter !== "all" && t.source !== sourceFilter) return false;
+      if (sourceFilter === "forged" && !isForgedTool(t)) return false;
+      if (sourceFilter === "builtin" && t.source !== "builtin") return false;
+      if (sourceFilter === "custom" && t.source !== "custom") return false;
       if (!q) return true;
       return (
         t.name.toLowerCase().includes(q) ||
@@ -220,15 +233,37 @@ export default function ToolsDirectoryPage() {
       }
     >
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
-        {PRIMITIVES.map((p) => (
-          <div key={p.name} className="flex items-center gap-2 rounded-lg border border-border/75 bg-card px-3 py-2 text-xs">
-            <p.icon className="size-3.5 shrink-0 text-primary" />
-            <div className="min-w-0">
-              <div className="truncate font-medium">{p.label}</div>
-              <div className="truncate font-mono text-[10px] text-muted-foreground">{p.name}</div>
+        {primitives.map((p) => {
+          const Icon = PRIMITIVE_ICONS[p.name] ?? Wrench;
+          return (
+            <div
+              key={p.name}
+              className={cn(
+                "flex flex-col gap-1.5 rounded-lg border px-3 py-2 text-xs transition-colors",
+                p.enabled ? "border-border/75 bg-card" : "border-border/40 bg-muted/30 opacity-65",
+              )}
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <Icon className="size-3.5 shrink-0 text-primary" />
+                  <span className="truncate font-mono font-medium text-[11px]">{p.name}</span>
+                </div>
+                <Switch
+                  checked={p.enabled}
+                  onCheckedChange={async (checked) => {
+                    await v3Api.updateEnginePrimitive(p.name, { enabled: checked, custom_description: p.custom_description });
+                    toast.success(checked ? `已启用 ${p.name}` : `已停用 ${p.name}`);
+                    await loadTools();
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[10px] text-muted-foreground tabular-nums">
+                <span>调用 {p.stats?.calls ?? 0}</span>
+                <span>{Math.round((p.stats?.success_rate ?? 1) * 100)}%</span>
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <SplitPane
@@ -241,7 +276,7 @@ export default function ToolsDirectoryPage() {
                 <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索工具名或分类…" className="h-8 bg-background pl-8 text-xs" />
               </div>
               <div className="flex items-center gap-1 rounded-lg bg-muted/50 p-0.5 text-[11px]">
-                {(["all", "builtin", "custom"] as const).map((k) => (
+                {(["all", "builtin", "forged", "custom"] as const).map((k) => (
                   <button
                     key={k}
                     type="button"
@@ -251,7 +286,7 @@ export default function ToolsDirectoryPage() {
                       sourceFilter === k ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    {k === "all" ? `全部 (${tools.length})` : k === "builtin" ? "内置" : "自定义"}
+                    {k === "all" ? `全部` : k === "builtin" ? "内置" : k === "forged" ? "自造" : "自定义"}
                   </button>
                 ))}
               </div>
@@ -277,8 +312,8 @@ export default function ToolsDirectoryPage() {
                   >
                     <div className="flex items-center gap-1.5">
                       <span className="truncate font-mono font-semibold text-xs">{t.name}</span>
-                      <Badge variant={t.source === "custom" ? "default" : "outline"} className="ml-auto h-4 px-1 text-[9px]">
-                        {t.source === "custom" ? "自定义" : t.category || "内置"}
+                      <Badge variant={isForgedTool(t) ? "default" : t.source === "custom" ? "secondary" : "outline"} className="ml-auto h-4 px-1 text-[9px]">
+                        {isForgedTool(t) ? "AI 自造" : t.source === "custom" ? "自定义" : t.category || "内置"}
                       </Badge>
                     </div>
                     <div className="line-clamp-1 text-[11px] text-muted-foreground">{t.description}</div>
@@ -410,11 +445,28 @@ export default function ToolsDirectoryPage() {
               </div>
               <div className="space-y-1">
                 <Label className="text-xs">执行类型</Label>
-                <Select value={newKind} onValueChange={(v) => setNewKind(v as "http_template" | "command_template")}>
+                <Select
+                  value={newKind}
+                  onValueChange={(v) => {
+                    const kind = v as "http_template" | "command_template" | "python_script";
+                    setNewKind(kind);
+                    if (kind === "python_script") {
+                      setNewSpec(
+                        '{\n  "script": "import json, os\\nargs = json.loads(os.environ.get(\\"RIDDLE_TOOL_ARGS\\", \\"{}\\"))\\nprint(json.dumps({\\"ok\\": True, \\"echo\\": args}))"\n}',
+                      );
+                      setNewSchema('{\n  "type": "object",\n  "properties": {\n    "input": { "type": "string" }\n  }\n}');
+                    } else if (kind === "command_template") {
+                      setNewSpec('{\n  "command": "curl -sI {{url}}"\n}');
+                    } else {
+                      setNewSpec('{\n  "method": "GET",\n  "url": "{{url}}"\n}');
+                    }
+                  }}
+                >
                   <SelectTrigger className="text-xs"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="http_template">HTTP 模板</SelectItem>
                     <SelectItem value="command_template">命令模板</SelectItem>
+                    <SelectItem value="python_script">Python 脚本（AST 审计）</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
