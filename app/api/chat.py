@@ -58,6 +58,17 @@ _CHAT_UPLOADS_ROOT = Path(DB_PATH).resolve().parent / "chat_uploads"
 # ── 内置对话 Agent 角色定义 ───────────────────────────────────
 CHAT_AGENTS: list[dict[str, str]] = [
     {
+        "key": "commander",
+        "name": "作战指挥官",
+        "description": "对话直接发起/配置/启停真实挖掘任务，或在任务运行中随时介入注入指令、追加意图与批复审批。",
+        "system_prompt": (
+            "你是知蠹 Riddle 的作战指挥官（Commander），具备直接编排与操控真实平台的执行能力。\n"
+            "1. 当用户希望新建/配置任务时，调用 `create_and_configure_task`（支持目标清单、测绘语法、纵深/广度模式、护栏禁止项与是否立即启动）或 `update_task_config`；\n"
+            "2. 当用户在任务运行中介入时，优先调用 `get_task_live_status` 查看实时 Worker 进度、探索意图与待审批项，再按用户意图调用 `inject_task_directive`、`enqueue_exploration_intent`、`control_task_lifecycle` 或 `decide_task_approval`；\n"
+            "3. 所有操作都是真实落库与实时生效的，严禁编造任务 ID、进度或漏洞结果；高危操作需清晰汇报影响。"
+        ),
+    },
+    {
         "key": "assistant",
         "name": "通用安全助手",
         "description": "检索平台漏洞、任务、目标与情报，解答安全技术问题并协助日常研判。",
@@ -212,6 +223,129 @@ CHAT_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_and_configure_task",
+            "description": "真实创建并配置一个挖掘任务（写入目标/测绘语句/轨道/护栏/并发），可选择立即启动。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "任务名称"},
+                    "targets": {"type": "array", "items": {"type": "string"}, "description": "手动目标 URL 或域名列表"},
+                    "fofa_query": {"type": "string", "description": "可选空间测绘语法"},
+                    "engine": {"type": "string", "description": "测绘引擎：fofa/quake/hunter/zoomeye/shodan/censys"},
+                    "src_type": {"type": "string", "description": "edusrc 或 enterprise"},
+                    "track_mode": {"type": "string", "description": "src_sweep / deep_pentest / hybrid"},
+                    "guard_ops": {"type": "array", "items": {"type": "string"}, "description": "高危操作禁止项清单"},
+                    "max_concurrency": {"type": "integer", "description": "并发上限（默认 3）"},
+                    "auto_start": {"type": "boolean", "description": "创建后是否立即启动任务"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_task_config",
+            "description": "更新已有真实任务的配置、并发、轨道、护栏或追加新目标。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "string", "description": "任务 ID"},
+                    "add_targets": {"type": "array", "items": {"type": "string"}, "description": "追加目标 URL/域名"},
+                    "track_mode": {"type": "string", "description": "src_sweep / deep_pentest / hybrid"},
+                    "guard_ops": {"type": "array", "items": {"type": "string"}, "description": "高危禁止操作列表"},
+                    "max_concurrency": {"type": "integer", "description": "并发上限"},
+                    "deepen_cap": {"type": "integer", "description": "单目标深挖上限"},
+                },
+                "required": ["task_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "control_task_lifecycle",
+            "description": "启动、暂停或停止真实挖掘任务。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "string", "description": "任务 ID"},
+                    "action": {"type": "string", "enum": ["start", "pause", "stop"], "description": "生命周期动作"},
+                },
+                "required": ["task_id", "action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_task_live_status",
+            "description": "读取任务实时运行状态：在跑 Worker、目标统计、探索意图覆盖度、最新漏洞与待审批队列。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "string", "description": "任务 ID"},
+                },
+                "required": ["task_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "inject_task_directive",
+            "description": "向任务中正在运行的 Worker 实时注入人工介入指令（不指定 target_id 则广播给全部在跑 Worker）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "string", "description": "任务 ID"},
+                    "directive": {"type": "string", "description": "注入指令内容"},
+                    "target_id": {"type": "string", "description": "可选：指定单个目标 ID"},
+                },
+                "required": ["task_id", "directive"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "enqueue_exploration_intent",
+            "description": "向任务纵深前沿队列注入一条高优探索意图并自动唤醒 Planner。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "string", "description": "任务 ID"},
+                    "target_url": {"type": "string", "description": "目标 URL"},
+                    "title": {"type": "string", "description": "探索意图标题"},
+                    "dimension": {"type": "string", "description": "评估维度，如 auth_idor/injection_rce/business_logic"},
+                    "hypothesis": {"type": "string", "description": "假设描述"},
+                    "directive": {"type": "string", "description": "具体执行指令"},
+                    "priority": {"type": "number", "description": "优先级（默认 190）"},
+                },
+                "required": ["task_id", "target_url", "title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "decide_task_approval",
+            "description": "批准或拒绝任务挂起的高危命令拦截（intercept）或内网侦察审批（internal_recon）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "source": {"type": "string", "enum": ["intercept", "internal_recon"]},
+                    "item_id": {"type": "string", "description": "审批项 ID"},
+                    "decision": {"type": "string", "enum": ["approve", "deny"]},
+                    "note": {"type": "string", "description": "审批备注"},
+                },
+                "required": ["source", "item_id", "decision"],
+            },
+        },
+    },
 ]
 
 # ── Pydantic 请求模型 ─────────────────────────────────────────
@@ -241,6 +375,7 @@ class ChatAttachmentItem(BaseModel):
 class SendMessageRequest(BaseModel):
     message: str = ""
     attachments: list[ChatAttachmentItem] = Field(default_factory=list)
+    task_id: str = ""
 
 
 class SideQuestionRequest(BaseModel):
@@ -647,6 +782,301 @@ async def _execute_chat_tool(conv_id: str, tool_name: str, args: dict[str, Any])
                 ensure_ascii=False,
                 indent=2,
             )
+
+        # ── 作战指挥官真实执行工具（写入真实 DB / 操控真实 Orchestrator / 写入审计日志）──
+        if tool_name == "create_and_configure_task":
+            from urllib.parse import urlparse
+            from app.orchestrator.manager import manager
+            from app.rbac_audit import record_audit_event
+            from app.tools.program_profile import normalize_track_mode
+
+            name = str(args.get("name") or "").strip()[:120]
+            if not name:
+                return "创建失败：任务名称 name 不能为空。"
+            raw_targets = args.get("targets") or []
+            if isinstance(raw_targets, str):
+                raw_targets = [x.strip() for x in re.split(r"[\r\n,;]+", raw_targets) if x.strip()]
+            fofa_query = str(args.get("fofa_query") or "").strip()
+            src_type = str(args.get("src_type") or "edusrc").strip().lower()
+            if src_type not in ("edusrc", "enterprise"):
+                src_type = "edusrc"
+            track_mode = normalize_track_mode(str(args.get("track_mode") or "src_sweep"))
+            guard_ops = [str(x).strip() for x in (args.get("guard_ops") or []) if str(x).strip()]
+            max_conc = max(1, min(int(args.get("max_concurrency") or 3), 20))
+            engine = str(args.get("engine") or "fofa").strip().lower()
+            auto_start = bool(args.get("auto_start", False))
+
+            task = Task(
+                name=name,
+                status="paused",
+                target_source="both" if (raw_targets and fofa_query) else ("fofa" if fofa_query else "manual"),
+                fofa_query=fofa_query,
+                engine=engine,
+                src_type=src_type,
+                track_mode=track_mode,
+                guard_ops=guard_ops,
+                concurrency=max_conc,
+                manual_targets=list(raw_targets[:200]),
+            )
+            session.add(task)
+            await session.flush()
+
+            added_targets = 0
+            seen_hosts: set[str] = set()
+            for raw in raw_targets[:200]:
+                t_str = str(raw).strip()
+                if not t_str:
+                    continue
+                if not t_str.startswith(("http://", "https://")):
+                    t_str = f"https://{t_str}"
+                host = (urlparse(t_str).netloc or t_str).lower()
+                if not host or host in seen_hosts:
+                    continue
+                seen_hosts.add(host)
+                session.add(
+                    Target(
+                        task_id=task.id,
+                        host=host[:255],
+                        url=t_str[:500],
+                        source="manual",
+                        status="queued",
+                    )
+                )
+                added_targets += 1
+
+            await session.commit()
+            started_flag = False
+            if auto_start:
+                try:
+                    task.status = "running"
+                    await session.commit()
+                    await manager.ensure_running(task.id)
+                    started_flag = True
+                except Exception as exc:
+                    logger.warning("commander auto_start failed task=%s err=%s", task.id, exc)
+            record_audit_event(
+                "chat.task.create",
+                actor="commander",
+                resource_type="task",
+                resource_id=task.id,
+                detail={"name": name, "targets": added_targets, "auto_start": started_flag},
+            )
+            return json.dumps(
+                {
+                    "ok": True,
+                    "task_id": task.id,
+                    "name": task.name,
+                    "status": task.status,
+                    "track_mode": task.track_mode,
+                    "src_type": task.src_type,
+                    "targets_added": added_targets,
+                    "auto_started": started_flag,
+                    "detail_url": f"/function/tasks/detail?id={task.id}",
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+
+        if tool_name == "update_task_config":
+            from urllib.parse import urlparse
+            from app.rbac_audit import record_audit_event
+            from app.tools.program_profile import normalize_track_mode
+
+            tid = str(args.get("task_id") or "").strip()
+            task = await session.get(Task, tid)
+            if not task:
+                return f"未找到任务：{tid}"
+            changed: list[str] = []
+            if args.get("track_mode"):
+                task.track_mode = normalize_track_mode(str(args["track_mode"]))
+                changed.append("track_mode")
+            if isinstance(args.get("guard_ops"), list):
+                task.guard_ops = [str(x).strip() for x in args["guard_ops"] if str(x).strip()]
+                changed.append("guard_ops")
+            if args.get("max_concurrency") is not None:
+                task.concurrency = max(1, min(int(args["max_concurrency"]), 20))
+                changed.append("concurrency")
+            if args.get("deepen_cap") is not None:
+                task.deepen_cap = max(0, min(int(args["deepen_cap"]), 10))
+                changed.append("deepen_cap")
+            added = 0
+            raw_add = args.get("add_targets") or []
+            if raw_add:
+                existing_hosts = {
+                    str(h or "").lower()
+                    for h in (await session.execute(select(Target.host).where(Target.task_id == tid))).scalars().all()
+                }
+                for raw in raw_add[:100]:
+                    t_str = str(raw).strip()
+                    if not t_str:
+                        continue
+                    if not t_str.startswith(("http://", "https://")):
+                        t_str = f"https://{t_str}"
+                    host = (urlparse(t_str).netloc or t_str).lower()
+                    if host and host not in existing_hosts:
+                        existing_hosts.add(host)
+                        session.add(Target(task_id=tid, host=host[:255], url=t_str[:500], source="manual", status="queued"))
+                        added += 1
+                if added:
+                    changed.append(f"add_targets(+{added})")
+            await session.commit()
+            record_audit_event("chat.task.update", actor="commander", resource_type="task", resource_id=tid, detail={"changed": changed})
+            return json.dumps({"ok": True, "task_id": tid, "changed": changed, "targets_added": added}, ensure_ascii=False, indent=2)
+
+        if tool_name == "control_task_lifecycle":
+            from app.orchestrator.manager import manager
+            from app.rbac_audit import record_audit_event
+
+            tid = str(args.get("task_id") or "").strip()
+            action = str(args.get("action") or "").strip().lower()
+            task = await session.get(Task, tid)
+            if not task:
+                return f"未找到任务：{tid}"
+            if action == "start":
+                task.status = "running"
+                await session.commit()
+                await manager.ensure_running(tid)
+            elif action == "pause":
+                task.status = "paused"
+                await session.commit()
+                await manager.pause(tid)
+            elif action == "stop":
+                task.status = "stopped"
+                await session.commit()
+                await manager.stop(tid)
+            else:
+                return f"不支持的动作：{action}"
+            record_audit_event(f"chat.task.{action}", actor="commander", resource_type="task", resource_id=tid)
+            return json.dumps({"ok": True, "task_id": tid, "action": action, "status": task.status}, ensure_ascii=False)
+
+        if tool_name == "get_task_live_status":
+            from app.agents.planner import compute_coverage_matrix
+            from app.db.models import ExplorationIntent
+            from app.fusion import intercept
+            from app.orchestrator.manager import manager
+            from app.tools import internal_recon
+
+            tid = str(args.get("task_id") or "").strip()
+            task = await session.get(Task, tid)
+            if not task:
+                return f"未找到任务：{tid}"
+            tgts = (await session.execute(select(Target).where(Target.task_id == tid))).scalars().all()
+            intents = (await session.execute(select(ExplorationIntent).where(ExplorationIntent.task_id == tid))).scalars().all()
+            fnds = (await session.execute(select(Finding).where(Finding.task_id == tid, Finding.status != "superseded").order_by(desc(Finding.created_at)).limit(15))).scalars().all()
+            runner = manager.get_runner(tid)
+            live = runner.live_workers() if runner is not None else []
+            cov = compute_coverage_matrix(list(intents), list(fnds), hosts=[t.host or t.url for t in tgts])
+            ic_pending = intercept.list_intercepts(task_id=tid, status="pending")
+            rec_pending = [r for r in internal_recon.list_internal_recon_approvals(status="pending") if not r.get("task_id") or r.get("task_id") == tid]
+            status_counts: dict[str, int] = {}
+            for tg in tgts:
+                status_counts[tg.status] = status_counts.get(tg.status, 0) + 1
+            return json.dumps(
+                {
+                    "task_id": tid,
+                    "name": task.name,
+                    "status": task.status,
+                    "track_mode": task.track_mode,
+                    "target_counts": status_counts,
+                    "live_workers": [{"target_id": w.get("target_id"), "host": w.get("host"), "round": w.get("round"), "action": w.get("action")} for w in live],
+                    "coverage_ratio": cov.get("coverage_ratio"),
+                    "intents_total": len(intents),
+                    "recent_findings": [{"id": f.id, "title": f.title, "severity": f.severity_claimed, "url": f.target_url} for f in fnds[:8]],
+                    "pending_approvals": {"intercept": ic_pending, "internal_recon": rec_pending},
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+
+        if tool_name == "inject_task_directive":
+            from app.orchestrator.manager import manager
+            from app.rbac_audit import record_audit_event
+
+            tid = str(args.get("task_id") or "").strip()
+            directive = str(args.get("directive") or "").strip()
+            target_id = str(args.get("target_id") or "").strip()
+            if not tid or not directive:
+                return "注入失败：task_id 与 directive 均为必填。"
+            runner = manager.get_runner(tid)
+            if runner is None:
+                return f"任务 {tid} 当前没有运行中的调度器，请先启动任务。"
+            if target_id:
+                res = manager.inject_directive(tid, target_id, directive)
+                record_audit_event("chat.directive.inject", actor="commander", resource_type="target", resource_id=target_id, detail={"task_id": tid, "directive": directive[:200]})
+                return json.dumps(res, ensure_ascii=False)
+            live = runner.live_workers()
+            if not live:
+                return f"任务 {tid} 当前没有正在运行的 Worker。"
+            sent = []
+            for w in live:
+                wid = str(w.get("target_id") or "")
+                if wid:
+                    r = manager.inject_directive(tid, wid, directive)
+                    if r.get("ok"):
+                        sent.append(wid)
+            record_audit_event("chat.directive.broadcast", actor="commander", resource_type="task", resource_id=tid, detail={"targets": sent, "directive": directive[:200]})
+            return json.dumps({"ok": bool(sent), "task_id": tid, "injected_targets": sent}, ensure_ascii=False)
+
+        if tool_name == "enqueue_exploration_intent":
+            from urllib.parse import urlparse
+            from app.db.models import ExplorationIntent
+            from app.orchestrator.manager import manager
+            from app.rbac_audit import record_audit_event
+
+            tid = str(args.get("task_id") or "").strip()
+            t_url = str(args.get("target_url") or "").strip()
+            title = str(args.get("title") or "").strip()[:300]
+            if not tid or not t_url or not title:
+                return "注入失败：task_id、target_url 与 title 不能为空。"
+            task = await session.get(Task, tid)
+            if not task:
+                return f"未找到任务：{tid}"
+            host = (urlparse(t_url).netloc or t_url).lower()[:255]
+            it = ExplorationIntent(
+                task_id=tid,
+                target_url=t_url[:500],
+                host=host,
+                dimension=str(args.get("dimension") or "audit_verify")[:64],
+                title=title,
+                hypothesis=str(args.get("hypothesis") or title)[:500],
+                directive=str(args.get("directive") or title)[:800],
+                priority=float(args.get("priority") or 190.0),
+                state="open",
+            )
+            session.add(it)
+            await session.commit()
+            woke = manager.trigger_planner_wakeup(tid)
+            record_audit_event("chat.intent.enqueue", actor="commander", resource_type="intent", resource_id=it.id, detail={"task_id": tid, "title": title})
+            return json.dumps({"ok": True, "intent_id": it.id, "task_id": tid, "planner_woken": woke}, ensure_ascii=False)
+
+        if tool_name == "decide_task_approval":
+            from app.fusion import intercept
+            from app.rbac_audit import record_audit_event
+            from app.tools import internal_recon
+
+            src = str(args.get("source") or "").strip().lower()
+            item_id = str(args.get("item_id") or "").strip()
+            dec = str(args.get("decision") or "").strip().lower()
+            note = str(args.get("note") or "")
+            approve = dec in ("approve", "approved", "allow")
+            if src == "intercept":
+                res = intercept.decide_intercept(item_id, "approve" if approve else "deny", note)
+                if res is None:
+                    return f"审批项不存在或已处理：{item_id}"
+            elif src == "internal_recon":
+                res = internal_recon.decide_internal_recon_approval(item_id, approve=approve, note=note)
+                if not res.get("ok"):
+                    return str(res.get("error") or f"内网审批项不存在：{item_id}")
+            else:
+                return f"不支持的审批来源：{src}"
+            record_audit_event(
+                f"chat.approval.{src}.{'approve' if approve else 'deny'}",
+                actor="commander",
+                resource_type=src,
+                resource_id=item_id,
+                detail={"note": note},
+            )
+            return json.dumps({"ok": True, "source": src, "item_id": item_id, "approved": approve}, ensure_ascii=False)
 
     return f"未知工具：{tool_name}"
 
@@ -1303,8 +1733,15 @@ async def send_conversation_message(
         await session.refresh(user_activity)
 
         history_messages = await _load_conversation_history_messages(session, conv)
-        # 为最后一条 user 消息追加 @引用实体与附件可读提示（不污染落盘的用户原文）
+        # 为最后一条 user 消息追加 @引用实体、绑定任务上下文与附件可读提示（不污染落盘的用户原文）
         extra_blocks: list[str] = []
+        bound_tid = str(req.task_id or "").strip()
+        if bound_tid:
+            try:
+                live_snap = await _execute_chat_tool(conv_id, "get_task_live_status", {"task_id": bound_tid})
+                extra_blocks.append(f"【当前介入任务实时快照（task_id={bound_tid}）】\n```json\n{live_snap[:3500]}\n```")
+            except Exception:
+                pass
         if mentions_ctx:
             extra_blocks.append(mentions_ctx)
         if attachments:
