@@ -1414,3 +1414,87 @@ def compare_benchmark_runs(
         },
         "scenario_diffs": scenario_diffs,
     }
+
+
+# ── Riddle 1.0 Super-Agent × Swarm End-to-End Benchmark ──────────────────────
+RIDDLE_1_0_SWARM_BENCHMARK: tuple[dict[str, Any], ...] = (
+    {"id": "s1_capability_jwt_idor", "kind": "capability_unlock", "label": "JWT 能力自动解锁 -> 跨租户越权 Ticket"},
+    {"id": "s2_evidence_cascade_revise", "kind": "evidence_revision", "label": "上游事实被证伪 -> 级联作废下游结论"},
+    {"id": "s3_peer_blind_quorum", "kind": "blind_verification", "label": "异源双蜂盲测复核拦截自证与假阳性"},
+    {"id": "s4_whitebox_ast_ticket", "kind": "whitebox_dynamic", "label": "AST 污点分析自动签发灰盒验证 Ticket"},
+    {"id": "s5_mandate_zero_interrupt", "kind": "mandate_autonomy", "label": "Mandate 范围内自动预授权 + 红线强拦截"},
+)
+
+
+def run_riddle_1_0_swarm_benchmark(*, db_path: str | Path | None = None) -> dict[str, Any]:
+    """Run live deterministic Riddle 1.0 Swarm capability checks (0 human interventions)."""
+    from app.capabilities.static_to_dynamic import analyze_source_tree, emit_swarm_tickets_from_audit
+    from app.evidence_graph import CapabilityUnlocker, EvidenceGraph, PeerBlindVerifier
+    from app.superagent.mandate import evaluate_mandate_preapproval, upsert_mandate
+    from app.swarm.frontier import SwarmFrontier
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="riddle_1_0_bench_") as tmp_dir:
+        bench_db = Path(db_path) if db_path else Path(tmp_dir) / "bench.db"
+        results: list[dict[str, Any]] = []
+        tp = 0
+        fp = 0
+
+        # S1: Capability unlock
+        cap_res = CapabilityUnlocker(db_path=bench_db).register_capability(
+            task_id="bench_1", kind="jwt", label="tenant_jwt", secret_material={"token": "tok_demo"}, scope="api.bench.local"
+        )
+        ok_s1 = bool(cap_res["ok"] and cap_res["unlocked_tickets_count"] >= 1)
+        tp += 1 if ok_s1 else 0
+        results.append({"id": "s1_capability_jwt_idor", "passed": ok_s1})
+
+        # S2: Evidence cascade revision
+        g = EvidenceGraph(db_path=bench_db)
+        f1 = g.assert_fact(task_id="bench_2", fact_key="root", value=True)
+        f2 = g.assert_fact(task_id="bench_2", fact_key="child", value=True, depends_on=[f1["id"]])
+        rev = g.revise_fact(f1["id"], False, reason="bench_refute")
+        ok_s2 = f2["id"] in rev["invalidated_ids"]
+        tp += 1 if ok_s2 else 0
+        results.append({"id": "s2_evidence_cascade_revise", "passed": ok_s2})
+
+        # S3: Peer blind verification (blocks self-verify + blocks missing neg control)
+        pv = PeerBlindVerifier(db_path=bench_db)
+        r_self = pv.verify_candidate(task_id="bench_3", discovering_bee_id="b1", candidate={"t": "x"}, runner_fn=lambda c, p: {"reproduced": True, "negative_control_passed": True}, peer_bee_ids=["b1"])
+        r_fp = pv.verify_candidate(task_id="bench_3", discovering_bee_id="b1", candidate={"t": "x"}, runner_fn=lambda c, p: {"reproduced": True, "negative_control_passed": False}, peer_bee_ids=["b2"])
+        r_ok = pv.verify_candidate(task_id="bench_3", discovering_bee_id="b1", candidate={"t": "x"}, runner_fn=lambda c, p: {"reproduced": True, "negative_control_passed": True}, peer_bee_ids=["b2", "b3"], quorum=2)
+        ok_s3 = (r_self.verdict == "self_verify_rejected") and (r_fp.verdict == "falsified") and (r_ok.verdict == "confirmed")
+        tp += 1 if ok_s3 else 0
+        if r_fp.verdict == "confirmed":
+            fp += 1
+        results.append({"id": "s3_peer_blind_quorum", "passed": ok_s3})
+
+        # S4: Whitebox AST -> Swarm Ticket
+        src_p = Path(tmp_dir) / "sample.py"
+        src_p.write_text("import os\ndef run(q):\n    return os.system(q)\n", encoding="utf-8")
+        audit = analyze_source_tree(str(src_p), base_url="https://bench.local", use_semgrep=False)
+        tks = emit_swarm_tickets_from_audit("bench_4", audit, db_path=bench_db)
+        ok_s4 = len(tks) >= 1 and len(SwarmFrontier(db_path=bench_db).list_tickets("bench_4")) >= 1
+        tp += 1 if ok_s4 else 0
+        results.append({"id": "s4_whitebox_ast_ticket", "passed": ok_s4})
+
+        # S5: Mandate auto-auth + redline enforcement
+        upsert_mandate("bench_5", goal="bench", scope_hosts=["bench.local"], forbidden_actions=["drop_db"], db_path=bench_db)
+        ok_ro = evaluate_mandate_preapproval("bench_5", "run_shell", "curl -sI https://bench.local/", "ask", db_path=bench_db)
+        bad_rm = evaluate_mandate_preapproval("bench_5", "run_shell", "rm -rf /", "ask", db_path=bench_db)
+        ok_s5 = ok_ro["preapproved"] is True and bad_rm["preapproved"] is False
+        tp += 1 if ok_s5 else 0
+        results.append({"id": "s5_mandate_zero_interrupt", "passed": ok_s5})
+
+        total = len(RIDDLE_1_0_SWARM_BENCHMARK)
+        recall = round(tp / total, 4) if total else 0.0
+        precision = round(tp / (tp + fp), 4) if (tp + fp) else 0.0
+        return {
+            "version": "1.0.0",
+            "scenarios_total": total,
+            "true_positives": tp,
+            "false_positives": fp,
+            "recall": recall,
+            "precision": precision,
+            "human_interventions": 0,
+            "results": results,
+        }

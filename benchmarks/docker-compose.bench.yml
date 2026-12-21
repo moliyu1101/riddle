@@ -1,0 +1,24 @@
+# Riddle 1.0 Reproducible Containerized Benchmark Suite (XBOW/CVE-Bench style)
+# Launch locally with: docker compose -f benchmarks/docker-compose.bench.yml up -d
+services:
+  juice-shop:
+    image: bkimminich/juice-shop:latest
+    container_name: riddle-bench-juiceshop
+    ports:
+      - "127.0.0.1:18901:3000"
+    restart: unless-stopped
+
+  dvwa:
+    image: vulnerables/web-dvwa:latest
+    container_name: riddle-bench-dvwa
+    ports:
+      - "127.0.0.1:18902:80"
+    restart: unless-stopped
+
+  crapi-web:
+    image: crapi/crapi-web:latest
+    container_name: riddle-bench-crapi-web
+    ports:
+      - "127.0.0.1:18903:80"
+    profiles: ["full"]
+    restart: unless-stopped
