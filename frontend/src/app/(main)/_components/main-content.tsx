@@ -1,13 +1,15 @@
 "use client";
 
 import { type ReactNode, useEffect, useState } from "react";
-
+import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { ShieldAlert, Sparkles } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
-import { useCurrentUser } from "@/hooks/use-current-user";
 import { api } from "@/lib/api";
+import { v3Api } from "@/lib/v3-api";
 import { cn } from "@/lib/utils";
 
 import { LayoutControls } from "./sidebar/layout-controls";
@@ -23,22 +25,29 @@ function isFullBleed(pathname: string) {
       return pathname;
     }
   })();
-  // 静态导出开了 trailingSlash，列表页自身的 pathname 是 "/function/tasks/"，
-  // 先去掉尾斜杠再判前缀，否则列表页会被误判成详情页而丢掉全局头部。
   const normalized = p.replace(/\/+$/, "");
   return normalized.startsWith("/function/tasks/");
 }
 
 export function MainContent({ children }: { children: ReactNode }) {
-  const currentUser = useCurrentUser();
   const pathname = usePathname();
   const [version, setVersion] = useState("");
+  const [pendingApprovals, setPendingApprovals] = useState(0);
 
   useEffect(() => {
     api
       .version()
       .then((v) => setVersion((v.version ?? "").replace(/^v(?=\d)/, "")))
       .catch(() => setVersion(""));
+    const poll = () => {
+      v3Api
+        .getAutonomyOverview()
+        .then((ov) => setPendingApprovals(ov.pending_approvals?.total ?? 0))
+        .catch(() => {});
+    };
+    poll();
+    const timer = setInterval(poll, 15000);
+    return () => clearInterval(timer);
   }, []);
 
   if (isFullBleed(pathname)) {
@@ -49,8 +58,8 @@ export function MainContent({ children }: { children: ReactNode }) {
     <>
       <header
         className={cn(
-          "flex h-12 shrink-0 items-center gap-2 border-b transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12",
-          "[html[data-navbar-style=sticky]_&]:sticky [html[data-navbar-style=sticky]_&]:top-0 [html[data-navbar-style=sticky]_&]:z-50 [html[data-navbar-style=sticky]_&]:overflow-hidden [html[data-navbar-style=sticky]_&]:rounded-t-[inherit] [html[data-navbar-style=sticky]_&]:bg-background/50 [html[data-navbar-style=sticky]_&]:backdrop-blur-md",
+          "flex h-12 shrink-0 items-center gap-2 border-b border-border/70 bg-background/80 backdrop-blur-md transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12",
+          "[html[data-navbar-style=sticky]_&]:sticky [html[data-navbar-style=sticky]_&]:top-0 [html[data-navbar-style=sticky]_&]:z-50 [html[data-navbar-style=sticky]_&]:overflow-hidden [html[data-navbar-style=sticky]_&]:rounded-t-[inherit]",
         )}
       >
         <div className="flex w-full items-center justify-between px-4 lg:px-6">
@@ -63,8 +72,22 @@ export function MainContent({ children }: { children: ReactNode }) {
             <SearchDialog />
           </div>
           <div className="flex items-center gap-2">
+            {pendingApprovals > 0 && (
+              <Button variant="outline" size="sm" className="h-7 gap-1.5 border-amber-500/50 bg-amber-500/10 px-2.5 text-amber-600 text-xs hover:bg-amber-500/20 dark:text-amber-400" asChild>
+                <Link href="/system/intercept">
+                  <ShieldAlert className="size-3.5" />
+                  <span>{pendingApprovals} 待审批</span>
+                </Link>
+              </Button>
+            )}
+            <Button variant="secondary" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" asChild>
+              <Link href="/chat">
+                <Sparkles className="size-3.5 text-primary" />
+                <span className="hidden sm:inline">AI 指挥台</span>
+              </Link>
+            </Button>
             {version && (
-              <span className="hidden font-medium text-muted-foreground text-xs tabular-nums sm:inline">知蠹 · v{version}</span>
+              <span className="hidden font-medium text-muted-foreground text-xs tabular-nums md:inline">知蠹 · v{version}</span>
             )}
             <LayoutControls />
             <ThemeSwitcher />

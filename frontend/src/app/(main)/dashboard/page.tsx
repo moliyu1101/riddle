@@ -169,15 +169,15 @@ export default function DashboardPage() {
               刷新
             </Button>
             <Button size="sm" asChild>
-              <Link href="/function/workflows">
-                <GitBranch className="mr-1.5 size-3.5" />
-                v3 作战台
+              <Link href="/chat">
+                <Sparkles className="mr-1.5 size-3.5" />
+                对话发起任务
               </Link>
             </Button>
             <Button variant="secondary" size="sm" asChild>
               <Link href="/function/tasks">
                 <Target className="mr-1.5 size-3.5" />
-                管理任务
+                任务作战室
               </Link>
             </Button>
             <Button variant="outline" size="sm" asChild>

@@ -151,14 +151,20 @@ export function SearchDialog() {
             <CommandEmpty>未找到匹配的模块或指令</CommandEmpty>
             {!query && (
               <CommandGroup heading="快捷操作">
-                <CommandItem onSelect={() => { handleOpenChange(false); router.push("/function/workflows"); }}>
-                  打开自主编排态势台（实时运行态）
+                <CommandItem onSelect={() => { handleOpenChange(false); router.push("/chat"); }}>
+                  对话发起 / 配置任务（AI 指挥台）
                 </CommandItem>
                 <CommandItem onSelect={() => { handleOpenChange(false); router.push("/function/tasks"); }}>
-                  新建 / 管理挖掘任务
+                  进入任务作战室
+                </CommandItem>
+                <CommandItem onSelect={() => { handleOpenChange(false); router.push("/function/traffic"); }}>
+                  实证流量库取证
                 </CommandItem>
                 <CommandItem onSelect={() => { handleOpenChange(false); router.push("/system/intercept"); }}>
                   查看护栏待审批队列
+                </CommandItem>
+                <CommandItem onSelect={() => { handleOpenChange(false); router.push("/system/llm"); }}>
+                  模型与多角色路由配置
                 </CommandItem>
               </CommandGroup>
             )}

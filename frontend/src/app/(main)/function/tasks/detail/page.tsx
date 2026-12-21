@@ -64,6 +64,7 @@ import {
 } from "@/lib/riddle-api";
 import { cn } from "@/lib/utils";
 
+import { AutonomyGraphView } from "@/components/autonomy-graph-view";
 import { TaskAssistantDrawer } from "@/components/task-assistant-drawer";
 import { CreateTaskDialog } from "../_components/create-task-dialog";
 import { AutonomousPipelineBanner } from "./_components/autonomous-pipeline-banner";
@@ -733,6 +734,7 @@ function TaskDetailInner() {
 
           {/* ── TAB 5: EXPLORATION CHAIN & DUAL GRAPH ── */}
           <TabsContent value="graph" className="space-y-4">
+            <AutonomyGraphView taskId={taskId} />
             <IntentFrontierPanel taskId={taskId} data={intentsData} onRefresh={() => loadCore(true)} />
             <Card>
               <CardHeader className="flex flex-row items-center justify-between pb-2">
