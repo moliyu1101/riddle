@@ -1,9 +1,10 @@
-"""Unified Riddle v3.0 domain API (/api/v1/*)."""
+"""Unified Riddle 1.0 domain API (/api/v1/*)."""
 from fastapi import APIRouter
 
-from app.api.v1 import audit, autonomy, capabilities, hypotheses, sandbox, workflows
+from app.api.v1 import audit, autonomy, capabilities, hypotheses, sandbox, superagent, workflows
 
 router = APIRouter(prefix="/api/v1")
+router.include_router(superagent.router)
 router.include_router(autonomy.router)
 router.include_router(workflows.router)
 router.include_router(hypotheses.router)

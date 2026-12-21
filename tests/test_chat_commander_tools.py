@@ -15,9 +15,12 @@ from app.orchestrator.manager import manager
 
 
 def test_commander_agent_and_tools_declared():
-    assert chat.CHAT_AGENTS[0]["key"] == "commander"
+    assert chat.CHAT_AGENTS[0]["key"] == "superagent"
+    assert chat._normalize_agent_key("commander") == "superagent"
     names = {(t.get("function") or {}).get("name") for t in chat.CHAT_TOOLS}
     assert {
+        "set_task_mandate",
+        "get_attention_inbox",
         "create_and_configure_task",
         "update_task_config",
         "control_task_lifecycle",

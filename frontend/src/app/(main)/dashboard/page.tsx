@@ -40,7 +40,8 @@ import {
   type RiddleTask,
   type RiddleVulnStats,
 } from "@/lib/riddle-api";
-import { v3Api, type V3SandboxStatus } from "@/lib/v3-api";
+import { v3Api, type AttentionInboxResponse, type V3SandboxStatus } from "@/lib/v3-api";
+import { Input } from "@/components/ui/input";
 
 const SRC_LABEL: Record<string, string> = {
   edusrc: "EduSRC",
@@ -77,6 +78,11 @@ export default function DashboardPage() {
   const [skillCount, setSkillCount] = React.useState<number>(0);
   const [v3Sandbox, setV3Sandbox] = React.useState<V3SandboxStatus | null>(null);
   const [v3WfCount, setV3WfCount] = React.useState<number>(0);
+  const [inbox, setInbox] = React.useState<AttentionInboxResponse | null>(null);
+  const [mandateGoal, setMandateGoal] = React.useState("");
+  const [mandateTargets, setMandateTargets] = React.useState("");
+  const [mandateForbidden, setMandateForbidden] = React.useState("drop_db,dos,brute_force");
+  const [launching, setLaunching] = React.useState(false);
 
   const loadAll = React.useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
@@ -104,9 +110,14 @@ export default function DashboardPage() {
       if (cRes.status === "fulfilled") setCves(cRes.value.items ?? []);
       if (lRes.status === "fulfilled") setLogStats(lRes.value);
       if (sRes.status === "fulfilled") setSkillCount(sRes.value.count ?? 0);
-      const [sbxRes, wfRes] = await Promise.allSettled([v3Api.getSandboxStatus(), v3Api.listWorkflows()]);
+      const [sbxRes, wfRes, inbRes] = await Promise.allSettled([
+        v3Api.getSandboxStatus(),
+        v3Api.listWorkflows(),
+        v3Api.getAttentionInbox(),
+      ]);
       if (sbxRes.status === "fulfilled") setV3Sandbox(sbxRes.value);
       if (wfRes.status === "fulfilled") setV3WfCount(wfRes.value.count ?? 0);
+      if (inbRes.status === "fulfilled") setInbox(inbRes.value);
     } catch (err) {
       toast.error(`加载态势失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -136,6 +147,47 @@ export default function DashboardPage() {
     }
   };
 
+  const handleLaunchMandate = async () => {
+    const targets = mandateTargets
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!targets.length) {
+      toast.error("请输入至少一个授权目标 URL 或域名");
+      return;
+    }
+    setLaunching(true);
+    try {
+      const res = await v3Api.launchMandateTask({
+        goal: mandateGoal.trim() || "自主评估与漏洞实证",
+        targets,
+        forbidden_actions: mandateForbidden
+          .split(/[\s,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        auto_start: true,
+      });
+      toast.success(`Riddle 1.0 蜂群任务已发起：${res.name}（目标 ${res.targets_added} 个）`);
+      setMandateGoal("");
+      setMandateTargets("");
+      await loadAll(true);
+    } catch (err) {
+      toast.error(`发起失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setLaunching(false);
+    }
+  };
+
+  const handleInboxDecision = async (itemId: string, decision: "approve" | "deny") => {
+    try {
+      await v3Api.decideApproval({ source: "intercept", item_id: itemId, decision });
+      toast.success(decision === "approve" ? "已批准越界动作" : "已拒绝越界动作");
+      await loadAll(true);
+    } catch (err) {
+      toast.error(`裁决失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
   const runningCount = tasks.filter((t) => t.status === "running").length;
   const pausedOrIdleCount = tasks.filter((t) => t.status !== "running" && t.status !== "done").length;
   const totalTargets = tasks.reduce((acc, t) => acc + Number(t.total_targets ?? t.stats?.total_targets ?? 0), 0);
@@ -151,16 +203,16 @@ export default function DashboardPage() {
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Badge variant="outline" className="border-primary/40 bg-primary/10 font-mono text-[10px] text-primary">
-                RIDDLE v3.0
+                RIDDLE 1.0
               </Badge>
               <span className="flex items-center gap-1.5 text-emerald-500 text-xs">
                 <span className="ops-pulse-dot" aria-hidden />
-                自主编排与 Zero-Trust 护栏就绪
+                Super-Agent × Swarm 静默自治中
               </span>
             </div>
             <h1 className="font-semibold text-2xl tracking-tight">作战总览</h1>
             <p className="text-muted-foreground text-sm">
-              全局作战态势：任务调度、AI/人工复审漏斗、Zero-Trust 沙盒与 Identity Broker、假设树与 Durable 工作流。
+              人类仅设定 Goal + Mandate 红线，蜂群自主探索、能力解锁与盲测复核；仅需人工关注的事项进入 Attention Inbox。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -218,12 +270,102 @@ export default function DashboardPage() {
           <Link href="/system/intercept" className="ops-surface flex items-center justify-between rounded-xl px-3.5 py-2.5 text-xs">
             <span className="flex items-center gap-2 text-muted-foreground">
               <ShieldAlert className="size-3.5 text-amber-400" />
-              护栏待审批
+              需人工关注
             </span>
-            <span className="ops-kpi-value font-mono font-semibold">{intercepts.length} 项</span>
+            <span className="ops-kpi-value font-mono font-semibold">{inbox?.attention_count ?? intercepts.length} 项</span>
           </Link>
         </div>
       </section>
+
+      {/* Riddle 1.0 Mandate Launcher + Attention Inbox */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+        <Card className="ops-surface lg:col-span-5">
+          <CardHeader className="pb-2">
+            <CardTitle className="flex items-center gap-1.5 text-sm">
+              <Sparkles className="size-4 text-primary" />
+              Mandate 极速下发（零角色自治）
+            </CardTitle>
+            <CardDescription className="text-xs">
+              仅填写授权目标与红线，其余测绘、蜂群裂变、验证与盲测复核全部自动推进。
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2.5">
+            <Input
+              placeholder="授权目标（如 https://app.example.com，多个用逗号分隔）"
+              value={mandateTargets}
+              onChange={(e) => setMandateTargets(e.target.value)}
+              className="h-8 text-xs"
+            />
+            <Input
+              placeholder="目标描述（可选，如：重点核验越权与接口未授权）"
+              value={mandateGoal}
+              onChange={(e) => setMandateGoal(e.target.value)}
+              className="h-8 text-xs"
+            />
+            <div className="flex items-center gap-2">
+              <Input
+                placeholder="红线禁令（逗号分隔）"
+                value={mandateForbidden}
+                onChange={(e) => setMandateForbidden(e.target.value)}
+                className="h-8 flex-1 font-mono text-xs"
+              />
+              <Button size="sm" className="h-8 shrink-0" onClick={() => void handleLaunchMandate()} disabled={launching}>
+                {launching ? "发起中..." : "启动蜂群"}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="ops-surface lg:col-span-7">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <div>
+              <CardTitle className="flex items-center gap-1.5 text-sm">
+                <ShieldCheck className="size-4 text-emerald-500" />
+                Attention Inbox（人类注意力最小化）
+              </CardTitle>
+              <CardDescription className="text-xs">
+                仅显示越界审批、物理阻塞与已独立复核的可交付成果。
+              </CardDescription>
+            </div>
+            <Badge variant={inbox && inbox.attention_count > 0 ? "destructive" : "secondary"} className="font-mono text-[10px]">
+              待拍板 {inbox?.attention_count ?? 0} · 已实证 {inbox?.verified_deliverables.length ?? 0}
+            </Badge>
+          </CardHeader>
+          <CardContent className="space-y-2 text-xs">
+            {(inbox?.boundary_approvals ?? []).slice(0, 3).map((item) => (
+              <div key={item.id} className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-mono font-medium">{item.command || item.rule}</div>
+                  <div className="truncate text-[11px] text-muted-foreground">{item.reason}</div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => void handleInboxDecision(item.id, "approve")}>
+                    放行
+                  </Button>
+                  <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px] text-destructive" onClick={() => void handleInboxDecision(item.id, "deny")}>
+                    拒绝
+                  </Button>
+                </div>
+              </div>
+            ))}
+            {(inbox?.blocked_items ?? []).slice(0, 2).map((b) => (
+              <div key={b.id} className="flex items-center justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/5 px-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium">阻塞：{b.title || b.host}</div>
+                  <div className="truncate text-[11px] text-muted-foreground">{b.reason || "需要人工解除物理阻塞"}</div>
+                </div>
+                <Badge variant="outline" className="shrink-0 text-[10px]">{b.source}</Badge>
+              </div>
+            ))}
+            {(!inbox || (inbox.boundary_approvals.length === 0 && inbox.blocked_items.length === 0)) && (
+              <div className="flex items-center justify-between rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-3 py-2.5 text-emerald-600 dark:text-emerald-400">
+                <span>当前无越界审批或物理阻塞，蜂群静默自治运行中。</span>
+                <span className="font-mono text-[11px]">已独立复核 {inbox?.verified_deliverables.length ?? 0} 条</span>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
 
       {/* Top 5 Riddle KPI Cards */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">

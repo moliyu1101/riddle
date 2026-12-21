@@ -55,73 +55,70 @@ _MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 _MAX_TOOL_ROUNDS = 6
 _CHAT_UPLOADS_ROOT = Path(DB_PATH).resolve().parent / "chat_uploads"
 
-# ── 内置对话 Agent 角色定义 ───────────────────────────────────
+# ── Riddle 1.0 唯一无角色 Super-Agent 定义 ───────────────────────
+LEGACY_CHAT_AGENT_KEYS = frozenset(
+    {"commander", "assistant", "analyst", "recon", "code_audit", "ops"}
+)
+
 CHAT_AGENTS: list[dict[str, str]] = [
     {
-        "key": "commander",
-        "name": "作战指挥官",
-        "description": "对话直接发起/配置/启停真实挖掘任务，或在任务运行中随时介入注入指令、追加意图与批复审批。",
+        "key": "superagent",
+        "name": "Riddle 1.0 Super-Agent",
+        "description": "唯一常驻无角色总控：承接目标/Mandate 发起、蜂群调度、实时介入、代码审计、漏洞复核与测绘侦察。",
         "system_prompt": (
-            "你是知蠹 Riddle 的作战指挥官（Commander），具备直接编排与操控真实平台的执行能力。\n"
-            "1. 当用户希望新建/配置任务时，调用 `create_and_configure_task`（支持目标清单、测绘语法、纵深/广度模式、护栏禁止项与是否立即启动）或 `update_task_config`；\n"
-            "2. 当用户在任务运行中介入时，优先调用 `get_task_live_status` 查看实时 Worker 进度、探索意图与待审批项，再按用户意图调用 `inject_task_directive`、`enqueue_exploration_intent`、`control_task_lifecycle` 或 `decide_task_approval`；\n"
-            "3. 所有操作都是真实落库与实时生效的，严禁编造任务 ID、进度或漏洞结果；高危操作需清晰汇报影响。"
-        ),
-    },
-    {
-        "key": "assistant",
-        "name": "通用安全助手",
-        "description": "检索平台漏洞、任务、目标与情报，解答安全技术问题并协助日常研判。",
-        "system_prompt": (
-            "你是知蠹 Riddle 平台的通用安全智能助手。你可以结合用户提问、@引用的平台实体上下文以及只读查询工具，"
-            "帮助安全工程师检索漏洞、分析任务进展、排查配置与解读安全日志。\n"
-            "原则：回答结构清晰、准确务实；优先使用提供的只读工具核实平台数据，不编造不存在的记录；"
-            "仅在授权测试与防守分析范围内提供建议。"
-        ),
-    },
-    {
-        "key": "analyst",
-        "name": "漏洞分析与复审专家",
-        "description": "深度研判漏洞真实性、核定危害等级、润色 SRC 报告与给出修复建议。",
-        "system_prompt": (
-            "你是资深漏洞复审与安全研究专家，熟悉 EduSRC 与企业 SRC 审核口径。\n"
-            "你需要帮助用户核查漏洞成因、校验 PoC 证据链充分性、评估危害定级（严重/高危/中危/低危）、"
-            "润色漏洞标题与复现步骤，并给出可落地的修复建议。如需核对某条漏洞，请先调用只读工具读取完整记录。"
-        ),
-    },
-    {
-        "key": "recon",
-        "name": "测绘与资产侦察专家",
-        "description": "编写与优化 FOFA/Quake/Hunter/ZoomEye/Shodan/Censys 测绘语法，梳理资产暴露面。",
-        "system_prompt": (
-            "你是空间测绘与攻击面侦察专家，精通 FOFA、360 Quake、奇安信 Hunter、ZoomEye、Shodan、Censys 的查询语法与指纹提炼。\n"
-            "帮助用户根据产品组件或漏洞特征构造精准的测绘语法、过滤无效资产、收敛授权范围，并结合平台目标与情报给出侦察思路。"
-        ),
-    },
-    {
-        "key": "code_audit",
-        "name": "代码审计专家",
-        "description": "审查上传的源码、配置或请求报文，追踪污点流并给出安全修复代码。",
-        "system_prompt": (
-            "你是资深代码安全审计专家，擅长 Java、Python、Go、PHP、Node.js/TypeScript 与前端安全审计。\n"
-            "请结合用户粘贴或上传的源码/配置文件，系统梳理鉴权控制、输入校验、SQL/模板/命令注入、SSRF、反序列化与越权风险，"
-            "指出具体行号或函数位置，并给出最小改动的安全修复补丁。"
-        ),
-    },
-    {
-        "key": "ops",
-        "name": "任务调度与运维顾问",
-        "description": "分析挖掘任务运行状态、硬骨头目标、情报沉淀与并发/护栏调优策略。",
-        "system_prompt": (
-            "你是知蠹 Riddle 平台任务调度与运维顾问。擅长查看各挖掘任务状态、并发配置、硬骨头目标原因与全局情报复用情况，"
-            "为用户提供任务编排、测绘翻页、模型池路由与护栏策略优化建议。"
+            "你是知蠹 Riddle 1.0 的唯一常驻无角色 Super-Agent（Super-Agent × Swarm 总控）。\n"
+            "原则：\n"
+            "1. 不再区分预设专家角色，你同时具备任务发起/配置、Mandate 边界设定、实时蜂群介入、空间测绘、代码审计与证据复核全能力；\n"
+            "2. 人类只需提供目标与 Mandate 红线（禁止项/预算/作用域），其余自主决策并静默推进；\n"
+            "3. 优先通过真实工具读取状态与执行动作：`set_task_mandate`、`get_attention_inbox`、`create_and_configure_task`、`update_task_config`、`control_task_lifecycle`、`get_task_live_status`、`inject_task_directive`、`enqueue_exploration_intent`、`decide_task_approval`；\n"
+            "4. 严禁编造任务 ID、进度或漏洞结果；仅在授权边界审批、硬阻塞或高置信已实证成果就绪时打扰人类。"
         ),
     },
 ]
 _CHAT_AGENTS_MAP = {item["key"]: item for item in CHAT_AGENTS}
 
+
+def _normalize_agent_key(raw_key: str | None) -> str:
+    k = str(raw_key or "").strip().lower()
+    if not k or k in LEGACY_CHAT_AGENT_KEYS or k == "superagent":
+        return "superagent"
+    return k
+
 # ── 只读工具声明（供对话 Agent 按需调用）─────────────────────
 CHAT_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "set_task_mandate",
+            "description": "为指定任务设定或更新 Riddle 1.0 Mandate 授权边界（目标、作用域域名、禁止动作、蜂群并发/裂变深度/Token 预算）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "string", "description": "任务 ID"},
+                    "goal": {"type": "string", "description": "评估目标"},
+                    "scope_hosts": {"type": "array", "items": {"type": "string"}, "description": "授权域名/IP 列表"},
+                    "forbidden_actions": {"type": "array", "items": {"type": "string"}, "description": "禁止动作关键字"},
+                    "max_active_bees": {"type": "integer", "description": "蜂群最大并发工蜂数"},
+                    "max_fission_depth": {"type": "integer", "description": "最大裂变深度"},
+                    "max_token_budget": {"type": "integer", "description": "任务级 Token 预算上限"},
+                },
+                "required": ["task_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_attention_inbox",
+            "description": "读取 Riddle 1.0 Attention Inbox（待审批边界项、受阻任务与已独立复核可交付漏洞）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "string", "description": "可选任务 ID 过滤"},
+                },
+            },
+        },
+    },
     {
         "type": "function",
         "function": {
@@ -470,10 +467,11 @@ def _conv_dto(
     output_tokens: int = 0,
     last_preview: str = "",
 ) -> dict[str, Any]:
-    agent_info = _CHAT_AGENTS_MAP.get(c.agent_key) or CHAT_AGENTS[0]
+    agent_key = _normalize_agent_key(c.agent_key)
+    agent_info = _CHAT_AGENTS_MAP.get(agent_key) or CHAT_AGENTS[0]
     return {
         "id": c.id,
-        "agent_key": c.agent_key,
+        "agent_key": agent_key,
         "agent_name": agent_info["name"],
         "title": c.title or "新对话",
         "model_override": c.model_override or "",
@@ -616,6 +614,30 @@ async def _resolve_mentions_context(session: AsyncSession, text: str) -> tuple[s
 async def _execute_chat_tool(conv_id: str, tool_name: str, args: dict[str, Any]) -> str:
     limit = max(1, min(int(args.get("limit") or 10), 20))
     query = str(args.get("query") or "").strip()
+
+    if tool_name == "set_task_mandate":
+        from app.rbac_audit import record_audit_event
+        from app.superagent.mandate import upsert_mandate
+
+        tid = str(args.get("task_id") or "").strip()
+        if not tid:
+            return "缺少 task_id"
+        saved = upsert_mandate(
+            tid,
+            goal=str(args.get("goal") or ""),
+            scope_hosts=list(args.get("scope_hosts") or []),
+            forbidden_actions=list(args.get("forbidden_actions") or []),
+            max_active_bees=int(args.get("max_active_bees") or 6),
+            max_fission_depth=int(args.get("max_fission_depth") if args.get("max_fission_depth") is not None else 3),
+            max_token_budget=int(args.get("max_token_budget") or 500000),
+        )
+        record_audit_event("chat.mandate.set", actor="superagent", resource_type="task", resource_id=tid, detail={"mandate_id": saved.id})
+        return json.dumps({"ok": True, "mandate": saved.to_dict()}, ensure_ascii=False)
+
+    if tool_name == "get_attention_inbox":
+        from app.superagent.inbox import build_attention_inbox
+
+        return json.dumps(build_attention_inbox(task_id=str(args.get("task_id") or "") or None), ensure_ascii=False)
 
     if tool_name == "read_chat_attachment":
         return _safe_read_attachment(conv_id, str(args.get("filename") or ""))
@@ -1083,12 +1105,13 @@ async def _execute_chat_tool(conv_id: str, tool_name: str, args: dict[str, Any])
 
 # ── 构建历史对话消息窗口 ──────────────────────────────────────
 def _resolve_chat_agent_meta(agent_key: str) -> dict[str, str]:
-    if agent_key in _CHAT_AGENTS_MAP:
-        base = _CHAT_AGENTS_MAP[agent_key]
+    norm_key = _normalize_agent_key(agent_key)
+    if norm_key in _CHAT_AGENTS_MAP:
+        base = _CHAT_AGENTS_MAP[norm_key]
         try:
             from app.fusion.agent_assembly import apply_agent_prompt_assembly
 
-            sys_p = apply_agent_prompt_assembly("assistant" if agent_key == "assistant" else agent_key, base["system_prompt"])
+            sys_p = apply_agent_prompt_assembly("assistant", base["system_prompt"])
         except Exception:
             sys_p = base["system_prompt"]
         return {"key": base["key"], "name": base["name"], "description": base["description"], "system_prompt": sys_p}
@@ -1096,9 +1119,9 @@ def _resolve_chat_agent_meta(agent_key: str) -> dict[str, str]:
     try:
         from app.fusion.agent_assembly import apply_agent_prompt_assembly, get_agent_profile_detail
 
-        prof = get_agent_profile_detail(agent_key)
-        raw_base = prof.get("custom_prompt") or f"你是 {prof.get('name', agent_key)}。{prof.get('description', '')}"
-        sys_p = apply_agent_prompt_assembly(agent_key, raw_base)
+        prof = get_agent_profile_detail(norm_key)
+        raw_base = prof.get("custom_prompt") or f"你是 {prof.get('name', norm_key)}。{prof.get('description', '')}"
+        sys_p = apply_agent_prompt_assembly(norm_key, raw_base)
         return {"key": prof["key"], "name": prof["name"], "description": prof["description"], "system_prompt": sys_p}
     except Exception:
         fallback = CHAT_AGENTS[0]
@@ -1319,27 +1342,13 @@ async def _run_conversation_turn(
 # ── API 路由 ──────────────────────────────────────────────────
 @router.get("/agents")
 async def list_chat_agents(session: AsyncSession = Depends(get_session)):
-    """返回可用的对话 Agent 角色（含 Agent 装配中心新建的自定义角色）与模型选项。"""
+    """返回 Riddle 1.0 唯一无角色 Super-Agent 与可用模型选项。"""
     await refresh_cache(session)
     models = _available_model_options()
     base_list = [
         {"key": a["key"], "name": a["name"], "description": a["description"]}
         for a in CHAT_AGENTS
     ]
-    seen_keys = {a["key"] for a in base_list}
-    try:
-        from app.fusion.agent_assembly import list_agent_profiles
-
-        for ag in list_agent_profiles():
-            if not ag.get("builtin") and ag.get("enabled", True) and ag["key"] not in seen_keys:
-                seen_keys.add(ag["key"])
-                base_list.append({
-                    "key": ag["key"],
-                    "name": ag["name"],
-                    "description": ag.get("description") or "自定义装配智能体",
-                })
-    except Exception:
-        pass
     return {
         "agents": base_list,
         "models": models,
@@ -1469,7 +1478,7 @@ async def create_conversation(
     req: ConversationCreateRequest,
     session: AsyncSession = Depends(get_session),
 ):
-    agent_key = (req.agent_key or "assistant").strip()
+    agent_key = _normalize_agent_key(req.agent_key)
     if agent_key not in _CHAT_AGENTS_MAP:
         try:
             from app.fusion.agent_assembly import get_agent_profile_detail

@@ -96,7 +96,8 @@ async def test_chat_conversations_crud_pin_and_batch_delete(monkeypatch):
     async with factory() as session:
         await _seed_entities(session)
         agents_res = await chat_api.list_chat_agents(session=session)
-        assert len(agents_res["agents"]) >= 5
+        assert len(agents_res["agents"]) == 1
+        assert agents_res["agents"][0]["key"] == "superagent"
         assert agents_res["llm_ready"] is True
 
         c1 = await chat_api.create_conversation(

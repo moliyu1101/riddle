@@ -238,7 +238,7 @@ def _read_version() -> str:
 
 
 APP_VERSION = _read_version()
-app = FastAPI(title="知蠹 Riddle", version=APP_VERSION, lifespan=lifespan)
+app = FastAPI(title="知蠹 Riddle 1.0 · Super-Agent × Swarm", version=APP_VERSION, lifespan=lifespan)
 # 真实浏览器截图静态目录：/workfiles/<任务目录>/evidence/screenshots/*.png。
 # 安全静态服务：/workfiles 已纳入 security_middleware 鉴权（full/readonly 可访问，
 # observer 与未认证拒绝）；<img> 为同源请求自动携带 riddle_token cookie，无需

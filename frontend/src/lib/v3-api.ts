@@ -1,4 +1,4 @@
-/** Typed client for Riddle v3.0 real-state /api/v1/* endpoints (zero mock/demo data). */
+/** Typed client for Riddle 1.0 real-state /api/v1/* endpoints (zero mock/demo data). */
 
 async function v1Request<T>(path: string, init?: RequestInit): Promise<T> {
   const token =
@@ -214,4 +214,158 @@ export const v3Api = {
     }),
   revokePrincipal: (id: string) =>
     v1Request<{ ok: boolean }>(`/audit/principals/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  // ── Riddle 1.0 Super-Agent × Swarm × Evidence Graph ──
+  getSuperAgentStatus: () => v1Request<SuperAgentStatusResponse>("/superagent/status"),
+  getAttentionInbox: (taskId?: string) => {
+    const qs = taskId ? `?task_id=${encodeURIComponent(taskId)}` : "";
+    return v1Request<AttentionInboxResponse>(`/superagent/inbox${qs}`);
+  },
+  launchMandateTask: (body: {
+    goal: string;
+    name?: string;
+    targets: string[];
+    forbidden_actions?: string[];
+    max_active_bees?: number;
+    max_fission_depth?: number;
+    max_token_budget?: number;
+    auto_start?: boolean;
+  }) =>
+    v1Request<{
+      ok: boolean;
+      task_id: string;
+      name: string;
+      started: boolean;
+      targets_added: number;
+      swarm_tickets_seeded: number;
+      detail_url: string;
+    }>("/superagent/launch", { method: "POST", body: JSON.stringify(body) }),
+  getSwarmOverview: (taskId?: string) => {
+    const qs = taskId ? `?task_id=${encodeURIComponent(taskId)}` : "";
+    return v1Request<SwarmOverviewResponse>(`/swarm/overview${qs}`);
+  },
+  getEvidenceGraph: (taskId: string) =>
+    v1Request<EvidenceGraphResponse>(`/evidence/graph?task_id=${encodeURIComponent(taskId)}`),
 };
+
+export interface SuperAgentStatusResponse {
+  name: string;
+  version: string;
+  architecture: string;
+  unified_agent_key: string;
+  active_mandates: number;
+  inbox_summary: {
+    attention_count: number;
+    boundary_approvals: number;
+    blocked_items: number;
+    verified_deliverables: number;
+  };
+}
+
+export interface AttentionInboxResponse {
+  task_id: string;
+  attention_count: number;
+  total_items: number;
+  boundary_approvals: Array<{
+    id: string;
+    source: "intercept";
+    task_id: string;
+    tool: string;
+    command: string;
+    rule: string;
+    reason: string;
+    tier: string;
+    created_at: string;
+  }>;
+  blocked_items: Array<{
+    id: string;
+    source: string;
+    task_id: string;
+    host: string;
+    title: string;
+    reason: string;
+    updated_at: string;
+  }>;
+  verified_deliverables: Array<{
+    id: string;
+    task_id: string;
+    title: string;
+    vuln_type: string;
+    target_url: string;
+    severity: string;
+    reproduced: boolean;
+    status: string;
+    created_at: string;
+  }>;
+}
+
+export interface SwarmOverviewResponse {
+  task_id: string;
+  bees: Array<{
+    id: string;
+    parent_bee_id: string;
+    ticket_id: string;
+    depth: number;
+    state: string;
+    focus: string;
+    rounds_used: number;
+    tokens_used: number;
+    heartbeat_at: string;
+  }>;
+  tickets: Array<{
+    id: string;
+    parent_ticket_id: string;
+    spawned_by_bee_id: string;
+    claimed_by_bee_id: string;
+    kind: string;
+    host: string;
+    title: string;
+    depth: number;
+    priority: number;
+    pheromone_boost: number;
+    state: string;
+    result_summary: string;
+  }>;
+  signals: Array<{
+    id: string;
+    kind: string;
+    host: string;
+    source_bee_id: string;
+    payload: Record<string, unknown>;
+    expires_at: string;
+    created_at: string;
+  }>;
+  budget: {
+    max_active_bees: number;
+    active_bees: number;
+    max_fission_depth: number;
+    max_token_budget: number;
+    budget_used_tokens: number;
+  };
+}
+
+export interface EvidenceGraphResponse {
+  task_id: string;
+  facts: Array<{
+    id: string;
+    fact_key: string;
+    subject: string;
+    predicate: string;
+    value: unknown;
+    version: number;
+    validity: string;
+    supersedes_id: string;
+    depends_on: string[];
+    source_bee_id: string;
+    revision_reason: string;
+  }>;
+  capabilities: Array<{
+    id: string;
+    kind: string;
+    label: string;
+    vault_ref: string;
+    scope: string;
+    verified: boolean;
+    unlocked_tickets_count: number;
+    source_bee_id: string;
+  }>;
+}

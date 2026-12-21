@@ -46,14 +46,14 @@ export function TaskAssistantDrawer({
     if (convId) return convId;
     const list = await riddleApi.listChatConversations();
     const existing = (list.conversations ?? []).find(
-      (c) => c.agent_key === "commander" && c.title.includes(taskId.slice(0, 6)),
+      (c) => (c.agent_key === "superagent" || c.agent_key === "commander") && c.title.includes(taskId.slice(0, 6)),
     );
     if (existing) {
       setConvId(existing.id);
       return existing.id;
     }
     const created = await riddleApi.createChatConversation({
-      agent_key: "commander",
+      agent_key: "superagent",
       title: convTitle,
     });
     setConvId(created.id);
@@ -150,7 +150,7 @@ export function TaskAssistantDrawer({
           <div className="flex items-center justify-between gap-2 pr-6">
             <SheetTitle className="flex items-center gap-2 text-base">
               <Bot className="size-4 text-primary" />
-              <span>作战指挥官 · 实时介入</span>
+              <span>Riddle 1.0 Super-Agent · 实时介入</span>
             </SheetTitle>
             <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" asChild>
               <Link href="/chat">

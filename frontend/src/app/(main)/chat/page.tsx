@@ -82,29 +82,19 @@ const COLLAPSED_AGENTS_STORAGE_KEY = "riddle.chat.collapsed-agents";
 const HISTORY_PAGE_SIZE = 150;
 
 const STARTER_PROMPTS: Record<string, string[]> = {
+  superagent: [
+    "下发 Mandate 并启动蜂群评估：目标 https://app.example.com，禁止删库与暴力爆破",
+    "查看当前 Attention Inbox：有哪些待批边界项、受阻任务与已实证漏洞？",
+    "实时介入当前运行任务：向所有活跃工蜂广播优先核验越权与敏感 API 暴露",
+    "审计我上传的源码并结合运行态目标自动生成可复现验证任务",
+  ],
   commander: [
-    "帮我新建并启动一个企业 SRC 纵深评估任务，目标 https://app.example.com，禁止删库和爆破",
-    "查看当前所有运行中任务的实时进展、覆盖度与待人工审批项",
-    "给当前正在跑的任务广播一条实时指令：优先核验越权与敏感接口暴露",
+    "下发 Mandate 并启动蜂群评估：目标 https://app.example.com，禁止删库与暴力爆破",
+    "查看当前 Attention Inbox：有哪些待批边界项、受阻任务与已实证漏洞？",
   ],
   assistant: [
-    "总结最近已落盘的高危漏洞与待提交 SRC 列表",
-    "列出当前所有挖掘任务状态，并指出需要关注的异常任务",
-    "检索全局情报库中命中次数最高的高价值指纹与端点",
-  ],
-  analyst: [
-    "结合近期漏洞记录，梳理高危与严重漏洞的证据链完整性",
-    "帮我按 EduSRC 审核口径润色一份未授权访问漏洞报告模板",
-  ],
-  recon: [
-    "针对校园网常见通用教务/OA 系统，构造精准的 FOFA 与 Hunter 测绘语法",
-    "帮我优化当前测绘查询语法，剔除蜜罐与静态宣传页资产",
-  ],
-  code_audit: [
-    "请说明上传 Java/Python 源码后你会按什么维度排查越权与注入风险",
-  ],
-  ops: [
-    "汇总各任务的硬骨头目标常见失败原因，给出并发与护栏调优建议",
+    "总结最近已独立复核的高危漏洞与待提交 SRC 列表",
+    "列出当前所有挖掘任务状态与蜂群预算消耗",
   ],
 };
 
@@ -155,7 +145,7 @@ export default function ChatPage() {
   const [loadingConvs, setLoadingConvs] = React.useState(true);
 
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
-  const [draftAgentKey, setDraftAgentKey] = React.useState("assistant");
+  const [draftAgentKey, setDraftAgentKey] = React.useState("superagent");
   const [draftModel, setDraftModel] = React.useState("");
 
   // Left rail controls
@@ -1108,42 +1098,15 @@ export default function ChatPage() {
                   <Sparkles className="size-6" />
                 </div>
                 <div className="space-y-1">
-                  <h2 className="font-semibold text-lg">知蠹 Riddle 智能对话工作台</h2>
+                  <h2 className="font-semibold text-lg">Riddle 1.0 Super-Agent × Swarm</h2>
                   <p className="text-xs text-muted-foreground">
-                    选择专业 Agent 角色，支持 <code className="rounded bg-muted px-1">@漏洞 / @任务 / @目标 / @情报</code>{" "}
-                    实体引用、附件上传分析、只读平台数据检索与 <code className="rounded bg-muted px-1">/btw</code> 旁路快答。
+                    单一无角色总控入口：只需下达目标与 Mandate 红线，蜂群自主规划、执行与盲测复核。支持{" "}
+                    <code className="rounded bg-muted px-1">@漏洞 / @任务 / @目标 / @情报</code> 引用与附件分析。
                   </p>
                 </div>
 
-                {!selectedId && agents.length > 0 ? (
-                  <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 text-left">
-                    {agents.map((a) => {
-                      const active = draftAgentKey === a.key;
-                      return (
-                        <button
-                          key={a.key}
-                          type="button"
-                          onClick={() => setDraftAgentKey(a.key)}
-                          className={cn(
-                            "rounded-lg border p-3 transition-colors",
-                            active
-                              ? "border-primary bg-primary/10"
-                              : "border-border hover:bg-muted/40",
-                          )}
-                        >
-                          <div className="flex items-center gap-1.5 font-medium text-xs text-foreground">
-                            <Bot className="size-3.5 text-primary" />
-                            {a.name}
-                          </div>
-                          <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">{a.description}</p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : null}
-
                 <div className="flex w-full flex-wrap justify-center gap-2">
-                  {(STARTER_PROMPTS[activeAgentKey] ?? STARTER_PROMPTS.assistant).map((prompt) => (
+                  {(STARTER_PROMPTS[activeAgentKey] ?? STARTER_PROMPTS.superagent).map((prompt) => (
                     <button
                       key={prompt}
                       type="button"

@@ -508,7 +508,32 @@ def evaluate_command(
                 )
                 out["entry_id"] = entry["id"]
             return out
-        # act == "ask" → 进入第三层人工审批
+        # act == "ask" → 先校验任务 Mandate 预授权（范围内无害探测/OOB/PoC 自动放行，零打断）
+        if tid:
+            try:
+                from app.superagent.mandate import evaluate_mandate_preapproval
+
+                mp = evaluate_mandate_preapproval(tid, tool, cmd, "judge")
+                if mp.get("preapproved"):
+                    entry = _record_entry(
+                        task_id=tid, command_sha=cmd_sha, tool=tool, command=cmd, cwd=cwd,
+                        src_type=src_type, tier="judge", action="allow", rule="mandate_preapproved",
+                        reason=mp["reason"], status="approved",
+                    ) if record else None
+                    return {
+                        "tier": "judge",
+                        "action": "allow",
+                        "allowed": True,
+                        "rule": "mandate_preapproved",
+                        "reason": mp["reason"],
+                        "mandate_id": mp.get("mandate_id", ""),
+                        "judge_context": ctx,
+                        "approval_status": "approved",
+                        "command_sha": cmd_sha,
+                        **({"entry_id": entry["id"]} if entry else {}),
+                    }
+            except Exception:
+                pass
         entry = _record_entry(
             task_id=tid, command_sha=cmd_sha, tool=tool, command=cmd, cwd=cwd,
             src_type=src_type, tier="judge", action="ask", rule=judge_rule or "needs_confirm",
@@ -529,6 +554,30 @@ def evaluate_command(
     # 3) ask：监听/隧道类边界变更命令
     for rname, pat, msg in _ASK_RULES:
         if pat.search(cmd):
+            if tid:
+                try:
+                    from app.superagent.mandate import evaluate_mandate_preapproval
+
+                    mp = evaluate_mandate_preapproval(tid, tool, cmd, "ask")
+                    if mp.get("preapproved"):
+                        entry = _record_entry(
+                            task_id=tid, command_sha=cmd_sha, tool=tool, command=cmd, cwd=cwd,
+                            src_type=src_type, tier="ask", action="allow", rule="mandate_preapproved",
+                            reason=mp["reason"], status="approved",
+                        ) if record else None
+                        return {
+                            "tier": "ask",
+                            "action": "allow",
+                            "allowed": True,
+                            "rule": "mandate_preapproved",
+                            "reason": mp["reason"],
+                            "mandate_id": mp.get("mandate_id", ""),
+                            "approval_status": "approved",
+                            "command_sha": cmd_sha,
+                            **({"entry_id": entry["id"]} if entry else {}),
+                        }
+                except Exception:
+                    pass
             entry = _record_entry(
                 task_id=tid, command_sha=cmd_sha, tool=tool, command=cmd, cwd=cwd,
                 src_type=src_type, tier="ask", action="ask", rule=rname,
