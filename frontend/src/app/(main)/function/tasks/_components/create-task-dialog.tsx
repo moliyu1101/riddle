@@ -197,14 +197,6 @@ function makeDraftId(): string {
   return `draft_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-const SOURCE_FORMAT_LABELS: Record<string, string> = {
-  http_request: "HTTP 抓包",
-  curl: "cURL",
-  fetch: "fetch",
-  natural_language: "自然语言",
-  batch_line: "批量行",
-};
-
 export function CreateTaskDialog({
   open,
   onOpenChange,
@@ -1473,31 +1465,6 @@ export function CreateTaskDialog({
                     value={authText}
                     onChange={(e) => setAuthText(e.target.value)}
                   />
-                  {authParsed && authParsed.bindings.length > 0 ? (
-                    <div className="max-h-40 space-y-1.5 overflow-y-auto">
-                      {authParsed.bindings.slice(0, 8).map((b, idx) => (
-                        <div key={`${b.role_name || idx}-${idx}`} className="rounded-lg border border-border/70 bg-muted/20 px-2.5 py-1.5 text-[11px]">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono font-semibold text-foreground">{b.role_name || `role_${idx + 1}`}</span>
-                            <Badge variant="outline" className="h-4 px-1 text-[9px]">
-                              {SOURCE_FORMAT_LABELS[b.source_format || ""] || b.source_format || "已识别"}
-                            </Badge>
-                            {b.target && b.target !== "*" ? (
-                              <span className="truncate font-mono text-[10px] text-muted-foreground">{b.target}</span>
-                            ) : null}
-                          </div>
-                          <div className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
-                            {b.masked_preview || (b.kinds || []).join(" / ")}
-                          </div>
-                        </div>
-                      ))}
-                      {authParsed.bindings.length > 8 ? (
-                        <div className="text-center text-[10px] text-muted-foreground">
-                          另有 {authParsed.bindings.length - 8} 条已识别，创建后统一加密入库
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
                 </CollapsibleContent>
               </Collapsible>
             </aside>

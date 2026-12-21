@@ -45,14 +45,6 @@ const DIMENSION_OPTIONS = [
   { id: "audit_verify", label: "存量线索复核与证据闭环" },
 ];
 
-const SOURCE_FORMAT_LABELS: Record<string, string> = {
-  http_request: "HTTP 抓包",
-  curl: "cURL",
-  fetch: "fetch",
-  natural_language: "自然语言",
-  batch_line: "批量行",
-};
-
 function dimStateStyle(state: string): { label: string; cls: string } {
   switch (state) {
     case "finding":
@@ -490,25 +482,9 @@ export function CredentialVaultPanel({
               onChange={(e) => setRawText(e.target.value)}
               className="font-mono text-[11px] leading-relaxed"
             />
-            {parsed && parsed.bindings.length > 0 ? (
-              <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-lg border bg-muted/15 p-2">
-                <div className="text-[11px] font-medium text-muted-foreground">
-                  实时预览（已脱敏 · 共识别 {parsed.parsed} 条）
-                </div>
-                {parsed.bindings.slice(0, 8).map((b, idx) => (
-                  <div key={`${b.role_name || idx}-${idx}`} className="rounded border bg-background px-2 py-1 text-[11px]">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono font-semibold">{b.role_name || `role_${idx + 1}`}</span>
-                      <Badge variant="outline" className="h-4 px-1 text-[9px]">
-                        {SOURCE_FORMAT_LABELS[b.source_format || ""] || b.source_format || "已识别"}
-                      </Badge>
-                      {b.target && b.target !== "*" ? (
-                        <span className="truncate font-mono text-[10px] text-muted-foreground">{b.target}</span>
-                      ) : null}
-                    </div>
-                    <div className="truncate font-mono text-[10px] text-muted-foreground">{b.masked_preview}</div>
-                  </div>
-                ))}
+            {parsed && parsed.parsed > 0 ? (
+              <div className="text-[11px] text-muted-foreground">
+                已识别 <span className="font-mono font-semibold text-foreground">{parsed.parsed}</span> 条凭据，点击下方直接加密注入蜂群。
               </div>
             ) : null}
             <Button type="submit" size="sm" className="w-full h-8 text-xs" disabled={saving}>
