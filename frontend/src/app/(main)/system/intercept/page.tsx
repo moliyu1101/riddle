@@ -184,10 +184,15 @@ export default function FusionGovernAndInterceptPage() {
         title="融合护栏与审批中心"
         description="全局三大硬闸门实时管控 · 生产命令拦截人工审批台账 · 实证漏洞 L1–L4 门禁合规审计 · 任务与主体授权范围总览。"
         actions={
-          <Button variant="outline" size="sm" onClick={() => void loadAll()} disabled={loading}>
-            <RefreshCw className={`mr-1.5 size-3.5 ${loading ? "animate-spin" : ""}`} />
-            刷新实时数据
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" asChild>
+              <a href="/function/workflows">v3 工作流审批台</a>
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void loadAll()} disabled={loading}>
+              <RefreshCw className={`mr-1.5 size-3.5 ${loading ? "animate-spin" : ""}`} />
+              刷新实时数据
+            </Button>
+          </div>
         }
       />
 

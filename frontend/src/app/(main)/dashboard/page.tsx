@@ -8,7 +8,10 @@ import {
   Brain,
   Bug,
   CheckCircle2,
+  Cpu,
   Flame,
+  GitBranch,
+  KeyRound,
   Pause,
   Play,
   RefreshCw,
@@ -37,6 +40,7 @@ import {
   type RiddleTask,
   type RiddleVulnStats,
 } from "@/lib/riddle-api";
+import { v3Api, type V3SandboxStatus } from "@/lib/v3-api";
 
 const SRC_LABEL: Record<string, string> = {
   edusrc: "EduSRC",
@@ -71,6 +75,8 @@ export default function DashboardPage() {
   const [cves, setCves] = React.useState<CveFeedItem[]>([]);
   const [logStats, setLogStats] = React.useState<{ total: number; errors: number; warns: number } | null>(null);
   const [skillCount, setSkillCount] = React.useState<number>(0);
+  const [v3Sandbox, setV3Sandbox] = React.useState<V3SandboxStatus | null>(null);
+  const [v3WfCount, setV3WfCount] = React.useState<number>(0);
 
   const loadAll = React.useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
@@ -98,6 +104,9 @@ export default function DashboardPage() {
       if (cRes.status === "fulfilled") setCves(cRes.value.items ?? []);
       if (lRes.status === "fulfilled") setLogStats(lRes.value);
       if (sRes.status === "fulfilled") setSkillCount(sRes.value.count ?? 0);
+      const [sbxRes, wfRes] = await Promise.allSettled([v3Api.getSandboxStatus(), v3Api.listWorkflows()]);
+      if (sbxRes.status === "fulfilled") setV3Sandbox(sbxRes.value);
+      if (wfRes.status === "fulfilled") setV3WfCount(wfRes.value.count ?? 0);
     } catch (err) {
       toast.error(`加载态势失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -137,34 +146,88 @@ export default function DashboardPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-5">
-      <PageHeader
-        title="作战总览"
-        description="知蠹 Riddle 全局作战态势：任务调度、AI/人工漏洞复审漏斗、硬骨头与通杀、融合三层护栏与多角色路由。"
-        actions={
-          <>
+      <section className="ops-hero rounded-2xl p-5">
+        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Badge variant="outline" className="border-primary/40 bg-primary/10 font-mono text-[10px] text-primary">
+                RIDDLE v3.0
+              </Badge>
+              <span className="flex items-center gap-1.5 text-emerald-500 text-xs">
+                <span className="ops-pulse-dot" aria-hidden />
+                自主编排与 Zero-Trust 护栏就绪
+              </span>
+            </div>
+            <h1 className="font-semibold text-2xl tracking-tight">作战总览</h1>
+            <p className="text-muted-foreground text-sm">
+              全局作战态势：任务调度、AI/人工复审漏斗、Zero-Trust 沙盒与 Identity Broker、假设树与 Durable 工作流。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => void loadAll(true)} disabled={refreshing}>
               <RefreshCw className={`mr-1.5 size-3.5 ${refreshing ? "animate-spin" : ""}`} />
               刷新
             </Button>
             <Button size="sm" asChild>
+              <Link href="/function/workflows">
+                <GitBranch className="mr-1.5 size-3.5" />
+                v3 作战台
+              </Link>
+            </Button>
+            <Button variant="secondary" size="sm" asChild>
               <Link href="/function/tasks">
                 <Target className="mr-1.5 size-3.5" />
                 管理任务
               </Link>
             </Button>
-            <Button variant="secondary" size="sm" asChild>
+            <Button variant="outline" size="sm" asChild>
               <Link href="/function/findings">
                 <Bug className="mr-1.5 size-3.5" />
                 进入复审
               </Link>
             </Button>
-          </>
-        }
-      />
+          </div>
+        </div>
+
+        <div className="mt-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          <Link href="/function/workflows" className="ops-surface flex items-center justify-between rounded-xl px-3.5 py-2.5 text-xs">
+            <span className="flex items-center gap-2 text-muted-foreground">
+              <Cpu className="size-3.5 text-primary" />
+              沙盒执行面
+            </span>
+            <span className="font-mono font-medium">
+              {v3Sandbox?.sandbox.active_backend === "container" ? "OCI Container" : "Hardened Local"}
+            </span>
+          </Link>
+          <Link href="/function/workflows" className="ops-surface flex items-center justify-between rounded-xl px-3.5 py-2.5 text-xs">
+            <span className="flex items-center gap-2 text-muted-foreground">
+              <KeyRound className="size-3.5 text-emerald-500" />
+              Identity Broker
+            </span>
+            <span className="font-mono font-medium text-emerald-500">
+              {v3Sandbox?.identity_broker.zero_secret_mode ? "零明文代注" : "就绪"}
+            </span>
+          </Link>
+          <Link href="/function/workflows" className="ops-surface flex items-center justify-between rounded-xl px-3.5 py-2.5 text-xs">
+            <span className="flex items-center gap-2 text-muted-foreground">
+              <GitBranch className="size-3.5 text-sky-400" />
+              Durable 工作流
+            </span>
+            <span className="ops-kpi-value font-mono font-semibold">{v3WfCount} 条</span>
+          </Link>
+          <Link href="/system/intercept" className="ops-surface flex items-center justify-between rounded-xl px-3.5 py-2.5 text-xs">
+            <span className="flex items-center gap-2 text-muted-foreground">
+              <ShieldAlert className="size-3.5 text-amber-400" />
+              护栏待审批
+            </span>
+            <span className="ops-kpi-value font-mono font-semibold">{intercepts.length} 项</span>
+          </Link>
+        </div>
+      </section>
 
       {/* Top 5 Riddle KPI Cards */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <Card>
+        <Card className="ops-surface">
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center justify-between text-xs">
               <span>挖掘任务</span>

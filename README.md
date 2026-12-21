@@ -100,9 +100,13 @@ flowchart TD
 | **实证流量与双图溯源** | 自动导入工作区 HTTP JSONL 流量，按 `baseline / proof / verification / supporting` 绑定漏洞证据链；旁路构建资产图 × 探索图与覆盖度 |
 | **复测闭环与公文级 Word 报告** | 支持报告正文在线编辑（`user_edits`）、审计版本历史一键回滚、AI 报告润色助手、HTTP 只读探活/手工复测登记，一键导出公文级 `.docx`、Markdown、HTML、JSON 与整任务报告包 |
 
-### 2.5 纵深编排、证据闭环与专项能力（P0–P5）
+### 2.5 纵深编排、证据闭环与专项能力（P0–P5 + v3.0 重构架构）
 | 模块 | 说明 |
 |---|---|
+| **v3.0 Zero-Trust 三平面架构** | 可插拔 `SandboxProvider`（OCI 容器强隔离 / 加固本地降级）+ 外置 `IdentityBroker` 零明文凭据代注 + 独立 `app/callback_service.py` 回调微服务 |
+| **v3.0 Durable 工作流与假设驱动微 Agent** | 持久化检查点与非阻塞 `awaiting_approval` 挂起恢复、`HypothesisTree` 战略家 + 短上下文 Prompt-Cache 稳定专家 + 无状态沙盒 `VerificationSpec` 硬验证 |
+| **v3.0 统一数据层与六大验证能力** | 收编 35+ 运行时表至统一 Alembic Schema（支持 SQLite & PostgreSQL）、`BlobStore`（本地 / S3）、`authz_matrix` / `concurrency_check` / `static_to_dynamic` / `browser_runtime` / `chain_analyzer` / `modern_protocols` |
+| **v3.0 统一 `/api/v1/*` 与 Tactical Obsidian 控制台** | 多主体 RBAC（`admin/operator/reviewer/auditor`）+ 不可篡改审计日志；全新 `obsidian-ops` 视觉体系、`⌘K` 命令面板与交互式 `@xyflow/react` 假设树与验证作战台（`/function/workflows`） |
 | **Planner × Worker 双轨编排** | `src_sweep` / `deep_pentest` / `hybrid` 三种轨道；纵深轨由 Planner 独立会话产出 `ExplorationIntent` 意图队列，按维度/优先级派发专项 Worker 并回写事实与反思 |
 | **Program Profile 硬护栏** | 任务级授权边界前请求生效：域名 allow/deny、测试时间窗、RPS 令牌桶、dry-run 只读、重定向复检与合规请求头，另支持子进程流量记录代理 |
 | **多角色凭据保险库** | 密码/Token/Cookie/TOTP 认证加密落库；提示词只出现角色与状态，模型经 `credential_id` 登录；连续 401/403 自动熔断，支持角色级凭据批量管理 |

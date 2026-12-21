@@ -82,7 +82,7 @@ from app.settings_service import (
 router = APIRouter(prefix="/api/console", tags=["riddle-compat"])
 
 _ROOT_DIR = Path(__file__).resolve().parents[2]
-_LOCAL_JWT_FALLBACK = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJSaWRkbGUifQ.local"
+_LOCAL_DEV_SESSION_MARKER = "riddle-local-dev-session.local"
 _HOST_EXTRACT_RE = re.compile(r"(?:https?://)?([a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?(?:/[^\s,，;；]*)?")
 _MASKED_ERR_RE = re.compile(
     r"(sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._-]{12,}|(?i:api[_-]?key|token|secret|password|passwd|pwd)\s*[=:]\s*[^\s'\"&]{6,})"
@@ -409,7 +409,7 @@ def _login_record_failure(key: str) -> None:
 @router.post("/auth/login")
 async def console_login(body: LoginReq, request: Request):
     if not auth_enabled():
-        return {"token": _LOCAL_JWT_FALLBACK}
+        return {"token": _LOCAL_DEV_SESSION_MARKER, "auth_mode": "local_dev_open"}
     key = _client_key(request)
     if _login_locked(key):
         raise HTTPException(status_code=429, detail="登录失败次数过多，请稍后再试")

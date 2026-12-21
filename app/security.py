@@ -128,7 +128,7 @@ def token_from_headers(headers: Mapping[str, str]) -> str:
 
 
 def resolve_role(token: str | None) -> str | None:
-    """返回 full / readonly / observer / None（未认证）。"""
+    """返回 full / readonly / observer / RBAC role(admin/operator/reviewer/auditor) / None（未认证）。"""
     if not auth_enabled():
         return "full"
     t = str(token or "")
@@ -141,6 +141,20 @@ def resolve_role(token: str | None) -> str | None:
         return "readonly"
     if observer and t and hmac.compare_digest(t, observer):
         return "observer"
+    if t:
+        try:
+            from app.rbac_audit import resolve_principal_token
+
+            prn = resolve_principal_token(t)
+            if prn is not None:
+                role = str(prn.get("role") or "")
+                if role == "admin":
+                    return "full"
+                if role == "auditor":
+                    return "readonly"
+                return role
+        except Exception:
+            pass
     return None
 
 

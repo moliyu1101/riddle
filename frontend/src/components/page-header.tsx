@@ -24,9 +24,9 @@ export function PageHeader({ title, description, actions, tabs, className }: Pag
   const renderedTitle = typeof title === "string" ? t(title) : title;
   const renderedDescription = typeof description === "string" ? t(description) : description;
   return (
-    <div className={cn("shrink-0 space-y-3", className)}>
+    <div className={cn("ops-surface shrink-0 space-y-3 rounded-xl px-4 py-3.5", className)}>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
+        <div className="min-w-0 border-primary/70 border-l-2 pl-3">
           <h1 className="font-semibold text-xl tracking-tight">{renderedTitle}</h1>
           {renderedDescription ? (
             <p className="mt-0.5 max-w-3xl text-muted-foreground text-xs leading-relaxed">{renderedDescription}</p>

@@ -51,8 +51,16 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                   className="shrink-0 rounded-full ring-1 ring-border/60 shadow-xs"
                 />
                 <div className="grid flex-1 text-left leading-tight">
-                  <span className="truncate font-semibold text-base">{APP_CONFIG.name}</span>
-                  <span className="truncate text-[11px] text-muted-foreground">AI 自主漏洞挖掘平台</span>
+                  <span className="flex items-center gap-1.5 truncate font-semibold text-base tracking-tight">
+                    <span>{APP_CONFIG.name}</span>
+                    <span className="inline-flex items-center rounded-md bg-primary/15 px-1.5 py-0.5 font-mono font-medium text-[9px] text-primary ring-1 ring-primary/30">
+                      v3.0
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-1.5 truncate text-[11px] text-muted-foreground">
+                    <span className="ops-pulse-dot text-emerald-500" aria-hidden />
+                    <span>Zero-Trust 自主安全编排</span>
+                  </span>
                 </div>
               </Link>
             </SidebarMenuButton>

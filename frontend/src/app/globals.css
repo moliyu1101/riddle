@@ -4,6 +4,7 @@
 
 /* Theme preset styles: these override CSS variables based on the selected data-theme-preset */
 @import "../styles/presets/brutalist.css";
+@import "../styles/presets/obsidian-ops.css";
 @import "../styles/presets/soft-pop.css";
 @import "../styles/presets/tangerine.css";
 
@@ -89,42 +90,141 @@ These serve as the fallback; there is no separate default.css file. */
   /* fonts */
   --font-sans: var(--font-geist);
   --font-mono: var(--font-geist-mono);
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
+  --background: oklch(0.982 0.005 245);
+  --foreground: oklch(0.155 0.018 250);
+
+  /* Riddle v3 semantic security palette */
+  --sev-critical: oklch(0.58 0.24 22);
+  --sev-high: oklch(0.66 0.19 52);
+  --sev-medium: oklch(0.56 0.16 225);
+  --sev-low: oklch(0.58 0.15 158);
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --background: oklch(0.13 0.014 255);
+  --foreground: oklch(0.96 0.008 245);
+  --card: oklch(0.172 0.016 255);
+  --card-foreground: oklch(0.96 0.008 245);
+  --popover: oklch(0.18 0.018 255);
+  --popover-foreground: oklch(0.96 0.008 245);
+  --primary: oklch(0.7 0.155 232);
+  --primary-foreground: oklch(0.13 0.02 250);
+  --secondary: oklch(0.23 0.02 255);
+  --secondary-foreground: oklch(0.95 0.008 245);
+  --muted: oklch(0.22 0.018 255);
+  --muted-foreground: oklch(0.68 0.018 245);
+  --accent: oklch(0.245 0.032 246);
+  --accent-foreground: oklch(0.965 0.01 235);
+  --destructive: oklch(0.68 0.205 22);
+  --border: oklch(0.95 0.015 245 / 10%);
+  --input: oklch(0.95 0.015 245 / 14%);
+  --ring: oklch(0.7 0.155 232);
+  --chart-1: oklch(0.7 0.155 232);
+  --chart-2: oklch(0.68 0.17 160);
+  --chart-3: oklch(0.72 0.17 58);
+  --chart-4: oklch(0.66 0.21 22);
+  --chart-5: oklch(0.68 0.16 290);
+  --sidebar: oklch(0.145 0.015 255);
+  --sidebar-foreground: oklch(0.93 0.008 245);
+  --sidebar-primary: oklch(0.7 0.155 232);
+  --sidebar-primary-foreground: oklch(0.13 0.02 250);
+  --sidebar-accent: oklch(0.23 0.026 248);
+  --sidebar-accent-foreground: oklch(0.965 0.01 235);
+  --sidebar-border: oklch(0.95 0.015 245 / 8%);
+  --sidebar-ring: oklch(0.7 0.155 232);
+
+  --sev-critical: oklch(0.7 0.21 22);
+  --sev-high: oklch(0.76 0.175 60);
+  --sev-medium: oklch(0.72 0.15 222);
+  --sev-low: oklch(0.72 0.15 158);
+}
+
+/* Riddle v3 Tactical Surfaces & Micro-interactions */
+.ops-hero {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(640px circle at 92% -10%, oklch(0.68 0.16 232 / 14%), transparent 60%),
+    radial-gradient(480px circle at 0% 110%, oklch(0.64 0.17 160 / 10%), transparent 55%),
+    var(--card);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 0 oklch(1 0 0 / 5%) inset, 0 10px 30px oklch(0 0 0 / 12%);
+}
+
+.ops-grid-bg {
+  background-image:
+    linear-gradient(to right, oklch(0.6 0.02 245 / 6%) 1px, transparent 1px),
+    linear-gradient(to bottom, oklch(0.6 0.02 245 / 6%) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.ops-surface {
+  background: color-mix(in oklch, var(--card) 94%, transparent);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border);
+  transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+}
+
+.ops-surface:hover {
+  border-color: color-mix(in oklch, var(--primary) 38%, var(--border));
+  box-shadow: 0 8px 24px oklch(0 0 0 / 10%);
+}
+
+.ops-kpi-value {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+}
+
+.ops-pulse-dot {
+  position: relative;
+  display: inline-flex;
+  height: 0.5rem;
+  width: 0.5rem;
+}
+
+.ops-pulse-dot::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: currentColor;
+  opacity: 0.65;
+  animation: ops-ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+.ops-pulse-dot::after {
+  content: "";
+  position: relative;
+  display: inline-flex;
+  height: 100%;
+  width: 100%;
+  border-radius: 9999px;
+  background: currentColor;
+}
+
+@keyframes ops-ping {
+  75%, 100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in oklch, var(--muted-foreground) 28%, transparent);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklch, var(--muted-foreground) 46%, transparent);
 }
 
 @layer base {

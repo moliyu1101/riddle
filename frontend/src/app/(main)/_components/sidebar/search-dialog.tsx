@@ -84,7 +84,7 @@ export function SearchDialog() {
 
   React.useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      if (e.key === "j" && (e.metaKey || e.ctrlKey)) {
+      if ((e.key === "k" || e.key === "j") && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         setOpen((prev) => !prev);
       }
@@ -134,20 +134,34 @@ export function SearchDialog() {
     <>
       <Button
         onClick={() => handleOpenChange(true)}
-        variant="link"
-        className="px-0! font-normal text-muted-foreground hover:no-underline"
+        variant="outline"
+        size="sm"
+        className="h-8 gap-2 border-border/70 bg-muted/40 px-3 font-normal text-muted-foreground shadow-none hover:border-primary/40 hover:bg-accent/60 hover:text-foreground"
       >
-        <Search data-icon="inline-start" />
-        快速跳转
-        <kbd className="inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-medium text-[10px]">
-          <span className="text-xs">⌘</span>J
+        <Search className="size-3.5" />
+        <span className="hidden sm:inline">命令面板 / 快速跳转</span>
+        <kbd className="inline-flex h-5 select-none items-center gap-0.5 rounded border border-border/80 bg-background/80 px-1.5 font-mono font-medium text-[10px]">
+          <span>⌘</span>K
         </kbd>
       </Button>
       <CommandDialog open={open} onOpenChange={handleOpenChange}>
         <Command>
-          <CommandInput placeholder="搜索知蠹模块：任务、漏洞复审、硬骨头、融合护栏…" value={query} onValueChange={setQuery} />
+          <CommandInput placeholder="搜索模块或快捷指令：假设树、工作流、验证台、审批、任务…" value={query} onValueChange={setQuery} />
           <CommandList>
-            <CommandEmpty>未找到匹配的菜单项</CommandEmpty>
+            <CommandEmpty>未找到匹配的模块或指令</CommandEmpty>
+            {!query && (
+              <CommandGroup heading="快捷操作">
+                <CommandItem onSelect={() => { handleOpenChange(false); router.push("/function/workflows"); }}>
+                  打开 v3 假设树与验证作战台
+                </CommandItem>
+                <CommandItem onSelect={() => { handleOpenChange(false); router.push("/function/tasks"); }}>
+                  新建 / 管理挖掘任务
+                </CommandItem>
+                <CommandItem onSelect={() => { handleOpenChange(false); router.push("/system/intercept"); }}>
+                  查看护栏待审批队列
+                </CommandItem>
+              </CommandGroup>
+            )}
             {query ? renderGroups(searchItems) : renderGroups(recommendations)}
           </CommandList>
         </Command>

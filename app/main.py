@@ -35,6 +35,7 @@ from app.agent_runtime import (
     WORKER_MAX_CONCURRENCY,
 )
 from app.api import assets, backup, chat, console_compat, findings, fusion, intel, notify, p1_surfaces, p2_infra, p3_governance, p4_advanced, runtime_logs, sessions_lineage, settings, skill_agent_hub, stream, tasks, update, vulns
+from app.api.v1 import router as v1_router
 from app.backup import run_periodic_backup
 from app.config import worker_config
 from app.db.session import init_db
@@ -286,6 +287,8 @@ async def security_middleware(request: Request, call_next):
         response.headers.setdefault(key, value)
     for key, value in waf_headers(waf_decision).items():
         response.headers.setdefault(key, value)
+    if request.url.path.startswith("/api/console/"):
+        response.headers.setdefault("X-Riddle-API-Notice", "Legacy compat endpoint; prefer /api/v1/* for new integrations")
     return response
 
 app.include_router(tasks.router)
@@ -307,6 +310,7 @@ app.include_router(p4_advanced.router)
 app.include_router(console_compat.router)
 app.include_router(skill_agent_hub.router)
 app.include_router(sessions_lineage.router)
+app.include_router(v1_router)
 
 
 @app.get("/health")

@@ -379,6 +379,9 @@ export default function TasksPage() {
               <RefreshCw className="mr-1.5 size-3.5" />
               刷新
             </Button>
+            <Button variant="secondary" size="sm" asChild>
+              <Link href="/function/workflows">v3 假设树与验证台</Link>
+            </Button>
             <Button
               variant="outline"
               size="sm"
