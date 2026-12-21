@@ -1,7 +1,5 @@
 "use client";
 
-import { HubTabs } from "@/components/hub-tabs";
-
 import * as React from "react";
 import Link from "next/link";
 import {
@@ -17,13 +15,11 @@ import "@xyflow/react/dist/style.css";
 import {
   Activity,
   Bot,
-  Bug,
   CheckCircle2,
   Cpu,
   ExternalLink,
   GitBranch,
   KeyRound,
-  Lock,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -32,19 +28,17 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { EmptyCanvas, SplitPane, WorkspacePage } from "@/components/riddle-ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   v3Api,
   type AutonomyFinding,
   type AutonomyIntent,
   type AutonomyOverviewResponse,
-  type V3AuditEvent,
-  type V3Principal,
 } from "@/lib/v3-api";
 
 type SelectedGraphItem =
@@ -62,7 +56,7 @@ const INTENT_STYLE: Record<string, { bg: string; border: string; label: string }
   stopped: { bg: "rgba(100, 116, 139, 0.10)", border: "#475569", label: "已停止" },
 };
 
-function buildRealExecutionGraph(overview: AutonomyOverviewResponse | null): {
+function buildGraph(overview: AutonomyOverviewResponse | null): {
   nodes: Node[];
   edges: Edge[];
   lookup: Map<string, SelectedGraphItem>;
@@ -70,24 +64,22 @@ function buildRealExecutionGraph(overview: AutonomyOverviewResponse | null): {
   const nodes: Node[] = [];
   const edges: Edge[] = [];
   const lookup = new Map<string, SelectedGraphItem>();
-  if (!overview || !overview.selected_task) {
-    return { nodes, edges, lookup };
-  }
+  if (!overview?.selected_task) return { nodes, edges, lookup };
 
   const task = overview.selected_task;
   const taskNodeId = `task:${task.id}`;
   nodes.push({
     id: taskNodeId,
     position: { x: 40, y: 20 },
-    data: { label: `${task.name} · ${task.track_mode}` },
+    data: { label: task.name },
     style: {
-      background: "rgba(56, 189, 248, 0.18)",
+      background: "rgba(56, 189, 248, 0.16)",
       border: "1.5px solid #38bdf8",
       borderRadius: 12,
       padding: 10,
       fontSize: 12,
       fontWeight: 600,
-      width: 260,
+      width: 240,
       color: "var(--foreground)",
     },
   });
@@ -100,15 +92,15 @@ function buildRealExecutionGraph(overview: AutonomyOverviewResponse | null): {
     lookup.set(nid, { kind: "host", host: t.host || t.url, url: t.url, status: t.status });
     nodes.push({
       id: nid,
-      position: { x: 40 + idx * 260, y: 125 },
+      position: { x: 40 + idx * 250, y: 120 },
       data: { label: `${t.host || t.url}\n[${t.status}]` },
       style: {
-        background: "rgba(148, 163, 184, 0.12)",
-        border: "1px solid rgba(148, 163, 184, 0.55)",
+        background: "rgba(148, 163, 184, 0.10)",
+        border: "1px solid rgba(148, 163, 184, 0.5)",
         borderRadius: 10,
         padding: 8,
         fontSize: 11,
-        width: 220,
+        width: 215,
         color: "var(--foreground)",
         whiteSpace: "pre-line",
       },
@@ -117,7 +109,7 @@ function buildRealExecutionGraph(overview: AutonomyOverviewResponse | null): {
       id: `e-task-${nid}`,
       source: taskNodeId,
       target: nid,
-      style: { stroke: "rgba(148, 163, 184, 0.5)" },
+      style: { stroke: "rgba(148, 163, 184, 0.45)" },
     });
   });
 
@@ -127,7 +119,7 @@ function buildRealExecutionGraph(overview: AutonomyOverviewResponse | null): {
     lookup.set(nid, { kind: "intent", data: it });
     nodes.push({
       id: nid,
-      position: { x: 20 + (idx % 6) * 245, y: 255 + Math.floor(idx / 6) * 115 },
+      position: { x: 20 + (idx % 6) * 240, y: 245 + Math.floor(idx / 6) * 105 },
       data: { label: `[${it.dimension_label}] ${it.title.slice(0, 26)}` },
       style: {
         background: st.bg,
@@ -135,7 +127,7 @@ function buildRealExecutionGraph(overview: AutonomyOverviewResponse | null): {
         borderRadius: 10,
         padding: 8,
         fontSize: 11,
-        width: 225,
+        width: 220,
         color: "var(--foreground)",
       },
     });
@@ -156,7 +148,7 @@ function buildRealExecutionGraph(overview: AutonomyOverviewResponse | null): {
     lookup.set(nid, { kind: "finding", data: f });
     nodes.push({
       id: nid,
-      position: { x: 40 + (idx % 5) * 260, y: 520 + Math.floor(idx / 5) * 100 },
+      position: { x: 40 + (idx % 5) * 255, y: 500 + Math.floor(idx / 5) * 95 },
       data: { label: `【${f.severity || "发现"}】${f.title.slice(0, 24)}` },
       style: {
         background: "rgba(248, 113, 113, 0.16)",
@@ -164,7 +156,7 @@ function buildRealExecutionGraph(overview: AutonomyOverviewResponse | null): {
         borderRadius: 10,
         padding: 8,
         fontSize: 11,
-        width: 235,
+        width: 230,
         color: "var(--foreground)",
       },
     });
@@ -183,32 +175,23 @@ function buildRealExecutionGraph(overview: AutonomyOverviewResponse | null): {
 }
 
 export default function WorkflowsPage() {
-  const [selectedTaskId, setSelectedTaskId] = React.useState<string>("");
+  const [selectedTaskId, setSelectedTaskId] = React.useState("");
   const [overview, setOverview] = React.useState<AutonomyOverviewResponse | null>(null);
   const [selectedItem, setSelectedItem] = React.useState<SelectedGraphItem | null>(null);
-  const [auditEvents, setAuditEvents] = React.useState<V3AuditEvent[]>([]);
-  const [principals, setPrincipals] = React.useState<V3Principal[]>([]);
-  const [newPrincipalName, setNewPrincipalName] = React.useState("");
-  const [newPrincipalRole, setNewPrincipalRole] = React.useState("reviewer");
+  const [inspectorTab, setInspectorTab] = React.useState("node");
   const [loading, setLoading] = React.useState(false);
 
   const loadAll = React.useCallback(async (tid?: string) => {
     setLoading(true);
     try {
       const targetTid = tid !== undefined ? tid : selectedTaskId;
-      const [ovRes, evRes, pRes] = await Promise.allSettled([
-        v3Api.getAutonomyOverview(targetTid || undefined),
-        v3Api.listAuditEvents(40),
-        v3Api.listPrincipals(),
-      ]);
-      if (ovRes.status === "fulfilled") {
-        setOverview(ovRes.value);
-        if (!selectedTaskId && ovRes.value.selected_task?.id) {
-          setSelectedTaskId(ovRes.value.selected_task.id);
-        }
+      const ov = await v3Api.getAutonomyOverview(targetTid || undefined);
+      setOverview(ov);
+      if (!selectedTaskId && ov.selected_task?.id) {
+        setSelectedTaskId(ov.selected_task.id);
       }
-      if (evRes.status === "fulfilled") setAuditEvents(evRes.value.items);
-      if (pRes.status === "fulfilled") setPrincipals(pRes.value.items);
+    } catch {
+      // ignore transient poll failure
     } finally {
       setLoading(false);
     }
@@ -220,7 +203,7 @@ export default function WorkflowsPage() {
     return () => clearInterval(timer);
   }, [loadAll]);
 
-  const { nodes, edges, lookup } = React.useMemo(() => buildRealExecutionGraph(overview), [overview]);
+  const { nodes, edges, lookup } = React.useMemo(() => buildGraph(overview), [overview]);
 
   const handleDecision = async (
     source: "intercept" | "internal_recon",
@@ -232,24 +215,12 @@ export default function WorkflowsPage() {
         source,
         item_id: itemId,
         decision,
-        note: decision === "approve" ? "管理员在自主编排台批准" : "管理员在自主编排台拒绝",
+        note: decision === "approve" ? "管理员在蜂群图谱批准" : "管理员在蜂群图谱拒绝",
       });
-      toast.success(decision === "approve" ? "已批准，智能体将自动继续执行" : "已拒绝该高危动作");
+      toast.success(decision === "approve" ? "已批准执行" : "已拒绝拦截");
       await loadAll();
     } catch (e) {
       toast.error(`审批失败：${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
-
-  const handleAddPrincipal = async () => {
-    if (!newPrincipalName.trim()) return;
-    try {
-      const prn = await v3Api.createPrincipal(newPrincipalName.trim(), newPrincipalRole);
-      toast.success(`已签发主体 ${prn.name}（令牌仅展示一次）：${prn.token.slice(0, 14)}…`);
-      setNewPrincipalName("");
-      await loadAll();
-    } catch (e) {
-      toast.error(`签发失败：${e instanceof Error ? e.message : String(e)}`);
     }
   };
 
@@ -258,411 +229,292 @@ export default function WorkflowsPage() {
   const pendingTotal = overview?.pending_approvals?.total ?? 0;
 
   return (
-    <div className="flex flex-1 flex-col gap-5">
-      <HubTabs group="tasks" />
-      {/* Real Autonomous Operations Hero */}
-      <section className="ops-hero rounded-2xl p-5 md:p-6">
-        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
-              <Badge variant="outline" className="border-primary/40 bg-primary/10 font-mono text-[10px] text-primary">
-                RIDDLE 1.0
-              </Badge>
-              <span className="flex items-center gap-1.5 text-emerald-500 text-xs">
-                <span className="ops-pulse-dot" aria-hidden />
-                {task?.status === "running" ? "蜂群运行中（每 6s 自动同步）" : "仅配置目标与边界，其余全自动推进"}
-              </span>
-            </div>
-            <h1 className="font-semibold text-2xl tracking-tight">全局决策与蜂群图谱</h1>
-            <p className="max-w-2xl text-muted-foreground text-sm">
-              直连真实运行态：展示工蜂裂变、探索意图、可修订证据事实与待处理边界审批。
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={selectedTaskId}
-              onChange={(e) => {
-                setSelectedTaskId(e.target.value);
-                setSelectedItem(null);
-                void loadAll(e.target.value);
-              }}
-              className="h-9 min-w-52 rounded-md border border-input bg-background/90 px-3 text-xs"
-            >
+    <WorkspacePage
+      fullBleed
+      title="蜂群图谱"
+      status={
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <Badge variant="outline" className="gap-1 font-mono text-[10px]">
+            <Bot className="size-3 text-primary" />
+            {overview?.live_workers.length ?? 0} 并发
+          </Badge>
+          <Badge variant="outline" className="gap-1 font-mono text-[10px]">
+            <GitBranch className="size-3 text-sky-500" />
+            意图 {overview?.intents.length ?? 0} · {covPct}%
+          </Badge>
+          {pendingTotal > 0 ? (
+            <Badge className="gap-1 bg-amber-500/15 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300 text-[10px]">
+              <ShieldAlert className="size-3" /> 待审批 {pendingTotal}
+            </Badge>
+          ) : null}
+        </div>
+      }
+      actions={
+        <>
+          <Select
+            value={selectedTaskId || "__empty__"}
+            onValueChange={(v) => {
+              if (v === "__empty__") return;
+              setSelectedTaskId(v);
+              setSelectedItem(null);
+              void loadAll(v);
+            }}
+          >
+            <SelectTrigger className="h-8 w-[220px] bg-background text-xs">
+              <SelectValue placeholder="选择任务…" />
+            </SelectTrigger>
+            <SelectContent>
               {(overview?.tasks ?? []).length === 0 ? (
-                <option value="">暂无真实任务（请先在任务页创建）</option>
+                <SelectItem value="__empty__">暂无运行任务</SelectItem>
               ) : (
                 (overview?.tasks ?? []).map((t) => (
-                  <option key={t.id} value={t.id}>
+                  <SelectItem key={t.id} value={t.id}>
                     [{t.status}] {t.name}
-                  </option>
+                  </SelectItem>
                 ))
               )}
-            </select>
-            <Button variant="outline" size="sm" onClick={() => void loadAll()} disabled={loading}>
-              <RefreshCw className={`mr-1.5 size-3.5 ${loading ? "animate-spin" : ""}`} />
-              同步
-            </Button>
-            <Button size="sm" asChild>
-              <Link href="/function/tasks">
-                <Target className="mr-1.5 size-3.5" />
-                任务配置
+            </SelectContent>
+          </Select>
+          <Button variant="outline" size="sm" className="h-8" onClick={() => void loadAll()} disabled={loading}>
+            <RefreshCw className={`mr-1.5 size-3.5 ${loading ? "animate-spin" : ""}`} />
+            同步
+          </Button>
+          {task ? (
+            <Button size="sm" variant="secondary" className="h-8" asChild>
+              <Link href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}>
+                任务控制室 <ExternalLink className="ml-1 size-3" />
               </Link>
             </Button>
-          </div>
-        </div>
+          ) : null}
+        </>
+      }
+    >
+      <SplitPane
+        className="rounded-none border-0 lg:grid-cols-[minmax(0,1fr)_360px]"
+        leftClassName="border-b lg:border-r lg:border-b-0 border-border/70 bg-muted/10"
+        rightClassName="bg-card"
+        left={
+          !task ? (
+            <div className="flex flex-1 items-center justify-center p-8">
+              <EmptyCanvas
+                icon={Target}
+                title="暂无可展示的蜂群拓扑"
+                description="在「任务」中创建并启动评估任务后，节点、探索意图与实证漏洞将在此实时生长。"
+                action={
+                  <Button size="sm" asChild>
+                    <Link href="/function/tasks">前往任务工作台</Link>
+                  </Button>
+                }
+              />
+            </div>
+          ) : (
+            <div className="relative h-full min-h-[460px] flex-1">
+              <ReactFlowProvider>
+                <ReactFlow
+                  nodes={nodes}
+                  edges={edges}
+                  fitView
+                  onNodeClick={(_, n) => {
+                    setSelectedItem(lookup.get(n.id) ?? null);
+                    setInspectorTab("node");
+                  }}
+                >
+                  <Background gap={22} size={1} />
+                  <Controls />
+                  <MiniMap pannable zoomable />
+                </ReactFlow>
+              </ReactFlowProvider>
+            </div>
+          )
+        }
+        right={
+          <Tabs value={inspectorTab} onValueChange={setInspectorTab} className="flex h-full min-h-0 flex-col">
+            <TabsList className="h-10 w-full shrink-0 justify-start gap-1 rounded-none border-b border-border/70 bg-muted/20 px-3">
+              <TabsTrigger value="node" className="h-7 px-2.5 text-xs">
+                节点详情
+              </TabsTrigger>
+              <TabsTrigger value="coverage" className="h-7 px-2.5 text-xs">
+                覆盖矩阵
+              </TabsTrigger>
+              <TabsTrigger value="approvals" className="h-7 gap-1 px-2.5 text-xs">
+                边界审批
+                {pendingTotal > 0 ? (
+                  <span className="rounded-full bg-amber-500 px-1.5 py-0 text-[10px] text-white">{pendingTotal}</span>
+                ) : null}
+              </TabsTrigger>
+              <TabsTrigger value="runtime" className="h-7 px-2.5 text-xs">
+                底座
+              </TabsTrigger>
+            </TabsList>
 
-        {/* Live Telemetry Strip */}
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="ops-surface rounded-xl p-3.5">
-            <div className="flex items-center justify-between text-muted-foreground text-xs">
-              <span>在跑 Worker</span>
-              <Bot className="size-3.5 text-primary" />
-            </div>
-            <div className="ops-kpi-value mt-1.5 font-semibold text-lg">
-              {overview?.live_workers.length ?? 0} 并发
-            </div>
-          </div>
-          <div className="ops-surface rounded-xl p-3.5">
-            <div className="flex items-center justify-between text-muted-foreground text-xs">
-              <span>真实探索意图 / 覆盖度</span>
-              <GitBranch className="size-3.5 text-sky-400" />
-            </div>
-            <div className="ops-kpi-value mt-1.5 font-semibold text-lg">
-              {overview?.intents.length ?? 0} 条 · {covPct}%
-            </div>
-          </div>
-          <div className="ops-surface rounded-xl p-3.5">
-            <div className="flex items-center justify-between text-muted-foreground text-xs">
-              <span>实证发现</span>
-              <Bug className="size-3.5 text-rose-400" />
-            </div>
-            <div className="ops-kpi-value mt-1.5 font-semibold text-lg">
-              {overview?.findings.length ?? 0} 项
-            </div>
-          </div>
-          <div className="ops-surface rounded-xl p-3.5">
-            <div className="flex items-center justify-between text-muted-foreground text-xs">
-              <span>待人工高危审批</span>
-              <ShieldAlert className={`size-3.5 ${pendingTotal > 0 ? "text-amber-400" : "text-emerald-500"}`} />
-            </div>
-            <div className="ops-kpi-value mt-1.5 font-semibold text-lg">
-              {pendingTotal} 项
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <Tabs defaultValue="graph" className="w-full">
-        <TabsList className="grid w-full grid-cols-3 md:w-auto">
-          <TabsTrigger value="graph">
-            <GitBranch className="mr-1.5 size-3.5" />
-            实时决策与探索图谱
-          </TabsTrigger>
-          <TabsTrigger value="approvals">
-            <Activity className="mr-1.5 size-3.5" />
-            自治执行与审批 ({pendingTotal})
-          </TabsTrigger>
-          <TabsTrigger value="governance">
-            <Lock className="mr-1.5 size-3.5" />
-            底座与安全治理
-          </TabsTrigger>
-        </TabsList>
-
-        {/* Tab 1: Real Execution Graph */}
-        <TabsContent value="graph" className="mt-4 space-y-4">
-          {overview && overview.coverage_matrix.dimensions.length > 0 && (
-            <Card className="ops-surface">
-              <CardHeader className="pb-2">
-                <div className="flex items-center justify-between">
-                  <CardTitle className="text-sm">9 维安全覆盖矩阵（智能体自动推进）</CardTitle>
-                  <span className="font-mono text-muted-foreground text-xs">
-                    {overview.coverage_matrix.covered_count} / {overview.coverage_matrix.total_dimensions} ({covPct}%)
-                  </span>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <Progress value={covPct} className="h-1.5" />
-                <div className="grid grid-cols-3 gap-2 md:grid-cols-9">
-                  {overview.coverage_matrix.dimensions.map((d) => (
-                    <div key={d.dimension} className="rounded-lg border border-border/70 bg-muted/30 p-2 text-[11px]">
-                      <div className="truncate font-medium">{d.label}</div>
-                      <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
-                        {d.state} · {d.findings_count} 洞
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-            <Card className="ops-surface overflow-hidden">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">真实资产 → 探索意图 → 攻击链与发现图谱</CardTitle>
-                <CardDescription>全部节点直接来自数据库真实任务记录，随 Planner 与 Worker 自动实时生长。</CardDescription>
-              </CardHeader>
-              <CardContent className="p-0">
-                <div className="ops-grid-bg h-[480px] w-full border-t border-border">
-                  {!task ? (
-                    <div className="flex h-full flex-col items-center justify-center gap-3 text-muted-foreground text-sm">
-                      <Target className="size-8 text-primary/60" />
-                      <span>尚未创建任何真实任务。请在「任务配置」中填入目标并启动，智能体将自动规划执行。</span>
-                      <Button size="sm" asChild>
-                        <Link href="/function/tasks">前往配置任务</Link>
-                      </Button>
-                    </div>
-                  ) : (
-                    <ReactFlowProvider>
-                      <ReactFlow
-                        nodes={nodes}
-                        edges={edges}
-                        fitView
-                        onNodeClick={(_, n) => {
-                          setSelectedItem(lookup.get(n.id) ?? null);
-                        }}
-                      >
-                        <Background gap={22} size={1} />
-                        <Controls />
-                        <MiniMap pannable zoomable />
-                      </ReactFlow>
-                    </ReactFlowProvider>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="ops-surface">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">节点实时详情</CardTitle>
-                <CardDescription>点击图谱节点查看真实推理与事实</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3 text-xs">
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 text-xs">
+              <TabsContent value="node" className="mt-0 space-y-3">
                 {!selectedItem ? (
-                  <p className="text-muted-foreground">选择左侧任意目标、探索意图或漏洞节点以检视详情。</p>
+                  <div className="py-10 text-center text-muted-foreground">
+                    点击左侧图谱中的目标、探索意图或漏洞节点查看实时证据与推理。
+                  </div>
                 ) : selectedItem.kind === "intent" ? (
-                  <>
-                    <div className="flex items-center justify-between">
-                      <Badge variant="outline" className="font-mono text-[10px]">{selectedItem.data.dimension_label}</Badge>
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="outline" className="font-mono text-[10px]">
+                        {selectedItem.data.dimension_label}
+                      </Badge>
                       <Badge>{INTENT_STYLE[selectedItem.data.state]?.label ?? selectedItem.data.state}</Badge>
                     </div>
-                    <p className="font-medium text-sm leading-snug">{selectedItem.data.title}</p>
-                    <div>
-                      <div className="font-medium text-foreground">智能体假设</div>
-                      <p className="text-muted-foreground">{selectedItem.data.hypothesis || "—"}</p>
+                    <h3 className="font-semibold text-sm leading-snug">{selectedItem.data.title}</h3>
+                    <div className="space-y-1 rounded-lg border bg-muted/20 p-3">
+                      <div className="font-medium text-foreground">探索假设</div>
+                      <p className="text-muted-foreground leading-relaxed">{selectedItem.data.hypothesis || "—"}</p>
                     </div>
-                    <div>
+                    <div className="space-y-1 rounded-lg border bg-muted/20 p-3">
                       <div className="font-medium text-foreground">执行指令</div>
-                      <p className="text-muted-foreground">{selectedItem.data.directive || "—"}</p>
+                      <p className="text-muted-foreground leading-relaxed">{selectedItem.data.directive || "—"}</p>
                     </div>
-                    {selectedItem.data.facts.length > 0 && (
-                      <div>
-                        <div className="font-medium text-emerald-500">已沉淀事实</div>
-                        <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
+                    {selectedItem.data.facts.length > 0 ? (
+                      <div className="space-y-1 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3">
+                        <div className="font-medium text-emerald-600 dark:text-emerald-400">已沉淀事实</div>
+                        <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
                           {selectedItem.data.facts.map((fx, i) => (
                             <li key={i}>{fx}</li>
                           ))}
                         </ul>
                       </div>
-                    )}
-                    {selectedItem.data.reflection && (
-                      <div>
-                        <div className="font-medium text-amber-500">终态反思</div>
+                    ) : null}
+                    {selectedItem.data.reflection ? (
+                      <div className="space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+                        <div className="font-medium text-amber-600 dark:text-amber-400">终态反思</div>
                         <p className="text-muted-foreground">{selectedItem.data.reflection}</p>
                       </div>
-                    )}
-                  </>
+                    ) : null}
+                  </div>
                 ) : selectedItem.kind === "finding" ? (
-                  <>
-                    <div className="flex items-center justify-between">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
                       <Badge variant="destructive">{selectedItem.data.severity || "发现"}</Badge>
                       <Badge variant="outline">{selectedItem.data.status}</Badge>
                     </div>
-                    <p className="font-medium text-sm">{selectedItem.data.title}</p>
-                    <p className="break-all font-mono text-muted-foreground">{selectedItem.data.target_url}</p>
+                    <h3 className="font-semibold text-sm">{selectedItem.data.title}</h3>
+                    <div className="break-all rounded-lg border bg-muted/20 p-2.5 font-mono text-[11px] text-muted-foreground">
+                      {selectedItem.data.target_url}
+                    </div>
                     <Button size="sm" variant="outline" className="w-full" asChild>
-                      <Link href={`/function/findings`}>
-                        前往复审与报告 <ExternalLink className="ml-1 size-3" />
+                      <Link href={`/function/findings/detail?id=${encodeURIComponent(selectedItem.data.id)}`}>
+                        查看取证详情 <ExternalLink className="ml-1 size-3" />
                       </Link>
                     </Button>
-                  </>
+                  </div>
                 ) : (
-                  <>
+                  <div className="space-y-2.5">
                     <Badge variant="outline">{selectedItem.status}</Badge>
-                    <p className="break-all font-medium font-mono text-sm">{selectedItem.host}</p>
-                    <p className="break-all text-muted-foreground">{selectedItem.url}</p>
-                  </>
+                    <div className="break-all font-mono font-semibold text-sm">{selectedItem.host}</div>
+                    <div className="break-all text-muted-foreground">{selectedItem.url}</div>
+                  </div>
                 )}
-              </CardContent>
-            </Card>
-          </div>
-        </TabsContent>
+              </TabsContent>
 
-        {/* Tab 2: Live Workers & Real High-Risk Approvals */}
-        <TabsContent value="approvals" className="mt-4 grid gap-4 lg:grid-cols-2">
-          <Card className="ops-surface">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">在跑智能体实时动态</CardTitle>
-              <CardDescription>无需人工介入，自动完成工具选择、发包、复盘与攻击链跟进。</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {(overview?.live_workers ?? []).length === 0 ? (
-                <p className="text-muted-foreground text-xs">当前任务暂无活跃 Worker（任务运行中会实时推送动作）。</p>
-              ) : (
-                (overview?.live_workers ?? []).map((w, i) => (
-                  <div key={i} className="rounded-lg border border-border/70 bg-muted/30 p-3 text-xs">
-                    <div className="flex items-center justify-between font-mono">
-                      <span className="font-semibold text-primary">{String(w.host ?? w.target_id ?? "worker")}</span>
-                      <span className="text-muted-foreground">R{String(w.round ?? 0)}</span>
+              <TabsContent value="coverage" className="mt-0 space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium">9 维覆盖率</span>
+                    <span className="font-mono text-muted-foreground">
+                      {overview?.coverage_matrix?.covered_count ?? 0} / {overview?.coverage_matrix?.total_dimensions ?? 9} ({covPct}%)
+                    </span>
+                  </div>
+                  <Progress value={covPct} className="h-1.5" />
+                </div>
+                <div className="grid grid-cols-1 gap-1.5">
+                  {(overview?.coverage_matrix?.dimensions ?? []).map((d) => (
+                    <div
+                      key={d.dimension}
+                      className="flex items-center justify-between rounded-lg border border-border/75 bg-muted/15 px-3 py-2"
+                    >
+                      <span className="font-medium">{d.label}</span>
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        {d.state} · {d.findings_count} 洞
+                      </span>
                     </div>
-                    <div className="mt-1 truncate text-muted-foreground">{String(w.action ?? "执行中…")}</div>
-                  </div>
-                ))
-              )}
-              <div className="mt-3 rounded-lg border border-border/60 bg-muted/20 p-3 font-mono text-[11px] text-muted-foreground">
-                Autopilot 阶段：{String((overview?.autopilot?.controller as Record<string, unknown> | undefined)?.phase ?? "idle")} ·
-                停滞看门狗：{String((overview?.autopilot?.watchdog as Record<string, unknown> | undefined)?.action ?? "healthy")}
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="ops-surface">
-            <CardHeader className="pb-3">
-              <CardTitle className="flex items-center gap-1.5 text-base">
-                <ShieldAlert className="size-4 text-amber-400" />
-                真实高危审批队列（唯一需要人工拍板的节点）
-              </CardTitle>
-              <CardDescription>来自护栏 `ask` 层与内网侦察审批；批准后智能体自动续跑。</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {(overview?.pending_approvals?.intercept ?? []).map((item) => (
-                <div key={item.id} className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-xs">
-                  <div className="font-mono font-semibold">{item.command || item.rule || item.id}</div>
-                  <div className="text-muted-foreground">{item.reason}</div>
-                  <div className="flex gap-2">
-                    <Button size="sm" className="h-7 px-2.5 text-xs" onClick={() => void handleDecision("intercept", item.id, "approve")}>
-                      <CheckCircle2 className="mr-1 size-3" />批准执行
-                    </Button>
-                    <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => void handleDecision("intercept", item.id, "deny")}>
-                      <XCircle className="mr-1 size-3" />拒绝拦截
-                    </Button>
-                  </div>
-                </div>
-              ))}
-              {(overview?.pending_approvals?.internal_recon ?? []).map((item) => (
-                <div key={item.id} className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-xs">
-                  <div className="font-mono font-semibold">内网侦察审批 · {item.host || item.id}</div>
-                  <div className="flex gap-2">
-                    <Button size="sm" className="h-7 px-2.5 text-xs" onClick={() => void handleDecision("internal_recon", item.id, "approve")}>
-                      <CheckCircle2 className="mr-1 size-3" />批准
-                    </Button>
-                    <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => void handleDecision("internal_recon", item.id, "deny")}>
-                      <XCircle className="mr-1 size-3" />拒绝
-                    </Button>
-                  </div>
-                </div>
-              ))}
-              {pendingTotal === 0 && (
-                <p className="text-muted-foreground text-xs">当前无待人工审批项，智能体全自主运行不受阻塞。</p>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        {/* Tab 3: Runtime Plane & Essential Governance */}
-        <TabsContent value="governance" className="mt-4 grid gap-4 lg:grid-cols-2">
-          <Card className="ops-surface">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">隔离运行底座与原子原语</CardTitle>
-              <CardDescription>以下 v3 能力已自动暴露给所有真实 Worker，由 LLM 自主选择调用。</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-2">
-                <div className="rounded-lg border border-border/70 bg-muted/30 p-2.5">
-                  <div className="flex items-center gap-1.5 text-muted-foreground"><Cpu className="size-3.5 text-primary" /> 沙盒模式</div>
-                  <div className="mt-1 font-mono font-semibold">
-                    {overview?.runtime.sandbox.active_backend === "container" ? "OCI Container" : "Hardened Local"}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-border/70 bg-muted/30 p-2.5">
-                  <div className="flex items-center gap-1.5 text-muted-foreground"><KeyRound className="size-3.5 text-emerald-500" /> 凭据代注</div>
-                  <div className="mt-1 font-mono font-semibold">
-                    {overview?.runtime.identity_broker.zero_secret_mode ? "Identity Broker 在线" : "未启用"}
-                  </div>
-                </div>
-              </div>
-              <div>
-                <div className="mb-1.5 flex items-center gap-1.5 font-medium text-foreground">
-                  <ShieldCheck className="size-3.5 text-emerald-500" /> 已自动挂载给 Worker 的 v3 工具
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {(overview?.runtime.autonomous_tools ?? []).map((tool) => (
-                    <Badge key={tool} variant="outline" className="font-mono text-[10px]">
-                      {tool}
-                    </Badge>
                   ))}
                 </div>
-              </div>
-            </CardContent>
-          </Card>
+              </TabsContent>
 
-          <Card className="ops-surface">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">多主体 RBAC 令牌配置（必要治理）</CardTitle>
-              <CardDescription>仅签发最小权限访问身份，明文令牌仅显示一次。</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="flex gap-2">
-                <Input placeholder="主体名称（如 sec-reviewer）" value={newPrincipalName} onChange={(e) => setNewPrincipalName(e.target.value)} className="h-9 text-xs" />
-                <select
-                  value={newPrincipalRole}
-                  onChange={(e) => setNewPrincipalRole(e.target.value)}
-                  className="h-9 rounded-md border border-input bg-background px-2 text-xs"
-                >
-                  <option value="admin">admin</option>
-                  <option value="operator">operator</option>
-                  <option value="reviewer">reviewer</option>
-                  <option value="auditor">auditor</option>
-                </select>
-                <Button size="sm" onClick={() => void handleAddPrincipal()}>签发</Button>
-              </div>
-              <div className="space-y-1.5">
-                {principals.map((p) => (
-                  <div key={p.id} className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-xs">
-                    <div>
-                      <span className="font-medium">{p.name}</span>{" "}
-                      <Badge variant="outline" className="ml-1 font-mono text-[10px]">{p.role}</Badge>
+              <TabsContent value="approvals" className="mt-0 space-y-2.5">
+                {(overview?.pending_approvals?.intercept ?? []).map((item) => (
+                  <div key={item.id} className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3">
+                    <div className="break-all font-mono font-semibold">{item.command || item.rule || item.id}</div>
+                    <div className="text-muted-foreground">{item.reason}</div>
+                    <div className="flex gap-2">
+                      <Button size="sm" className="h-7 px-2.5 text-xs" onClick={() => void handleDecision("intercept", item.id, "approve")}>
+                        <CheckCircle2 className="mr-1 size-3" /> 批准
+                      </Button>
+                      <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => void handleDecision("intercept", item.id, "deny")}>
+                        <XCircle className="mr-1 size-3" /> 拒绝
+                      </Button>
                     </div>
-                    <Badge variant={p.enabled ? "default" : "secondary"}>{p.enabled ? "启用" : "已吊销"}</Badge>
                   </div>
                 ))}
-                {principals.length === 0 && <p className="text-muted-foreground text-xs">暂无独立 RBAC 主体。</p>}
-              </div>
-            </CardContent>
-          </Card>
+                {(overview?.pending_approvals?.internal_recon ?? []).map((item) => (
+                  <div key={item.id} className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3">
+                    <div className="font-mono font-semibold">内网侦察 · {item.host || item.id}</div>
+                    <div className="flex gap-2">
+                      <Button size="sm" className="h-7 px-2.5 text-xs" onClick={() => void handleDecision("internal_recon", item.id, "approve")}>
+                        <CheckCircle2 className="mr-1 size-3" /> 批准
+                      </Button>
+                      <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => void handleDecision("internal_recon", item.id, "deny")}>
+                        <XCircle className="mr-1 size-3" /> 拒绝
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+                {pendingTotal === 0 ? (
+                  <div className="py-10 text-center text-muted-foreground">当前无待人工拍板项，蜂群自主运行中。</div>
+                ) : null}
+              </TabsContent>
 
-          <Card className="ops-surface lg:col-span-2">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">不可篡改操作审计日志</CardTitle>
-              <CardDescription>记录真实审批决策、RBAC 变更与系统关键操作。</CardDescription>
-            </CardHeader>
-            <CardContent className="max-h-60 space-y-1.5 overflow-auto">
-              {auditEvents.map((ev) => (
-                <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/30 px-3 py-2 font-mono text-[11px]">
-                  <span>
-                    <span className="font-semibold text-primary">{ev.action}</span>
-                    <span className="ml-2 text-muted-foreground">{ev.resource_type}#{ev.resource_id}</span>
-                  </span>
-                  <span className="text-muted-foreground">
-                    {ev.actor} · {ev.created_at.slice(0, 19).replace("T", " ")}
-                  </span>
+              <TabsContent value="runtime" className="mt-0 space-y-3">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-lg border bg-muted/20 p-3">
+                    <div className="flex items-center gap-1.5 text-muted-foreground">
+                      <Cpu className="size-3.5 text-primary" /> 沙盒
+                    </div>
+                    <div className="mt-1 font-mono font-semibold">
+                      {overview?.runtime.sandbox.active_backend === "container" ? "OCI Container" : "Hardened Local"}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border bg-muted/20 p-3">
+                    <div className="flex items-center gap-1.5 text-muted-foreground">
+                      <KeyRound className="size-3.5 text-emerald-500" /> 代注
+                    </div>
+                    <div className="mt-1 font-mono font-semibold">
+                      {overview?.runtime.identity_broker.zero_secret_mode ? "在线" : "未启用"}
+                    </div>
+                  </div>
                 </div>
-              ))}
-              {auditEvents.length === 0 && <p className="text-muted-foreground text-xs">暂无审计事件。</p>}
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
-    </div>
+
+                <div className="rounded-lg border bg-muted/15 p-3 font-mono text-[11px] text-muted-foreground">
+                  <div className="mb-1 flex items-center gap-1.5 font-sans font-medium text-foreground">
+                    <Activity className="size-3.5 text-primary" /> Autopilot 状态
+                  </div>
+                  <div>Phase: {String((overview?.autopilot?.controller as Record<string, unknown> | undefined)?.phase ?? "idle")}</div>
+                  <div>Watchdog: {String((overview?.autopilot?.watchdog as Record<string, unknown> | undefined)?.action ?? "healthy")}</div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5 font-medium">
+                    <ShieldCheck className="size-3.5 text-emerald-500" /> 活跃工具能力
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(overview?.runtime.autonomous_tools ?? []).map((tool) => (
+                      <Badge key={tool} variant="outline" className="font-mono text-[10px]">
+                        {tool}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              </TabsContent>
+            </div>
+          </Tabs>
+        }
+      />
+    </WorkspacePage>
   );
 }

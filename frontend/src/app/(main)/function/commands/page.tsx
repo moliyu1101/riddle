@@ -1,20 +1,23 @@
 "use client";
 
-import { HubTabs } from "@/components/hub-tabs";
-
 import * as React from "react";
+import {
+  BarChart3,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Loader2,
+  Search,
+  Terminal,
+} from "lucide-react";
+import { toast } from "sonner";
 
-import { BarChart3Icon, ChevronLeftIcon, ChevronRightIcon, Loader2Icon, SearchIcon, TerminalIcon } from "lucide-react";
-
+import { EmptyCanvas, SplitPane, WorkspacePage } from "@/components/riddle-ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { PageHeader } from "@/components/page-header";
 import { api } from "@/lib/api";
 import { riddleApi, type RiddleTask } from "@/lib/riddle-api";
 import type { CommandRecord, ToolStat } from "@/lib/types";
@@ -30,75 +33,62 @@ function fmtTime(ts: string) {
   });
 }
 
-// toolInput renders a tool's raw input for display. Bash's {"command":"..."} is
-// unwrapped to the bare command; other tools show their pretty-printed JSON args.
 function toolInput(raw: string): string {
   try {
     const obj = JSON.parse(raw);
     if (obj && typeof obj.command === "string") return obj.command;
     return JSON.stringify(obj, null, 2);
   } catch {
-    /* not JSON */
+    return raw;
   }
-  return raw;
 }
-
-// truncate clips a string to maxLen characters.
-function truncate(s: string, maxLen: number): string {
-  const first = s.split("\n")[0]; // single-line preview
-  if (first.length <= maxLen) return first;
-  return `${first.slice(0, maxLen)}…`;
-}
-
-const PAGE_SIZES = [25, 50, 100];
-const CMD_MAX_LEN = 80;
 
 export default function CommandsPage() {
   const [page, setPage] = React.useState(0);
-  const [size, setSize] = React.useState(50);
+  const [size] = React.useState(50);
   const [query, setQuery] = React.useState("");
   const [queryQ, setQueryQ] = React.useState("");
   const [taskFilter, setTaskFilter] = React.useState("all");
   const [tasks, setTasks] = React.useState<RiddleTask[]>([]);
 
-  React.useEffect(() => {
-    riddleApi.listTasks().then(setTasks).catch(() => setTasks([]));
-  }, []);
-
   const [commands, setCommands] = React.useState<CommandRecord[]>([]);
   const [total, setTotal] = React.useState(0);
   const [loading, setLoading] = React.useState(false);
+  const [selected, setSelected] = React.useState<CommandRecord | null>(null);
 
-  // 各工具调用次数。弹窗打开时才拉取（多一次聚合查询，不必每次翻页都付）。
   const [statsOpen, setStatsOpen] = React.useState(false);
   const [stats, setStats] = React.useState<ToolStat[]>([]);
   const [statsLoading, setStatsLoading] = React.useState(false);
 
-  // Selected execution is rendered in a right-side detail sheet.
-  const [selected, setSelected] = React.useState<CommandRecord | null>(null);
-
-  // Debounce search input.
   React.useEffect(() => {
-    const t = setTimeout(() => setQueryQ(query.trim()), 300);
+    riddleApi.listTasks().then(setTasks).catch(() => setTasks([]));
+  }, []);
+
+  React.useEffect(() => {
+    const t = setTimeout(() => setQueryQ(query.trim()), 280);
     return () => clearTimeout(t);
   }, [query]);
 
-  // Reset page on filter change.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: every filter change intentionally resets pagination.
   React.useEffect(() => {
     setPage(0);
-  }, [queryQ, taskFilter, size]);
+  }, [queryQ, taskFilter]);
 
-  // Load data.
   React.useEffect(() => {
     let alive = true;
     setLoading(true);
     api
-      .commands({ task: taskFilter && taskFilter !== "all" ? taskFilter : undefined, q: queryQ || undefined, page, size })
+      .commands({
+        task: taskFilter !== "all" ? taskFilter : undefined,
+        q: queryQ || undefined,
+        page,
+        size,
+      })
       .then((r) => {
         if (!alive) return;
-        setCommands(r.commands ?? []);
+        const rows = r.commands ?? [];
+        setCommands(rows);
         setTotal(r.total ?? 0);
+        if (rows.length > 0 && !selected) setSelected(rows[0]);
       })
       .catch(() => {
         if (!alive) return;
@@ -109,15 +99,14 @@ export default function CommandsPage() {
     return () => {
       alive = false;
     };
-  }, [page, size, queryQ, taskFilter]);
+  }, [page, size, queryQ, taskFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 统计跟随筛选条件走，和表格描述的是同一批记录（但不分页）。
   React.useEffect(() => {
     if (!statsOpen) return;
     let alive = true;
     setStatsLoading(true);
     api
-      .commandStats({ task: taskFilter && taskFilter !== "all" ? taskFilter : undefined, q: queryQ || undefined })
+      .commandStats({ task: taskFilter !== "all" ? taskFilter : undefined, q: queryQ || undefined })
       .then((r) => alive && setStats(r.stats ?? []))
       .catch(() => alive && setStats([]))
       .finally(() => alive && setStatsLoading(false));
@@ -126,208 +115,239 @@ export default function CommandsPage() {
     };
   }, [statsOpen, queryQ, taskFilter]);
 
+  const totalPages = Math.max(1, Math.ceil(total / size));
   const statsTotal = stats.reduce((n, s) => n + s.total, 0);
   const statsErrors = stats.reduce((n, s) => n + s.errors, 0);
   const statsMax = stats.reduce((n, s) => Math.max(n, s.total), 0);
-  const totalPages = Math.max(1, Math.ceil(total / size));
-  const rangeStart = total === 0 ? 0 : page * size + 1;
-  const rangeEnd = page * size + commands.length;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <HubTabs group="tasks" />
-      <PageHeader
-        title="执行回放"
-        description={`按任务检索 Worker 调用 Shell / HTTP / 浏览器等安全工具的历史记录与耗时分布（共 ${total} 条）。`}
-        actions={
-          <Button variant="outline" size="sm" onClick={() => setStatsOpen(true)}>
-            <BarChart3Icon className="mr-1.5 size-3.5" />
-            工具调用统计
+    <WorkspacePage
+      fullBleed
+      title="执行台"
+      status={
+        <Badge variant="outline" className="font-mono text-[10px] tabular-nums">
+          {total} 条记录
+        </Badge>
+      }
+      actions={
+        <>
+          <Select value={taskFilter} onValueChange={setTaskFilter}>
+            <SelectTrigger className="h-8 w-[200px] bg-background text-xs">
+              <SelectValue placeholder="全部任务" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">全部任务</SelectItem>
+              {tasks.map((t) => (
+                <SelectItem key={t.id} value={t.id}>
+                  {t.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={() => setStatsOpen(true)}>
+            <BarChart3 className="size-3.5" />
+            工具统计
           </Button>
-        }
-      />
+        </>
+      }
+    >
+      <SplitPane
+        className="rounded-none border-0 lg:grid-cols-[minmax(360px,460px)_minmax(0,1fr)]"
+        left={
+          <>
+            <div className="shrink-0 space-y-2 border-b border-border/70 bg-muted/15 p-3">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground" />
+                <Input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="搜索工具名、命令或参数…"
+                  className="h-8 bg-background pl-8 text-xs"
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <span className="font-mono tabular-nums">
+                  第 {page + 1} / {totalPages} 页
+                </span>
+                <div className="flex items-center gap-1">
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="size-6"
+                    disabled={page <= 0}
+                    onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  >
+                    <ChevronLeft className="size-3.5" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="size-6"
+                    disabled={page + 1 >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                  >
+                    <ChevronRight className="size-3.5" />
+                  </Button>
+                </div>
+              </div>
+            </div>
 
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative max-w-sm flex-1 min-w-[200px]">
-          <SearchIcon className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="搜索工具名、命令或参数…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="h-9 pl-8"
-          />
-        </div>
-        <Select value={taskFilter} onValueChange={setTaskFilter}>
-          <SelectTrigger className="h-9 w-[210px]">
-            <SelectValue placeholder="按任务筛选" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">全部任务</SelectItem>
-            {tasks.map((t) => (
-              <SelectItem key={t.id} value={t.id}>
-                {t.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={String(size)} onValueChange={(v) => setSize(Number(v))}>
-          <SelectTrigger className="h-9 w-28">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {PAGE_SIZES.map((n) => (
-              <SelectItem key={n} value={String(n)}>
-                {n} / 页
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <div className="ml-auto flex items-center gap-2 text-muted-foreground text-xs">
-          <span className="tabular-nums">
-            {rangeStart}–{rangeEnd} / {total}
-          </span>
-          <Button
-            variant="outline"
-            size="icon"
-            className="size-8"
-            disabled={page <= 0}
-            onClick={() => setPage((p) => Math.max(0, p - 1))}
-          >
-            <ChevronLeftIcon />
-          </Button>
-          <span className="tabular-nums">
-            {page + 1} / {totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="icon"
-            className="size-8"
-            disabled={page + 1 >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-          >
-            <ChevronRightIcon />
-          </Button>
-        </div>
-      </div>
-
-      {/* History table */}
-      <div className="flex h-[calc(100vh-13rem)] min-h-0 flex-col">
-        <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-          <div className="min-h-0 flex-1 overflow-auto">
-            <Table>
-              <TableHeader className="sticky top-0 z-10 bg-card">
-                <TableRow>
-                  <TableHead className="w-[110px] md:w-[130px]">时间</TableHead>
-                  <TableHead className="hidden w-[60px] md:table-cell">任务</TableHead>
-                  <TableHead className="hidden w-[90px] md:table-cell">Worker</TableHead>
-                  <TableHead className="hidden w-[110px] md:table-cell">工具</TableHead>
-                  <TableHead>输入</TableHead>
-                  <TableHead className="w-[60px]">状态</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {loading && commands.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="py-12 text-center">
-                      <Loader2Icon className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
-                    </TableCell>
-                  </TableRow>
-                ) : commands.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="py-12 text-center text-muted-foreground text-sm">
-                      暂无工具执行记录
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  commands.map((cmd) => (
-                    <TableRow
+            <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-border/60">
+              {loading && commands.length === 0 ? (
+                <div className="flex items-center justify-center py-12">
+                  <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                </div>
+              ) : commands.length === 0 ? (
+                <div className="p-6">
+                  <EmptyCanvas icon={Terminal} title="暂无执行记录" description="任务运行后，工具调用与命令输出将在此实时回放。" />
+                </div>
+              ) : (
+                commands.map((cmd) => {
+                  const active = selected?.id === cmd.id;
+                  const inputPreview = toolInput(cmd.command).split("\n")[0];
+                  return (
+                    <button
                       key={cmd.id}
-                      className={cn("cursor-pointer", selected?.id === cmd.id && "bg-accent hover:bg-accent")}
+                      type="button"
                       onClick={() => setSelected(cmd)}
+                      className={cn(
+                        "flex w-full flex-col gap-1 px-3.5 py-2.5 text-left transition-colors",
+                        active ? "bg-primary/8" : "hover:bg-muted/40",
+                      )}
                     >
-                      <TableCell className="text-muted-foreground text-xs tabular-nums">
-                        {fmtTime(cmd.created_at)}
-                      </TableCell>
-                      <TableCell className="hidden font-mono text-muted-foreground text-xs md:table-cell">#{cmd.exploration_id}</TableCell>
-                      <TableCell className="hidden md:table-cell">
-                        <Badge variant="outline" className="font-mono text-xs">
-                          {cmd.worker || "-"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="hidden md:table-cell">
-                        <Badge variant="secondary" className="font-mono text-xs">
+                      <div className="flex items-center gap-1.5 text-[11px]">
+                        <Badge variant="secondary" className="h-4.5 px-1.5 font-mono text-[10px]">
                           {cmd.tool || "-"}
                         </Badge>
-                      </TableCell>
-                      <TableCell className="max-w-0">
-                        <code className="block truncate font-mono text-xs">
-                          {truncate(toolInput(cmd.command), CMD_MAX_LEN)}
-                        </code>
-                        <span className="mt-0.5 block truncate text-muted-foreground text-[10px] md:hidden">
-                          {cmd.tool || "-"} · {cmd.worker || "-"}
-                        </span>
-                      </TableCell>
-                      <TableCell>
                         {cmd.is_error ? (
-                          <Badge variant="destructive" className="text-xs">
+                          <Badge variant="destructive" className="h-4 px-1 text-[9px]">
                             失败
                           </Badge>
                         ) : (
-                          <Badge variant="secondary" className="text-emerald-600 text-xs">
-                            成功
-                          </Badge>
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                         )}
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </Card>
-      </div>
+                        <span className="ml-auto font-mono text-[10px] text-muted-foreground tabular-nums">
+                          {fmtTime(cmd.created_at)}
+                        </span>
+                      </div>
+                      <code className="truncate font-mono text-xs text-foreground/90">{inputPreview}</code>
+                      <div className="flex items-center gap-2 font-mono text-[10px] text-muted-foreground">
+                        <span>#{cmd.exploration_id}</span>
+                        <span>{cmd.worker || "-"}</span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </>
+        }
+        right={
+          !selected ? (
+            <div className="flex flex-1 items-center justify-center p-8 text-xs text-muted-foreground">
+              选择左侧记录查看完整工具输入与终端输出。
+            </div>
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-muted/10 px-5 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="secondary" className="font-mono text-xs">
+                    {selected.tool || "-"}
+                  </Badge>
+                  <Badge variant="outline" className="font-mono text-xs">
+                    #{selected.exploration_id} · {selected.worker || "-"}
+                  </Badge>
+                  {selected.is_error ? (
+                    <Badge variant="destructive" className="text-[11px]">
+                      执行失败
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline" className="border-emerald-500/40 text-emerald-600 text-[11px] dark:text-emerald-400">
+                      执行成功
+                    </Badge>
+                  )}
+                </div>
+                <span className="font-mono text-[11px] text-muted-foreground">{fmtTime(selected.created_at)}</span>
+              </div>
 
-      {/* 工具调用统计：与表格同一批记录（同筛选、不分页） */}
+              <div className="grid min-h-0 flex-1 grid-rows-2 divide-y divide-border/70">
+                <div className="flex min-h-0 flex-col">
+                  <div className="flex shrink-0 items-center justify-between bg-muted/20 px-5 py-1.5 text-xs font-medium text-muted-foreground">
+                    <span>输入 Input</span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 gap-1 px-2 text-[11px]"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(toolInput(selected.command));
+                        toast.success("已复制输入");
+                      }}
+                    >
+                      <Copy className="size-3" /> 复制
+                    </Button>
+                  </div>
+                  <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all p-5 font-mono text-xs leading-relaxed">
+                    {toolInput(selected.command)}
+                  </pre>
+                </div>
+
+                <div className="flex min-h-0 flex-col">
+                  <div className="flex shrink-0 items-center justify-between bg-muted/20 px-5 py-1.5 text-xs font-medium text-muted-foreground">
+                    <span>输出 Output</span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 gap-1 px-2 text-[11px]"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(selected.output || "");
+                        toast.success("已复制输出");
+                      }}
+                    >
+                      <Copy className="size-3" /> 复制
+                    </Button>
+                  </div>
+                  <pre
+                    className={cn(
+                      "min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all p-5 font-mono text-xs leading-relaxed",
+                      selected.is_error && "text-rose-600 dark:text-rose-400",
+                    )}
+                  >
+                    {selected.output || "（空）"}
+                  </pre>
+                </div>
+              </div>
+            </div>
+          )
+        }
+      />
+
       <Dialog open={statsOpen} onOpenChange={setStatsOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>工具调用统计</DialogTitle>
             <DialogDescription>
-              {taskFilter || queryQ ? "当前筛选条件下的全部记录" : "全部工具执行记录"}
-              {stats.length > 0 && (
-                <>
-                  {" · "}
-                  <span className="tabular-nums">{stats.length}</span> 个工具 ·{" "}
-                  <span className="tabular-nums">{statsTotal}</span> 次调用
-                  {statsErrors > 0 && (
-                    <>
-                      {" · 失败 "}
-                      <span className="text-red-600 tabular-nums dark:text-red-400">{statsErrors}</span>
-                    </>
-                  )}
-                </>
-              )}
+              {stats.length} 个工具 · {statsTotal} 次调用
+              {statsErrors > 0 ? ` · 失败 ${statsErrors}` : ""}
             </DialogDescription>
           </DialogHeader>
-
           {statsLoading && stats.length === 0 ? (
             <div className="py-10 text-center">
-              <Loader2Icon className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
+              <Loader2 className="mx-auto size-5 animate-spin text-muted-foreground" />
             </div>
           ) : stats.length === 0 ? (
-            <div className="py-10 text-center text-muted-foreground text-sm">暂无统计数据</div>
+            <div className="py-10 text-center text-xs text-muted-foreground">暂无统计数据</div>
           ) : (
-            <div className="-mr-2 max-h-[55vh] space-y-1 overflow-auto pr-2">
+            <div className="max-h-[55vh] space-y-2 overflow-auto pr-1">
               {stats.map((s) => (
-                <div key={s.tool} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md p-2">
+                <div key={s.tool} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg p-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="truncate font-medium font-mono text-xs">{s.tool}</span>
-                      {s.errors > 0 && (
-                        <span className="text-[11px] text-red-600 tabular-nums dark:text-red-400">失败 {s.errors}</span>
-                      )}
+                      <span className="truncate font-mono font-medium text-xs">{s.tool}</span>
+                      {s.errors > 0 ? (
+                        <span className="text-[11px] text-rose-600 tabular-nums dark:text-rose-400">
+                          失败 {s.errors}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
                       <div
@@ -336,9 +356,9 @@ export default function CommandsPage() {
                       />
                     </div>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right font-mono">
                     <div className="font-semibold text-xs tabular-nums">{s.total}</div>
-                    <div className="text-[11px] text-muted-foreground tabular-nums">
+                    <div className="text-[10px] text-muted-foreground tabular-nums">
                       {statsTotal > 0 ? ((s.total / statsTotal) * 100).toFixed(1) : "0.0"}%
                     </div>
                   </div>
@@ -348,62 +368,6 @@ export default function CommandsPage() {
           )}
         </DialogContent>
       </Dialog>
-
-      <Sheet open={selected !== null} onOpenChange={(open) => !open && setSelected(null)}>
-        <SheetContent className="w-full! max-w-none! gap-0 p-0 sm:w-[46rem]! sm:max-w-[46rem]!">
-          {selected && (
-            <>
-              <SheetHeader className="border-b px-5 py-4">
-                <SheetTitle className="pr-8">工具执行详情</SheetTitle>
-                <SheetDescription>{fmtTime(selected.created_at)}</SheetDescription>
-                <div className="flex flex-wrap items-center gap-2 pt-2">
-                  <Badge variant="outline" className="font-mono text-xs">
-                    #{selected.exploration_id}
-                  </Badge>
-                  <Badge variant="outline" className="font-mono text-xs">
-                    {selected.worker || "-"}
-                  </Badge>
-                  <Badge variant="secondary" className="font-mono text-xs">
-                    {selected.tool || "-"}
-                  </Badge>
-                  {selected.is_error ? (
-                    <Badge variant="destructive" className="text-xs">
-                      失败
-                    </Badge>
-                  ) : (
-                    <Badge variant="secondary" className="text-emerald-600 text-xs">
-                      成功
-                    </Badge>
-                  )}
-                </div>
-              </SheetHeader>
-              <div className="grid min-h-0 flex-1 grid-rows-2 divide-y">
-                <div className="flex min-h-0 min-w-0 flex-col">
-                  <div className="border-b px-5 py-2 font-medium text-muted-foreground text-xs">输入 Input</div>
-                  <div className="min-h-0 flex-1 overflow-auto">
-                    <pre className="whitespace-pre-wrap break-all p-5 font-mono text-xs">
-                      {toolInput(selected.command)}
-                    </pre>
-                  </div>
-                </div>
-                <div className="flex min-h-0 min-w-0 flex-col">
-                  <div className="border-b px-5 py-2 font-medium text-muted-foreground text-xs">输出 Output</div>
-                  <div className="min-h-0 flex-1 overflow-auto">
-                    <pre
-                      className={cn(
-                        "whitespace-pre-wrap break-all p-5 font-mono text-xs",
-                        selected.is_error && "text-red-600 dark:text-red-400",
-                      )}
-                    >
-                      {selected.output || "（空）"}
-                    </pre>
-                  </div>
-                </div>
-              </div>
-            </>
-          )}
-        </SheetContent>
-      </Sheet>
-    </div>
+    </WorkspacePage>
   );
 }

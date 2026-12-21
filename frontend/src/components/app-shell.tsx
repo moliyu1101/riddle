@@ -273,7 +273,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const activeHub = HUB_SUBNAV.find((h) => h.prefixes.some((p) => isActivePrefix(pathname, p))) ?? null;
   const isDetailPage = pathname.startsWith("/function/tasks/detail") || pathname.startsWith("/function/findings/detail");
-  const isEdgeToEdge = pathname === "/chat" || isDetailPage;
+  const isEdgeToEdge =
+    pathname === "/chat" ||
+    pathname === "/function/workflows" ||
+    pathname === "/function/traffic" ||
+    pathname === "/function/commands" ||
+    isDetailPage;
   const sectionTitle = resolveCurrentSectionTitle(pathname);
 
   const renderRailLink = (item: RailItem) => {
