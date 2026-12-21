@@ -51,6 +51,150 @@ def register_v3_core_tools(registry: ToolRegistry | None = None) -> ToolRegistry
                 handler=_handle_sandbox_python,
             )
         )
+    if not reg.has("authz_matrix_check"):
+        from app.capabilities import (
+            analyze_static_to_dynamic,
+            audit_graphql_endpoint,
+            audit_spa_runtime,
+            audit_websocket_origin,
+            run_authz_matrix,
+            run_concurrency_check,
+            synthesize_risk_chains,
+        )
+
+        reg.register(
+            ToolSpec(
+                name="authz_matrix_check",
+                description="多角色权限矩阵与语义 JSON 差分审计。",
+                category="capability",
+                required_args=("endpoints", "role_headers"),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "endpoints": {"type": "array", "items": {"type": "object"}},
+                        "role_headers": {"type": "object"},
+                        "owner_role": {"type": "string"},
+                    },
+                    "required": ["endpoints", "role_headers"],
+                },
+                handler=lambda ctx, a: run_authz_matrix(
+                    list(a.get("endpoints") or []),
+                    dict(a.get("role_headers") or {}),
+                    owner_role=str(a.get("owner_role") or "owner"),
+                ),
+            )
+        )
+        reg.register(
+            ToolSpec(
+                name="concurrency_race_check",
+                description="屏障同步并发请求检测 TOCTOU/竞态边界（并发上限 25）。",
+                category="capability",
+                required_args=("url",),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "url": {"type": "string"},
+                        "method": {"type": "string"},
+                        "headers": {"type": "object"},
+                        "json_body": {"type": "object"},
+                        "concurrency": {"type": "integer"},
+                    },
+                    "required": ["url"],
+                },
+                handler=lambda ctx, a: run_concurrency_check(
+                    str(a.get("url") or ""),
+                    method=str(a.get("method") or "POST"),
+                    headers=a.get("headers") if isinstance(a.get("headers"), dict) else None,
+                    json_body=a.get("json_body"),
+                    concurrency=int(a.get("concurrency") or 8),
+                ),
+            )
+        )
+        reg.register(
+            ToolSpec(
+                name="static_to_dynamic_bridge",
+                description="灰白盒代码/JS 路由与危险汇点提取，产出动态验证假设。",
+                category="capability",
+                required_args=("source_text",),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "source_text": {"type": "string"},
+                        "base_url": {"type": "string"},
+                        "filename": {"type": "string"},
+                    },
+                    "required": ["source_text"],
+                },
+                handler=lambda ctx, a: analyze_static_to_dynamic(
+                    str(a.get("source_text") or ""),
+                    base_url=str(a.get("base_url") or ""),
+                    filename=str(a.get("filename") or ""),
+                ),
+            )
+        )
+        reg.register(
+            ToolSpec(
+                name="browser_runtime_audit",
+                description="Playwright/CDP SPA 运行时接口、WebStorage 与 postMessage 审计。",
+                category="capability",
+                required_args=("url",),
+                parameters={"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]},
+                handler=lambda ctx, a: audit_spa_runtime(str(a.get("url") or "")),
+            )
+        )
+        reg.register(
+            ToolSpec(
+                name="risk_chain_synthesize",
+                description="图驱动多跳攻击链合成，关联低中危事实升级为高危验证计划。",
+                category="capability",
+                required_args=("facts",),
+                parameters={
+                    "type": "object",
+                    "properties": {"facts": {"type": "array", "items": {"type": "object"}}},
+                    "required": ["facts"],
+                },
+                handler=lambda ctx, a: synthesize_risk_chains(list(a.get("facts") or [])),
+            )
+        )
+        reg.register(
+            ToolSpec(
+                name="graphql_audit",
+                description="GraphQL 匿名内省、批量查询与敏感字段权限审计。",
+                category="capability",
+                required_args=("url",),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "url": {"type": "string"},
+                        "headers": {"type": "object"},
+                        "sample_query": {"type": "string"},
+                    },
+                    "required": ["url"],
+                },
+                handler=lambda ctx, a: audit_graphql_endpoint(
+                    str(a.get("url") or ""),
+                    headers=a.get("headers") if isinstance(a.get("headers"), dict) else None,
+                    sample_query=str(a.get("sample_query") or ""),
+                ),
+            )
+        )
+        reg.register(
+            ToolSpec(
+                name="websocket_origin_audit",
+                description="WebSocket 跨站 Origin 握手（CSWSH）边界检查。",
+                category="capability",
+                required_args=("ws_url",),
+                parameters={
+                    "type": "object",
+                    "properties": {"ws_url": {"type": "string"}, "evil_origin": {"type": "string"}},
+                    "required": ["ws_url"],
+                },
+                handler=lambda ctx, a: audit_websocket_origin(
+                    str(a.get("ws_url") or ""),
+                    evil_origin=str(a.get("evil_origin") or "https://evil-attacker.example"),
+                ),
+            )
+        )
     return reg
 
 

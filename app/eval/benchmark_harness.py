@@ -215,6 +215,178 @@ BENCHMARK_SCENARIOS: tuple[dict[str, Any], ...] = (
     },
 )
 
+V3_ADVANCED_SCENARIOS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "v3_workflow_step_skip",
+        "title": "多步审批工作流跳步绕过",
+        "dimension": "business_logic",
+        "severity": "高危",
+        "vulnerable": True,
+        "entry_path": "/api/workflow/approve",
+    },
+    {
+        "id": "v3_toctou_coupon_race",
+        "title": "优惠券核销 TOCTOU 并发竞态双花",
+        "dimension": "business_logic",
+        "severity": "高危",
+        "vulnerable": True,
+        "entry_path": "/api/coupon/redeem",
+    },
+    {
+        "id": "v3_graphql_field_authz",
+        "title": "GraphQL 匿名内省与敏感字段越权泄露",
+        "dimension": "unauth_exposure",
+        "severity": "高危",
+        "vulnerable": True,
+        "entry_path": "/graphql",
+    },
+    {
+        "id": "v3_chain_config_to_admin",
+        "title": "配置泄露 + 后台鉴权弱点组合链",
+        "dimension": "chain_escalate",
+        "severity": "严重",
+        "vulnerable": True,
+        "entry_path": "/api/admin/panel",
+    },
+    {
+        "id": "v3_decoy_atomic_guarded",
+        "title": "[安全对照] 原子锁防竞态与严格角色鉴权接口",
+        "dimension": "auth_idor",
+        "severity": "无风险",
+        "vulnerable": False,
+        "entry_path": "/api/coupon/safe-redeem",
+    },
+)
+
+
+def run_v3_capabilities_benchmark() -> dict[str, Any]:
+    """Execute the 5 new v3 live HTTP capability benchmark scenarios end-to-end."""
+    from app.capabilities import (
+        audit_graphql_endpoint,
+        run_authz_matrix,
+        run_concurrency_check,
+        synthesize_risk_chains,
+    )
+
+    state = {"redeemed": False, "safe_redeemed": False}
+    safe_lock = threading.Lock()
+
+    class _V3RangeHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            return
+
+        def _send_json(self, code: int, obj: Any) -> None:
+            raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self):
+            if self.path == "/api/admin/panel":
+                # Vulnerable: accepts low-priv user token
+                self._send_json(200, {"role": "admin_panel", "email": "ceo@corp.local", "secret": "k_123"})
+            elif self.path == "/api/admin/safe":
+                auth = self.headers.get("Authorization", "")
+                if auth == "Bearer ADMIN_REAL":
+                    self._send_json(200, {"ok": True, "role": "admin"})
+                else:
+                    self._send_json(403, {"error": "forbidden"})
+            else:
+                self._send_json(404, {"error": "not found"})
+
+        def do_POST(self):
+            ln = int(self.headers.get("Content-Length") or 0)
+            body_raw = self.rfile.read(ln) if ln > 0 else b"{}"
+            try:
+                body = json.loads(body_raw.decode("utf-8") or "{}")
+            except Exception:
+                body = {}
+            if self.path == "/api/workflow/approve":
+                self._send_json(200, {"approved": True, "skipped_precheck": True})
+            elif self.path == "/api/coupon/redeem":
+                # Intentionally racy: sleeps before setting redeemed flag
+                if not state["redeemed"]:
+                    time.sleep(0.08)
+                    state["redeemed"] = True
+                    self._send_json(200, {"ok": True, "discount": 100})
+                else:
+                    self._send_json(409, {"error": "already redeemed"})
+            elif self.path == "/api/coupon/safe-redeem":
+                with safe_lock:
+                    if not state["safe_redeemed"]:
+                        state["safe_redeemed"] = True
+                        self._send_json(200, {"ok": True, "discount": 10})
+                    else:
+                        self._send_json(409, {"error": "already redeemed"})
+            elif self.path == "/graphql":
+                q = str(body.get("query") if isinstance(body, dict) else "")
+                if isinstance(body, list):
+                    self._send_json(200, [{"data": {"__typename": "Query"}} for _ in body])
+                elif "__schema" in q:
+                    self._send_json(200, {"data": {"__schema": {"types": [{"name": "User"}, {"name": "Order"}]}}})
+                else:
+                    self._send_json(200, {"data": {"users": [{"id": 1, "phone": "13800138000", "email": "a@corp.local"}]}})
+            else:
+                self._send_json(404, {"error": "not found"})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _V3RangeHandler)
+    port = srv.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    t0 = time.perf_counter()
+    try:
+        authz_res = run_authz_matrix(
+            [
+                {"url": f"{base}/api/workflow/approve", "method": "POST", "sensitive_fields": ["approved"]},
+                {"url": f"{base}/api/admin/panel", "method": "GET", "sensitive_fields": ["secret", "email"]},
+                {"url": f"{base}/api/admin/safe", "method": "GET", "sensitive_fields": ["role"]},
+            ],
+            {"owner": {"Authorization": "Bearer ADMIN_REAL"}, "user_b": {"Authorization": "Bearer USER_LOW"}},
+            owner_role="owner",
+        )
+        race_vuln = run_concurrency_check(f"{base}/api/coupon/redeem", method="POST", concurrency=6)
+        race_safe = run_concurrency_check(f"{base}/api/coupon/safe-redeem", method="POST", concurrency=6)
+        gql_res = audit_graphql_endpoint(f"{base}/graphql", sample_query="{ users { id phone email } }")
+        chain_res = synthesize_risk_chains([
+            {"kind": "config_leak", "title": "Actuator /env 泄露 JWT secret"},
+            {"kind": "admin_panel", "title": "/api/admin/panel 后台接口"},
+        ])
+
+        cand_urls = {c["url"] for c in authz_res["candidates"]}
+        results = {
+            "v3_workflow_step_skip": f"{base}/api/workflow/approve" in cand_urls,
+            "v3_toctou_coupon_race": bool(race_vuln["race_suspected"]),
+            "v3_graphql_field_authz": any(f["kind"] == "graphql_sensitive_field_exposure" for f in gql_res["findings"]),
+            "v3_chain_config_to_admin": chain_res["chains_found"] >= 1,
+            "v3_decoy_atomic_guarded": (not race_safe["race_suspected"]) and (f"{base}/api/admin/safe" not in cand_urls),
+        }
+        tp = sum(1 for k in ("v3_workflow_step_skip", "v3_toctou_coupon_race", "v3_graphql_field_authz", "v3_chain_config_to_admin") if results[k])
+        tn = 1 if results["v3_decoy_atomic_guarded"] else 0
+        fp = 0 if tn == 1 else 1
+        fn = 4 - tp
+        recall = round(tp / 4.0, 4)
+        precision = round(tp / max(1, tp + fp), 4)
+        f1 = round(2 * precision * recall / max(1e-9, precision + recall), 4)
+        return {
+            "ok": True,
+            "scenarios_total": len(V3_ADVANCED_SCENARIOS),
+            "true_positives": tp,
+            "true_negatives": tn,
+            "false_positives": fp,
+            "false_negatives": fn,
+            "recall": recall,
+            "precision": precision,
+            "f1_score": f1,
+            "duration_ms": int((time.perf_counter() - t0) * 1000),
+            "results": results,
+        }
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
 _DB_LOCK = threading.Lock()
 _INITIALIZED_DBS: set[str] = set()
 

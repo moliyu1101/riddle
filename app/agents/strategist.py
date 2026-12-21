@@ -288,3 +288,50 @@ class Strategist:
                 self.tree.update_status(node.id, "pruned")
                 pruned += 1
         return pruned
+
+    def ingest_static_source(
+        self,
+        source_text: str,
+        *,
+        base_url: str = "",
+        filename: str = "",
+    ) -> list[HypothesisNode]:
+        """Bridge static source/JS findings directly into ranked HypothesisNodes."""
+        from app.capabilities.static_to_dynamic import analyze_static_to_dynamic
+
+        report = analyze_static_to_dynamic(source_text, base_url=base_url, filename=filename)
+        created: list[HypothesisNode] = []
+        existing = {n.title for n in self.tree.list_nodes()}
+        for h in report.get("hypotheses") or []:
+            title = str(h.get("title") or "")
+            if not title or title in existing:
+                continue
+            existing.add(title)
+            created.append(
+                self.tree.add_node(
+                    title,
+                    target_url=str(h.get("target_url") or base_url),
+                    dimension=str(h.get("dimension") or "injection_rce"),
+                    rationale=str(h.get("rationale") or ""),
+                    priority=float(h.get("priority") or 70.0),
+                )
+            )
+        return created
+
+    def synthesize_chains(self, facts: list[dict[str, Any]]) -> dict[str, Any]:
+        """Correlate facts via chain_analyzer and enqueue top-priority chain hypotheses."""
+        from app.capabilities.chain_analyzer import synthesize_risk_chains
+
+        res = synthesize_risk_chains(facts)
+        existing = {n.title for n in self.tree.list_nodes()}
+        for chain in res.get("chains") or []:
+            title = f"[攻击链] {chain['title']}"
+            if title not in existing:
+                existing.add(title)
+                self.tree.add_node(
+                    title,
+                    dimension="chain_escalate",
+                    rationale="; ".join(chain.get("verification_steps") or []),
+                    priority=float(chain.get("score") or 90.0),
+                )
+        return res
