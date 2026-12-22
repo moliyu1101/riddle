@@ -501,43 +501,56 @@ def render_repeater_png(
     timeout: float = 15.0,
     **html_kwargs: Any,
 ) -> bytes | None:
-    """Render a Burp Suite Repeater Light-Theme PNG screenshot via ``chrome-headless-shell``."""
+    """Render a Burp Suite Repeater Light-Theme PNG screenshot via ``chrome-headless-shell`` or Chrome/Chromium."""
     exe = find_chrome_headless_shell()
     if not exe:
         return None
     html_doc = render_repeater_html(raw_request, raw_response, **html_kwargs)
+    is_shell = "headless-shell" in Path(exe).name.lower() or "headless_shell" in Path(exe).name.lower()
+    flag_attempts = ["--headless", "--headless=new"] if is_shell else ["--headless=new", "--headless"]
     try:
         with tempfile.TemporaryDirectory(prefix="riddle_rep_") as tmpdir:
             html_file = Path(tmpdir) / "repeater.html"
             png_file = Path(tmpdir) / "repeater.png"
+            profile_dir = Path(tmpdir) / "chrome_profile"
+            profile_dir.mkdir(parents=True, exist_ok=True)
             html_file.write_text(html_doc, encoding="utf-8")
-            cmd = [
-                exe,
-                "--headless",
-                "--disable-gpu",
-                "--no-sandbox",
-                "--disable-dev-shm-usage",
-                "--hide-scrollbars",
-                f"--window-size={int(width)},{int(height)}",
-                f"--screenshot={png_file}",
-                html_file.resolve().as_uri(),
-            ]
-            subprocess.run(
-                cmd,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=float(timeout),
-                check=False,
-            )
-            if not png_file.is_file():
-                return None
-            data = png_file.read_bytes()
-            if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
-                return None
-            if output_path is not None:
-                output_path.parent.mkdir(parents=True, exist_ok=True)
-                output_path.write_bytes(data)
-            return data
+            html_uri = html_file.resolve().as_uri()
+            for hl_flag in flag_attempts:
+                if png_file.exists():
+                    try:
+                        png_file.unlink()
+                    except Exception:
+                        pass
+                cmd = [
+                    exe,
+                    hl_flag,
+                    "--disable-gpu",
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--no-first-run",
+                    "--disable-crash-reporter",
+                    f"--user-data-dir={profile_dir}",
+                    "--hide-scrollbars",
+                    f"--window-size={int(width)},{int(height)}",
+                    f"--screenshot={png_file}",
+                    html_uri,
+                ]
+                subprocess.run(
+                    cmd,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=float(timeout),
+                    check=False,
+                )
+                if png_file.is_file():
+                    data = png_file.read_bytes()
+                    if len(data) >= 24 and data[:8] == b"\x89PNG\r\n\x1a\n":
+                        if output_path is not None:
+                            output_path.parent.mkdir(parents=True, exist_ok=True)
+                            output_path.write_bytes(data)
+                        return data
+            return None
     except Exception:
         return None
 

@@ -35,6 +35,20 @@ def docker_available() -> bool:
         return False
 
 
+def sandbox_image_available(image: str | None = None) -> bool:
+    exe = shutil.which("docker")
+    if not exe:
+        return False
+    img = str(image or os.environ.get("RIDDLE_SANDBOX_IMAGE", "riddle-sandbox:latest")).strip()
+    if not img:
+        return False
+    try:
+        res = subprocess.run([exe, "image", "inspect", img], capture_output=True, text=True, timeout=4)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
 class ContainerSandbox:
     """Ephemeral Docker/OCI container sandbox."""
 

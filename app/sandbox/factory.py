@@ -5,7 +5,7 @@ import os
 from typing import Any
 
 from app.sandbox.base import ExecResult, SandboxConfig, SandboxProvider
-from app.sandbox.container_sandbox import ContainerSandbox, docker_available
+from app.sandbox.container_sandbox import ContainerSandbox, docker_available, sandbox_image_available
 from app.sandbox.local_sandbox import LocalSubprocessSandbox
 
 
@@ -59,7 +59,8 @@ def create_sandbox_provider(
         return ContainerSandbox(cfg)
     if chosen == "local":
         return LocalSubprocessSandbox(cfg)
-    if docker_available():
+    img = os.environ.get("RIDDLE_SANDBOX_IMAGE", cfg.image)
+    if docker_available() and sandbox_image_available(img):
         return ContainerSandbox(cfg)
     return LocalSubprocessSandbox(cfg)
 
@@ -67,19 +68,22 @@ def create_sandbox_provider(
 def sandbox_runtime_status() -> dict[str, Any]:
     mode = sandbox_mode()
     dk = bool(docker_available())
+    img = os.environ.get("RIDDLE_SANDBOX_IMAGE", "riddle-sandbox:latest")
+    img_ok = bool(sandbox_image_available(img)) if dk else False
     if mode == "container":
         actual_backend = "container" if dk else "unavailable"
     elif mode == "local":
         actual_backend = "local"
     else:
-        actual_backend = "container" if dk else "local"
+        actual_backend = "container" if (dk and img_ok) else "local"
     zero_trust = actual_backend == "container" and dk
     return {
         "configured_mode": mode,
         "active_backend": actual_backend,
         "actual_backend": actual_backend,
         "docker_available": dk,
-        "image": os.environ.get("RIDDLE_SANDBOX_IMAGE", "riddle-sandbox:latest"),
+        "image_available": img_ok,
+        "image": img,
         "zero_trust_isolation": zero_trust,
         "ready": actual_backend != "unavailable",
     }
