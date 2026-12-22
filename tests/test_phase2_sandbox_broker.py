@@ -58,9 +58,14 @@ def test_container_sandbox_security_flags(tmp_path):
 
 
 def test_sandbox_factory_modes(monkeypatch, tmp_path):
+    from app.sandbox.factory import UnavailableContainerSandbox
+
     monkeypatch.setenv("RIDDLE_SANDBOX_MODE", "local")
     assert isinstance(create_sandbox_provider(SandboxConfig(work_dir=str(tmp_path))), LocalSubprocessSandbox)
     monkeypatch.setenv("RIDDLE_SANDBOX_MODE", "container")
+    monkeypatch.setattr("app.sandbox.factory.docker_available", lambda: False)
+    assert isinstance(create_sandbox_provider(SandboxConfig(work_dir=str(tmp_path))), UnavailableContainerSandbox)
+    monkeypatch.setattr("app.sandbox.factory.docker_available", lambda: True)
     assert isinstance(create_sandbox_provider(SandboxConfig(work_dir=str(tmp_path))), ContainerSandbox)
 
 

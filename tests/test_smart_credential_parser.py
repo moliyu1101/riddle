@@ -140,6 +140,14 @@ def test_import_smart_endpoint_syncs_vault_and_swarm(tmp_path: Path, monkeypatch
             async with maker() as s:
                 yield s
 
+        # Use the exact dependency callable captured by tasks_api router (immune to module reloads in full suite)
+        for route in tasks_api.router.routes:
+            dependant = getattr(route, "dependant", None)
+            if dependant is None:
+                continue
+            for dep in getattr(dependant, "dependencies", []):
+                if getattr(dep.call, "__name__", "") == "get_session":
+                    app.dependency_overrides[dep.call] = _override_session
         app.dependency_overrides[get_session] = _override_session
 
         # Ensure CapabilityUnlocker uses the temp DB
