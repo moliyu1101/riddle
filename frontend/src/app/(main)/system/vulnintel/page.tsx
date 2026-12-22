@@ -44,10 +44,52 @@ export default function VulnIntelPage() {
   const [cveKevOnly, setCveKevOnly] = React.useState(false);
   const [cveMinEpss, setCveMinEpss] = React.useState("0");
 
-  const [techInput, setTechInput] = React.useState("Apache Shiro 1.7.0\nSpring Boot 2.6.3\nNginx 1.20.1");
+  const [techInput, setTechInput] = React.useState("Server: Microsoft-IIS/7.5\nApache Tomcat/8.5.32\nServ-U/15.1.6");
   const [includeUnaffected, setIncludeUnaffected] = React.useState(false);
   const [matchResults, setMatchResults] = React.useState<Array<Record<string, unknown>>>([]);
   const [matching, setMatching] = React.useState(false);
+  const [kbStats, setKbStats] = React.useState<{ fingerprint_rules: number; eol_tracked_rules: number; local_cve_feed: number } | null>(null);
+  const [parallelResult, setParallelResult] = React.useState<{
+    total_cve_count: number;
+    eol_warnings: string[];
+    components: Array<{ id: string; display_name: string; version: string; is_eol: boolean }>;
+    latest_disclosures: Array<{ cve_id: string; cvss: number; published?: string; summary?: string; source?: string }>;
+    verification_references: string[];
+    injected_directive: string;
+  } | null>(null);
+  const [parallelLoading, setParallelLoading] = React.useState(false);
+
+  const loadKbStats = React.useCallback(async () => {
+    try {
+      const resp = await fetch("/api/v1/vuln-kb/stats");
+      if (resp.ok) setKbStats(await resp.json());
+    } catch {}
+  }, []);
+
+  React.useEffect(() => {
+    void loadKbStats();
+  }, [loadKbStats]);
+
+  const handleParallelLookup = async () => {
+    if (!techInput.trim()) return;
+    setParallelLoading(true);
+    try {
+      const resp = await fetch("/api/v1/vuln-kb/lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: techInput, online: true }),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      setParallelResult(data);
+      toast.success(`并行检索完成：识别 ${data.signals_detected ?? 0} 个组件，关联公开漏洞≈${data.total_cve_count ?? 0} 条`);
+      void loadKbStats();
+    } catch (err) {
+      toast.error(`并行检索失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setParallelLoading(false);
+    }
+  };
 
   const loadIntel = React.useCallback(async () => {
     setLoadingIntel(true);
@@ -357,18 +399,70 @@ export default function VulnIntelPage() {
         {/* Version Range Match */}
         <TabsContent value="match" className="space-y-4">
           <div className="space-y-3 rounded-xl border border-border/80 bg-card p-5">
-            <div className="font-semibold text-sm">组件指纹 × 版本区间反查</div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-semibold text-sm">
+                60+ 组件指纹并行搜洞（本地漏洞库 + 联网最新披露 · EOL 平台 ≠ 无新洞）
+              </div>
+              {kbStats ? (
+                <Badge variant="outline" className="font-mono text-[10px]">
+                  指纹规则 {kbStats.fingerprint_rules} · EOL 追踪 {kbStats.eol_tracked_rules} · 本地 CVE {kbStats.local_cve_feed}
+                </Badge>
+              ) : null}
+            </div>
             <Textarea rows={4} className="font-mono text-xs" value={techInput} onChange={(e) => setTechInput(e.target.value)} />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="flex cursor-pointer items-center gap-2 text-xs">
                 <Checkbox checked={includeUnaffected} onCheckedChange={(v) => setIncludeUnaffected(Boolean(v))} />
                 包含不受影响说明
               </label>
-              <Button size="sm" disabled={matching} onClick={() => void handleMatchVersions()}>
-                <ShieldCheck className="mr-1.5 size-3.5" /> {matching ? "反查中…" : "执行反查"}
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="outline" disabled={parallelLoading} onClick={() => void handleParallelLookup()}>
+                  <Sparkles className="mr-1.5 size-3.5" /> {parallelLoading ? "并行联网搜洞中…" : "并行联网搜洞"}
+                </Button>
+                <Button size="sm" disabled={matching} onClick={() => void handleMatchVersions()}>
+                  <ShieldCheck className="mr-1.5 size-3.5" /> {matching ? "反查中…" : "本地区间反查"}
+                </Button>
+              </div>
             </div>
           </div>
+
+          {parallelResult ? (
+            <div className="space-y-3 rounded-xl border border-border/80 bg-card p-4 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold">并行情报汇总</span>
+                <Badge variant="outline">公开漏洞总量 ≈ {parallelResult.total_cve_count}</Badge>
+                {parallelResult.components.map((c) => (
+                  <Badge key={c.id} variant={c.is_eol ? "destructive" : "secondary"} className="font-mono text-[10px]">
+                    {c.display_name} {c.version || ""} {c.is_eol ? "[EOL]" : ""}
+                  </Badge>
+                ))}
+              </div>
+              {parallelResult.eol_warnings.length > 0 ? (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-[11px] text-amber-800 dark:text-amber-300">
+                  {parallelResult.eol_warnings.map((w, i) => (
+                    <div key={i}>• {w}</div>
+                  ))}
+                </div>
+              ) : null}
+              {parallelResult.injected_directive ? (
+                <pre className="whitespace-pre-wrap rounded-lg border bg-muted/25 p-3 font-mono text-[11px] leading-relaxed">
+                  {parallelResult.injected_directive}
+                </pre>
+              ) : null}
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                {parallelResult.latest_disclosures.slice(0, 8).map((d) => (
+                  <div key={d.cve_id} className="space-y-1 rounded-lg border bg-muted/10 p-2.5">
+                    <div className="flex items-center gap-1.5 font-mono font-medium">
+                      <span>{d.cve_id}</span>
+                      <Badge variant="outline" className="text-[10px]">CVSS {d.cvss}</Badge>
+                      {d.source ? <Badge variant="secondary" className="text-[10px]">{d.source}</Badge> : null}
+                    </div>
+                    <p className="line-clamp-2 text-[11px] text-muted-foreground">{d.summary || "—"}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           {matchResults.length > 0 ? (
             <div className="space-y-2">

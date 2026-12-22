@@ -333,6 +333,35 @@ class SwarmBee:
                             metadata={"bee_depth": self.depth, "ticket_id": ticket.id, "host": ticket.host},
                         )
                         out = self.registry.dispatch(tname, ctx, args)
+                        # Forced parallel local+online vuln lookup on 60+ component signals (IIS/Tomcat/Serv-U etc.)
+                        if isinstance(out, dict):
+                            try:
+                                from app.agents.component_fingerprints import detect_component_signals
+                                from app.fusion.vuln_lookup_engine import lookup_component_vulns
+
+                                seen_comps = getattr(self, "_seen_vuln_components", None)
+                                if seen_comps is None:
+                                    seen_comps = set()
+                                    self._seen_vuln_components = seen_comps
+                                hdrs = out.get("response_headers") if isinstance(out.get("response_headers"), dict) else None
+                                txt = " ".join(str(out.get(k) or "")[:8000] for k in ("body", "output", "title", "banner", "stdout"))
+                                sigs = detect_component_signals(txt, headers=hdrs, url=str(out.get("url") or ticket.target_url or ""))
+                                new_sigs = [s for s in sigs if f"{s['id']}:{s.get('version', '')}" not in seen_comps]
+                                if new_sigs:
+                                    for s in new_sigs:
+                                        seen_comps.add(f"{s['id']}:{s.get('version', '')}")
+                                    vl = lookup_component_vulns(new_sigs, online=True, db_path=self.db_path, timeout=3.5)
+                                    if vl.get("injected_directive"):
+                                        out["vuln_intel_trigger"] = {
+                                            "components": vl["components"],
+                                            "total_cve_count": vl["total_cve_count"],
+                                            "eol_warnings": vl["eol_warnings"],
+                                            "latest_disclosures": vl["latest_disclosures"][:8],
+                                            "verification_references": vl["verification_references"][:6],
+                                            "directive": vl["injected_directive"],
+                                        }
+                            except Exception:
+                                pass
                         messages.append({
                             "role": "tool",
                             "tool_call_id": str(tc.get("id") or f"call_{rnd}"),

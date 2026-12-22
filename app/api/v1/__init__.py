@@ -1,7 +1,7 @@
 """Unified Riddle 1.0 domain API (/api/v1/*)."""
 from fastapi import APIRouter
 
-from app.api.v1 import audit, autonomy, capabilities, engine, evidence, evolution, hypotheses, input_requests, sandbox, superagent, swarm, timeline, workflows
+from app.api.v1 import audit, autonomy, capabilities, engine, evidence, evolution, hypotheses, input_requests, sandbox, superagent, swarm, timeline, vuln_kb, workflows
 from app.mcp_server.server import router as mcp_router
 from app.reporting.sarif_export import export_task_sarif
 
@@ -12,6 +12,7 @@ router.include_router(engine.router)
 router.include_router(evolution.router)
 router.include_router(timeline.router)
 router.include_router(input_requests.router)
+router.include_router(vuln_kb.router)
 router.include_router(evidence.router)
 router.include_router(mcp_router)
 router.include_router(autonomy.router)

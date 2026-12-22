@@ -112,6 +112,16 @@ def detect_fingerprints(*parts: str) -> list[str]:
             if kw in blob:
                 hits.append(fp)
                 break
+    # 补全 60+ 扩展组件/框架指纹（IIS/Tomcat/Serv-U 等）
+    try:
+        from app.agents.component_fingerprints import detect_component_signals
+
+        for sig in detect_component_signals(blob):
+            sid = str(sig.get("id") or "")
+            if sid and sid not in hits:
+                hits.append(sid)
+    except Exception:
+        pass
     # 去重保序
     seen = set()
     out = []

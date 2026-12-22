@@ -969,6 +969,58 @@ class Worker:
                         result, inj_warning = inspect_untrusted_tool_result(name, result)
                         if inj_warning:
                             self._emit("prompt_injection_alert", round=rounds, tool=name, warning=inj_warning[:240])
+                        # Forced parallel online + local KB vuln lookup when tool output exposes 60+ component signals
+                        if isinstance(result, dict) and name in ("http_request", "run_shell", "browser_action", "analyze_javascript", "capture_evidence"):
+                            try:
+                                from app.agents.component_fingerprints import detect_component_signals
+                                from app.fusion.vuln_lookup_engine import lookup_component_vulns
+
+                                seen_comps = getattr(self, "_triggered_vuln_components", None)
+                                if seen_comps is None:
+                                    seen_comps = set()
+                                    self._triggered_vuln_components = seen_comps
+                                raw_hdrs = result.get("response_headers") if isinstance(result.get("response_headers"), dict) else None
+                                raw_txt = " ".join(
+                                    str(result.get(k) or "")[:8000]
+                                    for k in ("body", "output", "title", "visible_text", "stdout", "banner")
+                                )
+                                sigs = detect_component_signals(
+                                    raw_txt,
+                                    headers=raw_hdrs,
+                                    url=str(result.get("url") or args.get("url") or ""),
+                                )
+                                new_sigs = [s for s in sigs if f"{s['id']}:{s.get('version', '')}" not in seen_comps]
+                                if new_sigs:
+                                    for s in new_sigs:
+                                        seen_comps.add(f"{s['id']}:{s.get('version', '')}")
+                                    vl = lookup_component_vulns(
+                                        new_sigs,
+                                        online=True,
+                                        db_path=getattr(self.executor, "db_path_override", None),
+                                        timeout=3.5,
+                                    )
+                                    directive = str(vl.get("injected_directive") or "").strip()
+                                    if directive:
+                                        result["vuln_intel_trigger"] = {
+                                            "components": vl["components"],
+                                            "total_cve_count": vl["total_cve_count"],
+                                            "eol_warnings": vl["eol_warnings"],
+                                            "latest_disclosures": vl["latest_disclosures"][:8],
+                                            "verification_references": vl["verification_references"][:6],
+                                            "enriched_local_count": vl["enriched_local_count"],
+                                        }
+                                        existing_g = str(result.get("guidance") or "").strip()
+                                        result["guidance"] = f"{existing_g}\n\n{directive}".strip() if existing_g else directive
+                                        self._emit(
+                                            "vuln_intel_triggered",
+                                            round=rounds,
+                                            tool=name,
+                                            components=[c["display_name"] for c in vl["components"]],
+                                            total_cve_count=vl["total_cve_count"],
+                                            eol_count=len(vl["eol_warnings"]),
+                                        )
+                            except Exception:
+                                pass
                 # 工具失败时注入针对性恢复提示，帮模型在同流里快速纠偏而非从头推理。
                 hint = self._recovery_hint(name, result)
                 if hint:
