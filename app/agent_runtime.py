@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 
@@ -231,6 +232,35 @@ def agent_semaphore(kind: str) -> asyncio.Semaphore:
         sem = asyncio.Semaphore(_SEM_LIMITS.get(kind, 1))
         _SEMAPHORES[key] = sem
     return sem
+
+
+_EXECUTOR_LOCK = threading.Lock()
+
+
+def get_agent_executor() -> ThreadPoolExecutor:
+    """Return active AGENT_EXECUTOR, recreating it automatically if previously shut down."""
+    global AGENT_EXECUTOR
+    if getattr(AGENT_EXECUTOR, "_shutdown", False):
+        with _EXECUTOR_LOCK:
+            if getattr(AGENT_EXECUTOR, "_shutdown", False):
+                AGENT_EXECUTOR = ThreadPoolExecutor(
+                    max_workers=AGENT_THREAD_POOL_SIZE,
+                    thread_name_prefix="riddle-agent",
+                )
+    return AGENT_EXECUTOR
+
+
+def get_collector_io_executor() -> ThreadPoolExecutor:
+    """Return active COLLECTOR_IO_EXECUTOR, recreating it automatically if previously shut down."""
+    global COLLECTOR_IO_EXECUTOR
+    if getattr(COLLECTOR_IO_EXECUTOR, "_shutdown", False):
+        with _EXECUTOR_LOCK:
+            if getattr(COLLECTOR_IO_EXECUTOR, "_shutdown", False):
+                COLLECTOR_IO_EXECUTOR = ThreadPoolExecutor(
+                    max_workers=COLLECTOR_IO_POOL_SIZE,
+                    thread_name_prefix="riddle-collector-io",
+                )
+    return COLLECTOR_IO_EXECUTOR
 
 
 def shutdown_agent_executor() -> None:

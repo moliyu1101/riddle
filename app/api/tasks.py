@@ -1644,7 +1644,37 @@ async def start_task(task_id: str, session: AsyncSession = Depends(get_session))
     task = await session.get(Task, task_id)
     if not task:
         raise HTTPException(404, "任务不存在")
+    active_count = (await session.execute(
+        select(func.count(Target.id)).where(
+            Target.task_id == task_id,
+            Target.status.in_(["queued", "assigned", "scanning"]),
+        )
+    )).scalar_one()
+    revived = 0
+    if not active_count:
+        dead_targets = (await session.execute(
+            select(Target).where(Target.task_id == task_id, Target.status == "dead")
+        )).scalars().all()
+        for tgt in dead_targets:
+            tgt.status = "queued"
+            tgt.verdict = ""
+            tgt.dead_reason = ""
+            tgt.last_error = ""
+            tgt.retry_count = 0
+            tgt.assigned_worker = ""
+            tgt.heartbeat_at = None
+            revived += 1
+        if revived:
+            session.add(TaskEvent(
+                task_id=task_id,
+                agent="orchestrator",
+                kind="revive_targets",
+                level="info",
+                message=f"启动任务：自动将 {revived} 个已终止目标重新入队",
+                payload={"revived": revived},
+            ))
     task.status = "running"
+    task.task_version = int(getattr(task, "task_version", 1) or 1) + 1
     # 重启即清空 FOFA 账号失败计数与错误标记：用户通常已换/续了 key，
     # 否则旧计数 ≥ 阈值会导致刚启动又被自动暂停。
     if task.fofa_config and (task.fofa_config.get("fofa_auth_fail_count") or task.fofa_config.get("daily_limit_count")):

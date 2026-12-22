@@ -448,7 +448,7 @@ export function CreateTaskDialog({
     if (tplId === "none") return;
     const tpl = templates.find((t) => t.id === tplId);
     if (!tpl) return;
-    const cfg = tpl.config || {};
+    const cfg = (tpl.config || {}) as Record<string, unknown>;
     const rawCat = String(cfg.task_category || "");
     if (rawCat === "web_src" || rawCat === "mobile_app" || rawCat === "miniprogram") setTaskCategory(rawCat);
     else if (rawCat === "firmware_device" || rawCat === "firmware" || rawCat === "net_device") setTaskCategory("firmware_device");
@@ -458,6 +458,12 @@ export function CreateTaskDialog({
     if (typeof cfg.src_rules === "string") setSrcRules(cfg.src_rules);
     if (typeof cfg.concurrency === "number") setConcurrency(cfg.concurrency);
     if (typeof cfg.deepen_cap === "number") setDeepenCap(cfg.deepen_cap);
+    if (typeof cfg.task_brief === "string" && cfg.task_brief.trim()) setTaskBrief(cfg.task_brief);
+    if (typeof cfg.dry_run === "boolean") setProfDryRun(cfg.dry_run);
+    const ts = String(cfg.target_source || "");
+    if (!manualText.trim() && (ts === "manual" || ts === "fofa" || ts === "both" || ts === "site")) {
+      setTargetSource(ts);
+    }
     toast.success(`已套用模板「${tpl.name}」`);
   };
 
@@ -478,6 +484,8 @@ export function CreateTaskDialog({
           src_rules: srcRules,
           concurrency,
           deepen_cap: deepenCap,
+          task_brief: taskBrief.trim(),
+          dry_run: profDryRun,
         },
       });
       toast.success(`已保存模板「${res.template.name}」`);
@@ -797,7 +805,7 @@ export function CreateTaskDialog({
           {!isEdit ? (
             <div className="flex items-center gap-1.5">
               <Select value={selectedTemplateId} onValueChange={handleApplyTemplate}>
-                <SelectTrigger className="h-8 w-[190px] bg-background text-xs">
+                <SelectTrigger className="h-8 w-[260px] bg-background text-xs">
                   <SelectValue placeholder="套用模板…" />
                 </SelectTrigger>
                 <SelectContent>

@@ -262,7 +262,12 @@ _LOW_SUCCESS_SCORE_MARKERS = (
     "public_generic_service", "纯前端", "静态", "官网", "门户", "营销展示",
 )
 
-_TRANSIENT_UNREACHABLE_REASONS = ("服务异常",)
+_TRANSIENT_UNREACHABLE_REASONS = (
+    "服务异常",
+    "cannot schedule new futures",
+    "探活暂缓",
+    "服务正在重启",
+)
 
 _NO_VULN_RETRY_PRIORITY_MARKERS = (
     "killchain:",

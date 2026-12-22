@@ -47,6 +47,8 @@ _SAFE_FILENAME_RE = re.compile(r"[^a-zA-Z0-9_.\-\u4e00-\u9fff]+")
 MAX_ATTACHMENT_BYTES = MAX_FIRMWARE_BYTES  # 128 MB
 _FIRMWARE_EXTS = (".bin", ".img", ".trx", ".chk", ".fw", ".rom", ".squashfs", ".cpio", ".tar", ".tgz", ".gz", ".uimage")
 
+from app.fusion.pojun_task_templates import POJUN_TASK_TEMPLATES
+
 BUILTIN_TASK_TEMPLATES: list[dict[str, Any]] = [
     {
         "id": "tpl_builtin_web_api",
@@ -120,6 +122,7 @@ BUILTIN_TASK_TEMPLATES: list[dict[str, Any]] = [
             "src_rules": "仅对人工确认纳入测试范围的设备开展漏洞复现验证，禁止破坏设备可用性或篡改业务配置。",
         },
     },
+    *POJUN_TASK_TEMPLATES,
 ]
 
 

@@ -878,7 +878,23 @@ async def console_task_categories():
 
 @router.get("/task-templates")
 async def console_task_templates():
-    return {"templates": []}
+    from app.fusion.task_drafts import list_task_templates
+
+    items = await asyncio.to_thread(list_task_templates)
+    templates = [
+        {
+            "id": str(it.get("id") or ""),
+            "name": str(it.get("name") or ""),
+            "description": str(it.get("description") or ""),
+            "goal": str(it.get("goal") or (it.get("config") or {}).get("task_brief") or ""),
+            "builtin": bool(it.get("builtin")),
+            "source": str(it.get("source") or ("builtin" if it.get("builtin") else "custom")),
+            "config": it.get("config") if isinstance(it.get("config"), dict) else {},
+            "updated_at": str(it.get("updated_at") or ""),
+        }
+        for it in items
+    ]
+    return {"templates": templates}
 
 
 @router.get("/task-archives")

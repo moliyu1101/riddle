@@ -38,7 +38,7 @@ from app.agents.worker import Worker
 from app.agent_runtime import (
     AGENT_EXECUTOR, COLLECTOR_IO_EXECUTOR, WORKER_MAX_CONCURRENCY,
     QUEUE_LIVENESS_BATCH_SIZE, QUEUE_LIVENESS_CONCURRENCY,
-    agent_semaphore, shutdown_agent_executor,
+    agent_semaphore, get_collector_io_executor, shutdown_agent_executor,
 )
 from app.db.models import CST, Finding, Killsweep, Review, Target, Task, TaskEvent
 from app.db.session import SessionLocal
@@ -687,9 +687,27 @@ class DispatchMixin:
                 async with sem:
                     try:
                         res = await loop.run_in_executor(
-                            COLLECTOR_IO_EXECUTOR,
+                            get_collector_io_executor(),
                             lambda: _probe_target_liveness(url, host, QUEUE_LIVENESS_TIMEOUT),
                         )
+                    except asyncio.CancelledError:
+                        raise
+                    except RuntimeError as exc:
+                        if "shutdown" in str(exc).lower():
+                            res = {
+                                "alive": True,
+                                "skip": True,
+                                "url": url or host,
+                                "status": 0,
+                                "reason": "服务正在重启，探活暂缓",
+                            }
+                        else:
+                            res = {
+                                "alive": False,
+                                "url": url or host,
+                                "status": 0,
+                                "reason": f"派发前探活异常：{str(exc)[:180]}",
+                            }
                     except Exception as exc:
                         res = {
                             "alive": False,
