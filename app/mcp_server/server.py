@@ -15,7 +15,7 @@ import os
 import sys
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 
 from app.evidence_graph.graph import EvidenceGraph
 from app.reporting.sarif_export import export_task_sarif
@@ -190,18 +190,28 @@ async def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     raise ValueError(f"Unknown MCP tool: {name}")
 
 
-async def handle_jsonrpc_message(msg: dict[str, Any]) -> dict[str, Any]:
+SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-11-25", "2025-03-26", "2024-11-05")
+
+
+async def handle_jsonrpc_message(msg: dict[str, Any]) -> dict[str, Any] | None:
+    is_notification = "id" not in msg
     req_id = msg.get("id")
     method = str(msg.get("method") or "")
     params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
 
+    # Strict JSON-RPC 2.0 notification rule: notifications NEVER receive a response frame
+    if is_notification or method.startswith("notifications/"):
+        return None
+
     try:
         if method == "initialize":
+            req_ver = str(params.get("protocolVersion") or "").strip()
+            negotiated = req_ver if req_ver in SUPPORTED_PROTOCOL_VERSIONS else SUPPORTED_PROTOCOL_VERSIONS[0]
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "protocolVersion": "2024-11-05",
+                    "protocolVersion": negotiated,
                     "serverInfo": {"name": "riddle-1.0-mcp", "version": "1.0.0"},
                     "capabilities": {"tools": {}},
                 },
@@ -234,10 +244,13 @@ async def handle_jsonrpc_message(msg: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.post("")
-async def mcp_http_endpoint(request: Request) -> dict[str, Any]:
+async def mcp_http_endpoint(request: Request) -> Response:
     _verify_mcp_auth(request)
     body = await request.json()
-    return await handle_jsonrpc_message(body if isinstance(body, dict) else {})
+    resp = await handle_jsonrpc_message(body if isinstance(body, dict) else {})
+    if resp is None:
+        return Response(status_code=204)
+    return Response(content=json.dumps(resp, ensure_ascii=False), media_type="application/json")
 
 
 @router.get("/tools")
@@ -261,6 +274,8 @@ def _run_stdio() -> int:
         except Exception:
             continue
         resp = asyncio.run(handle_jsonrpc_message(msg))
+        if resp is None:
+            continue
         sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
         sys.stdout.flush()
     return 0

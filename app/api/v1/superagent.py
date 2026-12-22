@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.superagent.inbox import build_attention_inbox
-from app.superagent.mandate import get_mandate, list_mandates, upsert_mandate
+from app.superagent.mandate import count_active_mandates, get_mandate, list_mandates, upsert_mandate
 from app.superagent.router import launch_mandate_task
 
 router = APIRouter(prefix="/superagent", tags=["superagent-1.0"])
@@ -39,14 +39,14 @@ class MandateLaunchRequest(BaseModel):
 
 @router.get("/status")
 def superagent_status() -> dict[str, Any]:
-    mandates = list_mandates(limit=50)
+    active_count = count_active_mandates()
     inbox = build_attention_inbox(limit=20)
     return {
         "name": "Riddle 1.0 Super-Agent × Swarm",
         "version": "1.0.0",
         "architecture": "role-free-superagent-swarm",
         "unified_agent_key": "superagent",
-        "active_mandates": len(mandates),
+        "active_mandates": active_count,
         "inbox_summary": {
             "attention_count": inbox["attention_count"],
             "boundary_approvals": len(inbox["boundary_approvals"]),

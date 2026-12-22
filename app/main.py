@@ -318,6 +318,41 @@ async def health():
     return {"ok": True}
 
 
+@app.get("/health/ready")
+async def health_ready():
+    """Deep readiness probe checking DB, sandbox availability, and required auth."""
+    from app.db.gateway import sync_connection
+    from app.sandbox.factory import sandbox_runtime_status
+
+    db_ok = False
+    db_error = ""
+    try:
+        with sync_connection() as conn:
+            conn.execute("SELECT 1").fetchone()
+        db_ok = True
+    except Exception as exc:
+        db_error = f"{type(exc).__name__}: {exc}"
+
+    sb = sandbox_runtime_status()
+    auth_on = auth_enabled()
+    require_auth = os.environ.get("RIDDLE_REQUIRE_AUTH", "").strip().lower() in {"1", "true", "yes", "on"}
+    auth_ok = (not require_auth) or auth_on
+
+    ready = bool(db_ok and sb.get("ready", True) and auth_ok)
+    payload = {
+        "ok": ready,
+        "ready": ready,
+        "checks": {
+            "database": {"ok": db_ok, "error": db_error},
+            "sandbox": sb,
+            "auth": {"enabled": auth_on, "required": require_auth, "ok": auth_ok},
+        },
+    }
+    if not ready:
+        return JSONResponse(payload, status_code=503)
+    return payload
+
+
 CREDIT = "Powered By moliyu1101"
 
 

@@ -318,8 +318,45 @@ def _work_bytes(root: Path, cap: int) -> int:
     return total
 
 
-def create_archive(dest: str | Path, include_work: bool = False) -> dict[str, Any]:
+def _collect_evidence_dir() -> Path | None:
+    env_dir = os.environ.get("RIDDLE_EVIDENCE_DIR", "").strip()
+    cand = Path(env_dir) if env_dir else (db_path().parent / "evidence_blobs")
+    return cand if cand.is_dir() else None
+
+
+def _vault_key_fingerprint() -> str:
+    """Return a non-reversible SHA-256 fingerprint of the active vault key (never the secret)."""
+    import hashlib
+
+    raw = os.environ.get("RIDDLE_VAULT_KEY", "").strip() or os.environ.get("RIDDLE_SECRET_KEY", "").strip()
+    if not raw:
+        key_file = db_path().parent / ".vault_key"
+        if key_file.is_file():
+            try:
+                raw = key_file.read_text(encoding="utf-8", errors="ignore").strip()
+            except OSError:
+                raw = ""
+    if not raw:
+        return ""
+    return f"sha256:{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:16]}"
+
+
+def _read_schema_revision(sqlite_file: Path) -> str:
+    try:
+        conn = _gateway_connect(sqlite_file, timeout=5.0)
+        try:
+            row = conn.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
+            return str(row[0]) if row else ""
+        finally:
+            conn.close()
+    except Exception:
+        return ""
+
+
+def create_archive(dest: str | Path, include_work: bool = False, include_evidence: bool = True) -> dict[str, Any]:
     """生成可下载/迁移的 tar.gz。dest 为最终路径。临时文件落在库同盘 backups/.staging。"""
+    import hashlib
+
     dest_path = Path(dest)
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     work_root = _safe_work_root() if include_work else None
@@ -340,6 +377,21 @@ def create_archive(dest: str | Path, include_work: bool = False) -> dict[str, An
     # 峰值：临时 sqlite + tar.gz ≈ 2×库 + work
     assert_free_space(_file_size(live) * 2 + work_bytes, stage, "导出备份")
 
+    evidence_dir = _collect_evidence_dir() if include_evidence else None
+    evidence_files: list[Path] = []
+    evidence_digests: dict[str, str] = {}
+    if evidence_dir is not None:
+        for p in sorted(evidence_dir.rglob("*")):
+            if not p.is_file() or p.is_symlink():
+                continue
+            evidence_files.append(p)
+            if len(evidence_digests) < 500:
+                rel = p.relative_to(evidence_dir).as_posix()
+                try:
+                    evidence_digests[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
+                except OSError:
+                    pass
+
     with tempfile.TemporaryDirectory(prefix="riddle-bak-", dir=str(stage)) as td:
         tmp_db = Path(td) / "riddle.db"
         with _op_lock:
@@ -349,9 +401,14 @@ def create_archive(dest: str | Path, include_work: bool = False) -> dict[str, An
             "magic": MAGIC,
             "version": FORMAT_VERSION,
             "created_at": datetime.now(timezone.utc).isoformat(),
+            "schema_revision": _read_schema_revision(tmp_db),
             "include_work": bool(include_work),
+            "include_evidence": bool(include_evidence and evidence_dir is not None),
             "db_bytes": db_bytes,
             "work_bytes": work_bytes if include_work else 0,
+            "evidence_blob_count": len(evidence_files),
+            "evidence_blob_digests": evidence_digests,
+            "vault_key_fingerprint": _vault_key_fingerprint(),
             "integrity": "ok",
         }
         tmp_tar = Path(td) / "archive.tar.gz"
@@ -361,6 +418,10 @@ def create_archive(dest: str | Path, include_work: bool = False) -> dict[str, An
             info.size = len(payload)
             tar.addfile(info, fileobj=io.BytesIO(payload))
             tar.add(tmp_db, arcname="db/riddle.db")
+            if evidence_dir is not None:
+                for p in evidence_files:
+                    rel = p.relative_to(evidence_dir).as_posix()
+                    tar.add(p, arcname=f"evidence_blobs/{rel}", recursive=False)
             if include_work and work_root is not None:
                 for p in _iter_work_files(work_root):
                     rel = p.relative_to(work_root).as_posix()

@@ -1118,7 +1118,7 @@ def _run_deterministic_pipeline_against_range(
                 "detail": detail,
             })
 
-    replay_rate = round(replay_passed / max(1, replay_total), 4) if replay_total > 0 else 1.0
+    replay_rate = round(replay_passed / replay_total, 4) if replay_total > 0 else 0.0
     return results, hallucination_blocked, replay_rate
 
 
@@ -1210,7 +1210,8 @@ def _run_live_agent_against_range(
 
     b_stat = get_budget_status(bench_task_id, db_path=db_path)
     tu = b_stat["task_usage"]
-    return results, 0, 1.0, model_name, int(tu["total_tokens"] or 0), float(tu["cost_usd"] or 0.0)
+    # Never report a fake 1.0 replay pass rate when live mode did not run regression replays
+    return results, 0, 0.0, model_name, int(tu["total_tokens"] or 0), float(tu["cost_usd"] or 0.0)
 
 
 def run_benchmark_suite(

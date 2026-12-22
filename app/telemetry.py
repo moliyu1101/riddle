@@ -54,21 +54,38 @@ def is_enabled() -> bool:
 
 @contextlib.contextmanager
 def trace_span(name: str, **attrs):
-    """追踪 span 上下文；未启用时为空操作。"""
+    """追踪 span 上下文；未启用时为空操作；绝不吞没业务异常。"""
     tracer = _TRACER
     if tracer is None:
         yield None
         return
+    cm = None
+    span = None
     try:
-        with tracer.start_as_current_span(name) as span:
-            for k, v in attrs.items():
-                try:
-                    span.set_attribute(str(k), v)
-                except Exception:
-                    pass
-            yield span
+        cm = tracer.start_as_current_span(name)
+        span = cm.__enter__()
+        for k, v in attrs.items():
+            try:
+                span.set_attribute(str(k), v)
+            except Exception:
+                pass
     except Exception:
         yield None
+        return
+    exc_info = (None, None, None)
+    try:
+        yield span
+    except BaseException:
+        import sys
+
+        exc_info = sys.exc_info()
+        raise
+    finally:
+        if cm is not None:
+            try:
+                cm.__exit__(*exc_info)
+            except Exception:
+                pass
 
 
 def traced(name: str):

@@ -26,7 +26,7 @@ def upgrade() -> None:
     op.create_table(
         "fusion_goals",
         sa.Column("id", sa.String(32), primary_key=True),
-        sa.Column("task_id", sa.String(32), nullable=False, index=True),
+        sa.Column("task_id", sa.String(32), nullable=False),
         sa.Column("goal_key", sa.String(64), nullable=False, server_default=""),
         sa.Column("title", sa.String(500), nullable=False),
         sa.Column("criteria", sa.Text(), nullable=False, server_default=""),

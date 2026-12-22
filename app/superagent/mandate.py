@@ -215,6 +215,24 @@ def get_mandate(task_id: str, *, db_path: str | Path | None = None) -> Mandate |
     return _row_to_mandate(row) if row is not None else None
 
 
+def count_active_mandates(*, db_path: str | Path | None = None) -> int:
+    """Count mandates whose parent task is actually active (``running``/``idle``), ignoring pagination."""
+    ensure_schema_once(db_path)
+    with sync_connection(db_path) as conn:
+        try:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS c
+                FROM superagent_mandates m
+                LEFT JOIN tasks t ON m.task_id = t.id
+                WHERE LOWER(COALESCE(t.status, '')) IN ('running', 'idle')
+                """
+            ).fetchone()
+        except Exception:
+            row = conn.execute("SELECT COUNT(*) AS c FROM superagent_mandates").fetchone()
+    return int(row["c"]) if row is not None else 0
+
+
 def list_mandates(*, limit: int = 100, db_path: str | Path | None = None) -> list[Mandate]:
     ensure_schema_once(db_path)
     with sync_connection(db_path) as conn:
