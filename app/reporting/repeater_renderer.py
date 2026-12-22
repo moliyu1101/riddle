@@ -458,16 +458,32 @@ def find_chrome_headless_shell() -> str | None:
         return env_bin
 
     repo_root = Path(__file__).resolve().parents[2]
-    search_roots = [
+    search_roots: list[Path] = []
+    playwright_roots: list[Path] = []
+
+    pw_env = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "").strip()
+    if pw_env:
+        pw_path = Path(pw_env)
+        search_roots.append(pw_path)
+        playwright_roots.append(pw_path)
+    opt_pw = Path("/opt/ms-playwright")
+    if opt_pw not in search_roots:
+        search_roots.append(opt_pw)
+        playwright_roots.append(opt_pw)
+
+    search_roots.extend([
         repo_root / "bin",
         repo_root / "vendor",
-    ]
+    ])
     local_app = os.environ.get("LOCALAPPDATA", "").strip()
     if local_app:
-        search_roots.append(Path(local_app) / "ms-playwright")
+        p = Path(local_app) / "ms-playwright"
+        search_roots.append(p)
+        playwright_roots.append(p)
     home = Path.home()
-    search_roots.append(home / ".cache" / "ms-playwright")
-    search_roots.append(home / "Library" / "Caches" / "ms-playwright")
+    for p in (home / ".cache" / "ms-playwright", home / "Library" / "Caches" / "ms-playwright"):
+        search_roots.append(p)
+        playwright_roots.append(p)
 
     candidates: list[Path] = []
     for root in search_roots:
@@ -478,6 +494,16 @@ def find_chrome_headless_shell() -> str | None:
                 candidates.extend(p for p in root.glob(pat) if p.is_file())
             except Exception:
                 continue
+
+    if not candidates:
+        for root in playwright_roots:
+            if not root.exists():
+                continue
+            for pat in ("**/chrome.exe", "**/chrome"):
+                try:
+                    candidates.extend(p for p in root.glob(pat) if p.is_file())
+                except Exception:
+                    continue
 
     if candidates:
         # Prefer highest version directory (e.g. chromium_headless_shell-1234 over 1208)
