@@ -52,7 +52,8 @@ def compute_progress_snapshot(task_id: str, *, db_path: str | Path | None = None
         }
         completed_intents = 0
         open_intents = 0
-        intent_facts = 0
+        waiting_intents = 0
+        unique_intent_facts: set[str] = set()
         if "exploration_intents" in tables:
             i_rows = conn.execute(
                 "SELECT state, facts FROM exploration_intents WHERE task_id = ?",
@@ -60,8 +61,11 @@ def compute_progress_snapshot(task_id: str, *, db_path: str | Path | None = None
             ).fetchall()
             for r in i_rows:
                 st = str(r["state"] or "")
-                if st in ("done", "exhausted", "blocked", "stopped"):
+                # Exclude blocked / waiting_input so waiting for human input never inflates stagnation streak
+                if st in ("done", "exhausted", "stopped"):
                     completed_intents += 1
+                elif st in ("blocked", "waiting_input"):
+                    waiting_intents += 1
                 elif st == "open":
                     open_intents += 1
                 raw_f = r["facts"]
@@ -69,7 +73,10 @@ def compute_progress_snapshot(task_id: str, *, db_path: str | Path | None = None
                     try:
                         arr = json.loads(raw_f)
                         if isinstance(arr, list):
-                            intent_facts += len(arr)
+                            for item in arr:
+                                norm_item = str(item or "").strip().lower()
+                                if norm_item:
+                                    unique_intent_facts.add(norm_item)
                     except Exception:
                         pass
 
@@ -86,6 +93,14 @@ def compute_progress_snapshot(task_id: str, *, db_path: str | Path | None = None
                 elif gr["graph"] == "asset":
                     graph_assets += int(gr["c"] or 0)
 
+        evidence_valid_facts = 0
+        if "evidence_facts" in tables:
+            ev_row = conn.execute(
+                "SELECT COUNT(*) AS c FROM evidence_facts WHERE task_id = ? AND validity = 'valid'",
+                (task_id,),
+            ).fetchone()
+            evidence_valid_facts = int(ev_row["c"] or 0) if ev_row else 0
+
         findings_count = 0
         if "findings" in tables:
             frow = conn.execute(
@@ -94,14 +109,16 @@ def compute_progress_snapshot(task_id: str, *, db_path: str | Path | None = None
             ).fetchone()
             findings_count = int(frow["c"] or 0) if frow else 0
 
-        total_facts = intent_facts + graph_facts
+        total_facts = len(unique_intent_facts) + graph_facts + evidence_valid_facts
         vec = f"assets={graph_assets}|facts={total_facts}|findings={findings_count}"
         fp = hashlib.sha256(vec.encode("utf-8")).hexdigest()[:16]
         return {
             "task_id": task_id,
             "completed_intents": completed_intents,
             "open_intents": open_intents,
+            "waiting_intents": waiting_intents,
             "facts_count": total_facts,
+            "evidence_valid_facts": evidence_valid_facts,
             "findings_count": findings_count,
             "graph_assets_count": graph_assets,
             "progress_fingerprint": fp,
@@ -126,31 +143,100 @@ def evaluate_autopilot_watchdog(
     soft_t = max(2, int(soft_threshold or 3))
     hard_t = max(soft_t + 1, int(hard_threshold or 6))
 
+    # Persist watchdog state in SQLite so stagnation streak survives restarts
+    target_db = _resolve_db_path(db_path)
+    now_iso = datetime.now(timezone.utc).isoformat()
     with _WATCHDOG_LOCK:
-        prev = _TASK_STATE.get(task_id)
+        prev: dict[str, Any] | None = None
+        if Path(target_db).exists():
+            try:
+                pconn = _gateway_connect(target_db, timeout=6.0)
+                pconn.row_factory = sqlite3.Row
+                try:
+                    pconn.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS autopilot_watchdog_state (
+                            task_id TEXT PRIMARY KEY,
+                            last_fp TEXT NOT NULL DEFAULT '',
+                            last_completed INTEGER NOT NULL DEFAULT 0,
+                            stagnant_streak INTEGER NOT NULL DEFAULT 0,
+                            updated_at TEXT NOT NULL DEFAULT ''
+                        )
+                        """
+                    )
+                    prow = pconn.execute(
+                        "SELECT * FROM autopilot_watchdog_state WHERE task_id = ? LIMIT 1",
+                        (task_id,),
+                    ).fetchone()
+                    if prow is not None:
+                        prev = {
+                            "last_fp": str(prow["last_fp"] or ""),
+                            "last_completed": int(prow["last_completed"] or 0),
+                            "stagnant_streak": int(prow["stagnant_streak"] or 0),
+                        }
+                finally:
+                    pconn.close()
+            except Exception:
+                prev = _TASK_STATE.get(task_id)
+        else:
+            prev = _TASK_STATE.get(task_id)
+
         if prev is None:
-            _TASK_STATE[task_id] = {
+            new_state = {
                 "last_fp": snap["progress_fingerprint"],
                 "last_completed": snap["completed_intents"],
                 "stagnant_streak": 0,
-                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": now_iso,
             }
             stagnant_streak = 0
         else:
             delta_completed = max(0, snap["completed_intents"] - int(prev["last_completed"]))
             if snap["progress_fingerprint"] != prev["last_fp"]:
-                # 有新增资产、事实或漏洞：进展熵恢复，连续空转计数归零
                 stagnant_streak = 0
-                prev["last_fp"] = snap["progress_fingerprint"]
-                prev["last_completed"] = snap["completed_intents"]
-                prev["stagnant_streak"] = 0
+                new_state = {
+                    "last_fp": snap["progress_fingerprint"],
+                    "last_completed": snap["completed_intents"],
+                    "stagnant_streak": 0,
+                    "updated_at": now_iso,
+                }
             elif delta_completed > 0:
                 stagnant_streak = int(prev["stagnant_streak"]) + delta_completed
-                prev["last_completed"] = snap["completed_intents"]
-                prev["stagnant_streak"] = stagnant_streak
+                new_state = {
+                    "last_fp": prev["last_fp"],
+                    "last_completed": snap["completed_intents"],
+                    "stagnant_streak": stagnant_streak,
+                    "updated_at": now_iso,
+                }
             else:
                 stagnant_streak = int(prev["stagnant_streak"])
-            prev["updated_at"] = datetime.now(timezone.utc).isoformat()
+                new_state = {
+                    "last_fp": prev["last_fp"],
+                    "last_completed": prev["last_completed"],
+                    "stagnant_streak": stagnant_streak,
+                    "updated_at": now_iso,
+                }
+        _TASK_STATE[task_id] = new_state
+        if Path(target_db).exists():
+            try:
+                pconn = _gateway_connect(target_db, timeout=6.0)
+                try:
+                    pconn.execute(
+                        """
+                        INSERT INTO autopilot_watchdog_state (task_id, last_fp, last_completed, stagnant_streak, updated_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(task_id) DO UPDATE SET
+                            last_fp = excluded.last_fp,
+                            last_completed = excluded.last_completed,
+                            stagnant_streak = excluded.stagnant_streak,
+                            updated_at = excluded.updated_at
+                        """,
+                        (task_id, new_state["last_fp"], new_state["last_completed"], new_state["stagnant_streak"], now_iso),
+                    )
+                    pconn.commit()
+                finally:
+                    pconn.close()
+            except Exception:
+                pass
 
     action = "healthy"
     paused_low_prio = 0
@@ -530,6 +616,11 @@ def controller_snapshot(task_id: str, *, db_path: str | Path | None = None) -> d
                 "SELECT state, COUNT(*) AS c FROM exploration_intents WHERE task_id = ? GROUP BY state", (task_id,)
             ).fetchall():
                 counts[f"intents_{r['state']}"] = int(r["c"] or 0)
+        if "swarm_tickets" in tables:
+            for r in conn.execute(
+                "SELECT state, COUNT(*) AS c FROM swarm_tickets WHERE task_id = ? GROUP BY state", (task_id,)
+            ).fetchall():
+                counts[f"tickets_{r['state']}"] = int(r["c"] or 0)
         if "findings" in tables:
             frow = conn.execute(
                 "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'pending_review' THEN 1 ELSE 0 END) AS pending"
@@ -550,6 +641,8 @@ def controller_snapshot(task_id: str, *, db_path: str | Path | None = None) -> d
                 or counts.get("targets_scanning", 0) > 0
                 or counts.get("intents_open", 0) > 0
                 or counts.get("intents_running", 0) > 0
+                or counts.get("tickets_open", 0) > 0
+                or counts.get("tickets_running", 0) > 0
             )
             if active:
                 stage = "working"

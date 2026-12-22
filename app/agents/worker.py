@@ -645,8 +645,12 @@ class Worker:
                         program_profile=getattr(self, "program_profile", None),
                         db_path=getattr(self.executor, "db_path_override", None),
                     )
-                except Exception:
-                    gate = {"tier": "normal", "allow_continue": True}
+                except Exception as exc:
+                    gate = {
+                        "tier": "blocked",
+                        "allow_continue": False,
+                        "stop_reason": f"预算网关检查异常，按安全优先原则中止继续调用：{type(exc).__name__}",
+                    }
                 if not gate.get("allow_continue", True):
                     stop_msg = str(gate.get("stop_reason") or "已达到成本预算上限，执行诚实终态收敛。")
                     self._emit(

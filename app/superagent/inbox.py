@@ -132,6 +132,8 @@ def build_attention_inbox(
                 "r.reproduced, r.verdict, f.created_at "
                 "FROM findings f JOIN reviews r ON r.finding_id = f.id "
                 "WHERE r.verdict = 'accepted' AND r.reproduced = 1 "
+                "AND COALESCE(r.user_status, '') != 'rejected' "
+                "AND COALESCE(f.status, '') != 'superseded' "
             )
             params: list[Any] = []
             if tid:

@@ -572,8 +572,36 @@ async def _compute_stats(session: AsyncSession, task_id: str) -> TaskStats:
     return stats
 
 
+def _strip_plaintext_auth_bindings(vault_dtos: list[dict]) -> list[dict]:
+    """Keep ONLY non-secret encrypted vault references on ``task.auth_bindings``."""
+    out: list[dict] = []
+    for d in vault_dtos or []:
+        if not isinstance(d, dict):
+            continue
+        out.append({
+            "credential_id": str(d.get("id") or ""),
+            "role_name": str(d.get("role_name") or ""),
+            "auth_kind": str(d.get("auth_kind") or ""),
+            "target": str(d.get("target_scope") or "*"),
+            "username": str(d.get("username") or ""),
+            "login_url": str(d.get("login_url") or ""),
+            "note": str(d.get("note") or ""),
+            "has_secret": True,
+            "vault_backed": True,
+        })
+    return out
+
+
 @router.post("", response_model=TaskResponse)
 async def create_task(req: CreateTaskRequest, session: AsyncSession = Depends(get_session)):
+    # Idempotency check by optional request_id
+    req_id = str(getattr(req, "request_id", "") or "").strip()[:64]
+    if req_id:
+        existing_task = (
+            await session.execute(select(Task).where(Task.request_id == req_id).limit(1))
+        ).scalar_one_or_none()
+        if existing_task is not None:
+            return _task_to_dto(existing_task)
     if req.target_source not in {"fofa", "manual", "both", "site"}:
         raise HTTPException(400, "target_source 必须是 fofa/manual/both/site")
     engine_name = req.engine or ""
@@ -616,6 +644,7 @@ async def create_task(req: CreateTaskRequest, session: AsyncSession = Depends(ge
         )
         model_config.pop("providers", None)
         model_config["inherit_global"] = False
+    raw_bindings = _dump_auth_bindings(req.auth_bindings)
     task = Task(
         name=req.name, src_type=normalize_src_type(req.src_type),
         track_mode=normalize_track_mode(req.track_mode),
@@ -624,17 +653,28 @@ async def create_task(req: CreateTaskRequest, session: AsyncSession = Depends(ge
         src_rules=req.src_rules, guard_ops=normalize_guard_ops(req.guard_ops), target_source=req.target_source,
         engine=engine_name, fofa_query=req.fofa_query,
         manual_targets=clean_manual_target_lines(req.manual_targets or []),
-        auth_bindings=_dump_auth_bindings(req.auth_bindings),
+        auth_bindings=[],
         model_config_json=model_config,
         fofa_config=fofa_cfg, concurrency=_clamp_task_concurrency(req.concurrency),
         deepen_cap=clamp_deepen_cap(req.deepen_cap),
-        status="created",
+        request_id=req_id,
+        task_version=1,
+        status="running" if bool(getattr(req, "auto_start", False)) else "created",
     )
     session.add(task)
+    await session.flush()
+    cap_specs: list[dict] = []
+    if raw_bindings:
+        try:
+            vault_dtos, cap_specs = await _sync_bindings_to_vault_and_swarm(session, task.id, raw_bindings)
+            # Persist ONLY non-secret encrypted vault references (zero plaintext secret in task.auth_bindings)
+            task.auth_bindings = _strip_plaintext_auth_bindings(vault_dtos)
+        except Exception:
+            logger.debug("auto vault sync skipped task=%s", task.id, exc_info=True)
     await session.commit()
     await session.refresh(task)
     # Riddle 1.0: every standard task created via unified "新建挖掘任务" automatically
-    # gets a Mandate policy and initial SwarmTicket seeds (zero separate Swarm form).
+    # gets a compatibility Mandate projection and initial SwarmTicket seeds.
     try:
         from app.superagent.mandate import upsert_mandate
 
@@ -663,15 +703,15 @@ async def create_task(req: CreateTaskRequest, session: AsyncSession = Depends(ge
                     objective=(task.name or "自主安全评估与漏洞实证")[:500],
                     priority=120.0,
                 )
-        if task.auth_bindings:
-            try:
-                _, cap_specs = await _sync_bindings_to_vault_and_swarm(session, task.id, list(task.auth_bindings))
-                await session.commit()
-                _publish_swarm_capabilities(task.id, cap_specs)
-            except Exception:
-                logger.debug("auto vault sync skipped task=%s", task.id, exc_info=True)
+        if cap_specs:
+            _publish_swarm_capabilities(task.id, cap_specs)
     except Exception:
         logger.debug("riddle 1.0 mandate/swarm auto-provision skipped task=%s", task.id, exc_info=True)
+    if bool(getattr(req, "auto_start", False)):
+        try:
+            await manager.ensure_running(task.id)
+        except Exception:
+            logger.debug("atomic auto_start skipped task=%s", task.id, exc_info=True)
     return _task_to_dto(task)
 
 
@@ -1040,18 +1080,33 @@ async def update_task(task_id: str, req: UpdateTaskRequest, session: AsyncSessio
         task.vuln_types = [v.strip() for v in req.vuln_types if str(v).strip()]
     if req.src_rules is not None:
         task.src_rules = req.src_rules
+    pending_cap_specs: list[dict] = []
+    scope_changed = False
     if req.guard_ops is not None:
         task.guard_ops = normalize_guard_ops(req.guard_ops)
+        scope_changed = True
     if req.target_source is not None:
         if req.target_source not in {"fofa", "manual", "both", "site"}:
             raise HTTPException(400, "target_source 必须是 fofa/manual/both/site")
         task.target_source = req.target_source
+        scope_changed = True
     if req.engine is not None:
         task.engine = req.engine
     if req.manual_targets is not None:
         task.manual_targets = clean_manual_target_lines(req.manual_targets)
+        scope_changed = True
     if req.auth_bindings is not None:
-        task.auth_bindings = _dump_auth_bindings(req.auth_bindings)
+        raw_upd_bindings = _dump_auth_bindings(req.auth_bindings)
+        if raw_upd_bindings:
+            try:
+                vault_dtos, pending_cap_specs = await _sync_bindings_to_vault_and_swarm(session, task.id, raw_upd_bindings)
+                task.auth_bindings = _strip_plaintext_auth_bindings(vault_dtos)
+            except Exception:
+                task.auth_bindings = []
+        else:
+            task.auth_bindings = []
+    if scope_changed:
+        task.task_version = int(getattr(task, "task_version", 1) or 1) + 1
     if req.concurrency is not None:
         task.concurrency = _clamp_task_concurrency(req.concurrency)
     if req.deepen_cap is not None:
@@ -1179,6 +1234,8 @@ async def update_task(task_id: str, req: UpdateTaskRequest, session: AsyncSessio
         task.fofa_config = cfg
 
     await session.commit()
+    if pending_cap_specs:
+        _publish_swarm_capabilities(task.id, pending_cap_specs)
     await session.refresh(task)
     stats = await _compute_stats(session, task_id)
     counts = _stats_counts(stats)
@@ -1205,6 +1262,12 @@ async def delete_task(task_id: str, session: AsyncSession = Depends(get_session)
 
     # 1) 先彻底停掉该任务的运行时，确保没有后台协程再往这些表写数据。
     await manager.stop(task_id)
+    try:
+        from app.superagent.task_chat_bridge import cancel_pending_requests_for_task
+
+        cancel_pending_requests_for_task(task_id, reason="task_deleted")
+    except Exception:
+        pass
 
     # 2) 过审漏洞孤立化：置空外键，脱离级联删除（任务删除后仍保留在漏洞档案库）。
     passed_ids = (await session.execute(
@@ -1605,6 +1668,7 @@ async def pause_task(task_id: str, session: AsyncSession = Depends(get_session))
     if not task:
         raise HTTPException(404, "任务不存在")
     task.status = "paused"
+    task.task_version = int(getattr(task, "task_version", 1) or 1) + 1
     await session.commit()
     await manager.pause(task_id)
     await session.refresh(task)
@@ -1617,8 +1681,15 @@ async def stop_task(task_id: str, session: AsyncSession = Depends(get_session)):
     if not task:
         raise HTTPException(404, "任务不存在")
     task.status = "stopped"
+    task.task_version = int(getattr(task, "task_version", 1) or 1) + 1
     await session.commit()
     await manager.stop(task_id)
+    try:
+        from app.superagent.task_chat_bridge import cancel_pending_requests_for_task
+
+        cancel_pending_requests_for_task(task_id, reason="task_stopped")
+    except Exception:
+        pass
     await session.refresh(task)
     return _task_to_dto(task)
 
@@ -1847,7 +1918,7 @@ async def import_smart_credentials(
 
     dtos, cap_specs = await _sync_bindings_to_vault_and_swarm(session, task_id, bindings)
     merged = list(task.auth_bindings or [])
-    merged.extend(bindings)
+    merged.extend(_strip_plaintext_auth_bindings(dtos))
     task.auth_bindings = merged[-200:]
     await session.commit()
     _publish_swarm_capabilities(task_id, cap_specs)

@@ -76,6 +76,10 @@ class Task(Base):
     planner_todo: Mapped[list] = mapped_column(JSON, default=list)
     # created / running / paused / stopped / idle
     status: Mapped[str] = mapped_column(String(20), default="created")
+    # 单调递增任务版本（每次暂停/停止/范围变更自增，阻断旧代次迟交写入）
+    task_version: Mapped[int] = mapped_column(Integer, default=1)
+    # 可选幂等创建请求 ID，防止双击/重试创建重复任务
+    request_id: Mapped[str] = mapped_column(String(64), default="", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
 
@@ -422,6 +426,9 @@ class ChatConversation(Base):
     agent_key: Mapped[str] = mapped_column(String(64), default="assistant", index=True)
     title: Mapped[str] = mapped_column(String(200), default="新对话")
     model_override: Mapped[str] = mapped_column(String(200), default="")
+    # 任务协作专属会话标识：general | task_input
+    task_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    purpose: Mapped[str] = mapped_column(String(32), default="general", index=True)
     pinned: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     pinned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)

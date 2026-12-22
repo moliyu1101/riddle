@@ -71,18 +71,25 @@ def _row_to_ticket(row: Any) -> SwarmTicket:
 
 
 def _is_parent_task_runnable(conn: Any, task_id: str) -> bool:
-    """Reject claiming tickets for tasks that are not explicitly ``running``.
+    """Reject claiming/completing tickets unless parent task is explicitly ``running``.
 
-    When a task row exists in ``tasks``, ONLY ``status == 'running'`` may claim new
-    tickets (``created``, ``paused``, ``stopped``, ``done``, ``error`` are blocked).
-    If no ``tasks`` table or row exists (isolated ticket-only unit tests), allow claim.
+    - If ``tasks`` table exists and has at least one row, a missing ``task_id``
+      (deleted parent task) MUST fail closed (returns ``False``).
+    - If no ``tasks`` table exists or the table is completely empty (isolated
+      ticket-only unit tests), allow claim.
     """
     try:
+        tbl = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='tasks'").fetchone()
+        if tbl is None:
+            return True
+        any_task = conn.execute("SELECT 1 FROM tasks LIMIT 1").fetchone()
+        if any_task is None:
+            return True
         row = conn.execute("SELECT status FROM tasks WHERE id = ? LIMIT 1", (str(task_id),)).fetchone()
     except Exception:
-        return True
+        return False
     if row is None:
-        return True
+        return False
     return str(row["status"] or "").strip().lower() == "running"
 
 
@@ -259,6 +266,15 @@ class SwarmFrontier:
 
         stale_task_id = ""
         with sync_connection(self.db_path, commit=True) as conn:
+            # Fail closed on late finalization when parent task is paused/stopped/deleted
+            if expected_bee_id and st in ("done", "exhausted"):
+                t_check = conn.execute("SELECT task_id FROM swarm_tickets WHERE id = ? LIMIT 1", (str(ticket_id),)).fetchone()
+                if t_check is not None:
+                    parent_tid = str(t_check["task_id"] or "")
+                    if not _is_parent_task_runnable(conn, parent_tid):
+                        stale_task_id = parent_tid
+                        _record_stale_result_audit(stale_task_id, ticket_id, expected_bee_id, expected_attempt, st, f"parent_task_not_running:{summary}")
+                        return None
             cur = conn.execute(
                 f"""
                 UPDATE swarm_tickets

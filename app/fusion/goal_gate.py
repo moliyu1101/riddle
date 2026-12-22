@@ -114,8 +114,8 @@ def validate_goals(goals: list[Any]) -> tuple[list[dict], list[str]]:
 
 
 def _evidence_match(goal: dict, item: Any) -> bool:
-    if not goal["match"]:
-        return True
+    if not goal.get("match"):
+        return False
     blob = _blob(item)
     return any(m in blob for m in goal["match"])
 
@@ -188,7 +188,7 @@ async def evaluate_task_goals(session, task_ids: list[str]) -> dict[str, dict]:
         return {}
     try:
         from sqlalchemy import select
-        from app.db.models import Finding, FusionGoal
+        from app.db.models import Finding, FusionGoal, Review
 
         goal_rows = (await session.execute(
             select(FusionGoal).where(FusionGoal.task_id.in_(ids)).order_by(FusionGoal.created_at)
@@ -208,10 +208,20 @@ async def evaluate_task_goals(session, task_ids: list[str]) -> dict[str, dict]:
             })
         configured_ids = list(by_task_goals.keys())
         finding_rows = (await session.execute(
-            select(Finding).where(Finding.task_id.in_(configured_ids), Finding.status != "superseded")
-        )).scalars().all()
+            select(Finding, Review)
+            .outerjoin(Review, Review.finding_id == Finding.id)
+            .where(Finding.task_id.in_(configured_ids), Finding.status != "superseded")
+        )).all()
         by_task_findings: dict[str, list[Any]] = {}
-        for f in finding_rows:
+        for f, rev in finding_rows:
+            if rev is not None:
+                if str(rev.user_status or "") == "rejected":
+                    continue
+                if str(rev.verdict or "") != "accepted":
+                    continue
+            else:
+                # Unreviewed findings cannot satisfy formal GoalGate completion
+                continue
             by_task_findings.setdefault(f.task_id, []).append(f)
 
         out: dict[str, dict] = {}

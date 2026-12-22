@@ -112,6 +112,10 @@ _MIGRATIONS = [
     ("fusion_traffic", "evidence_version", "INTEGER DEFAULT 0"),
     ("fusion_traffic", "body_blob_sha", "VARCHAR(64) DEFAULT ''"),
     ("exploration_intents", "depends_on", "JSON DEFAULT '[]'"),
+    ("tasks", "task_version", "INTEGER DEFAULT 1"),
+    ("tasks", "request_id", "VARCHAR(64) DEFAULT ''"),
+    ("chat_conversations", "task_id", "VARCHAR(64) DEFAULT ''"),
+    ("chat_conversations", "purpose", "VARCHAR(32) DEFAULT 'general'"),
 ]
 
 # 唯一索引：目标库(host)/漏洞库(dedup_key)的 DB 级查重兜底。

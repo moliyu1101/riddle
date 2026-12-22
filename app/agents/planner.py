@@ -268,17 +268,31 @@ def build_deterministic_reflection(
                 facts.append(s[:240])
     for f in findings:
         if isinstance(f, dict) and f.get("title"):
-            s = f"已证实漏洞：{f.get('title')} ({f.get('severity_claimed', '')}) @ {f.get('target_url', '')}"
+            is_verified = str(f.get("review_verdict") or "") == "accepted" and bool(f.get("reproduced"))
+            label = "已证实漏洞" if is_verified else "待复核候选问题"
+            s = f"{label}：{f.get('title')} ({f.get('severity_claimed', '')}) @ {f.get('target_url', '')}"
             if s not in facts:
                 facts.append(s[:240])
     facts = facts[:12]
 
     excluded = [str(x).strip()[:160] for x in (cog.get("excluded") or []) if str(x).strip()]
+    verdict_low = verdict.lower()
+    err_low = error.lower()
     if findings:
         titles = "、".join(str(f.get("title") or "")[:40] for f in findings[:3] if isinstance(f, dict))
-        reflection = f"实证产出 {len(findings)} 项安全问题（{titles}）；可基于已暴露接口或会话状态继续评估关联边界。"
+        verified_cnt = sum(1 for f in findings if isinstance(f, dict) and str(f.get("review_verdict") or "") == "accepted" and bool(f.get("reproduced")))
+        if verified_cnt:
+            reflection = f"实证产出 {verified_cnt} 项已复核漏洞（共 {len(findings)} 项候选：{titles}）；可基于已暴露接口或会话状态继续评估关联边界。"
+        else:
+            reflection = f"产出 {len(findings)} 项待复核候选问题（{titles}）；尚未经独立复核确认，暂不视为已证实结论。"
         terminal_state = "done"
-    elif "program profile" in error.lower() or "范围守卫" in error or "blocked" in verdict.lower():
+    elif any(tok in verdict_low or tok in err_low for tok in ("waiting_input", "awaiting_input")):
+        reflection = f"等待用户补充必要信息：{summary or error or '缺少输入'}；不计为耗尽或失败。"
+        terminal_state = "waiting_input"
+    elif any(tok in verdict_low or tok in err_low for tok in ("parse_error", "protocol_error", "timeout", "incomplete")):
+        reflection = f"执行未完整收敛（{verdict or 'incomplete'}）：{error or summary or '输出解析或超时'}；保留待重试，勿误判为已穷尽。"
+        terminal_state = "incomplete"
+    elif "program profile" in err_low or "范围守卫" in error or "blocked" in verdict_low:
         reflection = f"受合规策略或访问边界限制提前收敛：{error or summary or '目标阻断'}；后续避免对该受限端点重复发包。"
         terminal_state = "blocked"
     elif lead or excluded:

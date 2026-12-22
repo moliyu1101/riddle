@@ -676,10 +676,15 @@ def build_tiered_context_bundle(
     cross_task_reflections: list[str] | None = None,
     digests: list[dict[str, Any]] | None = None,
     discipline_blocks: list[str] | None = None,
+    critical_errata: list[str] | None = None,
     index_max_bytes: int = INDEX_MAX_BYTES,
     summary_max_bytes: int = SUMMARY_MAX_BYTES,
 ) -> dict[str, Any]:
-    """按 Index <= 3KB / Summary <= 12KB / Discipline 永不折叠契约组装上下文快照。"""
+    """按 Index <= 3KB / Summary <= 12KB / Critical Errata & Discipline 永不折叠契约组装上下文快照。"""
+    _ERRATA_MARKERS = (
+        "[更正]", "[撤回]", "[修订]", "[冲突]", "errata", "retracted",
+        "falsified", "revised", "missing_dependency", "stale_dependency", "已驳回", "已失效",
+    )
     untested_dims = [
         d["dimension"]
         for d in (coverage_matrix.get("dimensions") or [])
@@ -694,6 +699,22 @@ def build_tiered_context_bundle(
         f"[digest:{d['id']}] {d.get('host', '')}/{d.get('dimension', '')}({d.get('intents_count', 0)}意图)"
         for d in digest_list[:12]
     ]
+
+    # Hoist critical errata / retractions / dependency conflicts from ANY position in hot_facts (never truncated)
+    all_facts = [str(fc or "") for fc in (hot_facts or []) if str(fc or "").strip()]
+    errata_items: list[str] = []
+    for em in (critical_errata or []):
+        s = str(em or "").strip()
+        if s and s not in errata_items:
+            errata_items.append(s)
+    regular_facts: list[str] = []
+    for fc in all_facts:
+        low_fc = fc.lower()
+        if any(m in low_fc for m in _ERRATA_MARKERS):
+            if fc not in errata_items:
+                errata_items.append(fc)
+        else:
+            regular_facts.append(fc)
 
     # 1. Index 层（<= 3 KB）
     index_lines = [
@@ -717,7 +738,14 @@ def build_tiered_context_bundle(
     index_text, index_truncated = truncate_utf8_bytes(raw_index_text, index_max_bytes)
     index_bytes = utf8_byte_len(index_text)
 
-    # 2. Summary 层（<= 12 KB）
+    # 2. Summary 层（<= 12 KB）— explicitly count dropped/shortened items
+    kept_facts = regular_facts[:18]
+    dropped_facts_count = max(0, len(regular_facts) - len(kept_facts))
+    shortened_facts_count = sum(1 for fc in kept_facts if len(fc) > 260)
+    all_refs = [str(rf or "") for rf in (hot_reflections or []) if str(rf or "").strip()]
+    kept_refs = all_refs[:14]
+    dropped_reflections_count = max(0, len(all_refs) - len(kept_refs))
+
     summary_sections: list[str] = ["# [Summary 层 · 热点事实、双向反思与冷图摘要]"]
     if planner_todos:
         summary_sections.append(
@@ -728,14 +756,18 @@ def build_tiered_context_bundle(
                 if isinstance(t, dict)
             )
         )
-    if hot_facts:
+    if kept_facts:
+        note = ""
+        if dropped_facts_count or shortened_facts_count:
+            note = f"（已省略 {dropped_facts_count} 条，缩短 {shortened_facts_count} 条）"
         summary_sections.append(
-            "## 近期已证实事实（Hot Facts）\n" + "\n".join(f"- {fc[:260]}" for fc in hot_facts[:18])
+            f"## 近期已证实事实（Hot Facts）{note}\n" + "\n".join(f"- {fc[:260]}" for fc in kept_facts)
         )
-    if hot_reflections:
+    if kept_refs:
+        rnote = f"（已省略 {dropped_reflections_count} 条）" if dropped_reflections_count else ""
         summary_sections.append(
-            "## 本任务前序踩坑反思（勿重复无效死胡同）\n"
-            + "\n".join(f"- {rf[:280]}" for rf in hot_reflections[:14])
+            f"## 本任务前序踩坑反思（勿重复无效死胡同）{rnote}\n"
+            + "\n".join(f"- {rf[:280]}" for rf in kept_refs)
         )
     if cross_task_reflections:
         summary_sections.append(
@@ -752,19 +784,27 @@ def build_tiered_context_bundle(
     summary_text, summary_truncated = truncate_utf8_bytes(raw_summary_text, summary_max_bytes)
     summary_bytes = utf8_byte_len(summary_text)
 
-    # 3. Discipline 层（严禁截断，100% 原样保留）
+    # 3. Critical Errata 层（严禁截断，完整保留）
+    errata_text = ""
+    if errata_items:
+        errata_text = "\n".join(f"- {item}" for item in errata_items)
+
+    # 4. Discipline 层（严禁截断，100% 原样保留）
     clean_disc = [b.strip() for b in (discipline_blocks or []) if str(b or "").strip()]
     discipline_text = "\n\n".join(clean_disc)
     discipline_bytes = utf8_byte_len(discipline_text)
 
-    # 4. Raw 层按需引导说明
+    # 5. Raw 层按需引导说明
     raw_hint = (
         "# [Raw 层 · 零常驻按需读取说明]\n"
         "原始报文、兄弟 Worker 历史请求与冷图归档详情不在每轮重复塞入上下文；"
         "需要核查细节时，请按需调用 `expand_graph_digest(digest_id)` 或 `query_sibling_traces(keyword, host)`。"
     )
 
-    parts = [index_text, summary_text]
+    parts = [index_text]
+    if errata_text:
+        parts.append("# [Critical Errata · 高优更正与冲突提示]\n" + errata_text)
+    parts.append(summary_text)
     if discipline_text:
         parts.append("# [Discipline 层 · 不可折叠硬约束]\n" + discipline_text)
     parts.append(raw_hint)
@@ -773,6 +813,10 @@ def build_tiered_context_bundle(
     return {
         "prompt": full_prompt,
         "total_bytes": utf8_byte_len(full_prompt),
+        "dropped_facts_count": dropped_facts_count,
+        "shortened_facts_count": shortened_facts_count,
+        "dropped_reflections_count": dropped_reflections_count,
+        "critical_errata_count": len(errata_items),
         "layers": {
             "index": {
                 "bytes": index_bytes,
@@ -781,11 +825,20 @@ def build_tiered_context_bundle(
                 "truncated": index_truncated,
                 "text": index_text,
             },
+            "critical_errata": {
+                "bytes": utf8_byte_len(errata_text),
+                "never_folded": True,
+                "count": len(errata_items),
+                "text": errata_text,
+            },
             "summary": {
                 "bytes": summary_bytes,
                 "max_bytes": summary_max_bytes,
                 "utilization": round(summary_bytes / max(1, summary_max_bytes), 4),
                 "truncated": summary_truncated,
+                "dropped_facts_count": dropped_facts_count,
+                "shortened_facts_count": shortened_facts_count,
+                "dropped_reflections_count": dropped_reflections_count,
                 "text": summary_text,
             },
             "discipline": {

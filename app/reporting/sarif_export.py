@@ -131,7 +131,11 @@ def export_task_sarif(task_id: str, *, db_path: str | Path | None = None) -> dic
                        COALESCE(r.user_severity, r.severity_final, f.severity_claimed) AS severity,
                        r.reproduced, r.verdict
                 FROM findings f JOIN reviews r ON r.finding_id = f.id
-                WHERE f.task_id = ? AND r.verdict = 'accepted' AND r.reproduced = 1
+                WHERE f.task_id = ?
+                  AND r.verdict = 'accepted'
+                  AND r.reproduced = 1
+                  AND COALESCE(r.user_status, '') != 'rejected'
+                  AND COALESCE(f.status, '') != 'superseded'
                 ORDER BY f.created_at DESC
                 """,
                 (str(task_id),),

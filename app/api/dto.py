@@ -67,6 +67,8 @@ class CreateTaskRequest(BaseModel):
     engine_config: EngineConfigDTO = Field(default_factory=EngineConfigDTO)  # 引擎 Key/URL
     concurrency: int = 3
     deepen_cap: int = 2
+    request_id: str = ""                                       # 可选幂等请求 ID
+    auto_start: bool = False                                   # 原子创建后是否立即启动
 
 
 class PartialModelConfigDTO(BaseModel):
