@@ -54,21 +54,29 @@ class SwarmEngine:
             db_path=self.db_path,
         )
         res = bee.run(ticket, bee_id=bee_id)
-        final_state = "done" if res.status == "done" else ("blocked" if res.status == "blocked" else "failed")
-        self.frontier.complete_ticket(
+        if res.status == "done":
+            final_state = "done"
+        elif res.status in ("blocked", "incomplete"):
+            final_state = "blocked"
+        else:
+            final_state = "failed"
+        completed = self.frontier.complete_ticket(
             ticket.id,
             final_state,
             summary=res.summary,
             result=res.to_dict(),
             elapsed_ms=res.elapsed_ms,
+            expected_bee_id=bee_id,
+            expected_attempt=ticket.attempt_count,
         )
-        # Autonomous post-ticket evolution hook (never breaks Swarm execution)
-        try:
-            from app.knowledge_memory.evolution import distill_from_bee_result
+        # Only update experience/evolution if this completion was authoritatively accepted (CAS won)
+        if completed is not None and res.status not in ("protocol_error", "incomplete", "error"):
+            try:
+                from app.knowledge_memory.evolution import distill_from_bee_result
 
-            distill_from_bee_result(task_id, ticket, res, db_path=self.db_path)
-        except Exception:
-            pass
+                distill_from_bee_result(task_id, ticket, res, db_path=self.db_path)
+            except Exception:
+                pass
         return res
 
     def overview(self, task_id: str = "", *, limit: int = 50) -> dict[str, Any]:

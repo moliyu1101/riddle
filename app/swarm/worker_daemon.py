@@ -22,12 +22,32 @@ logger = logging.getLogger("riddle.swarm_daemon")
 
 
 def list_active_swarm_tasks(*, db_path: str | Path | None = None, limit: int = 50) -> list[str]:
+    """Return tasks with open tickets whose parent Task is strictly ``running``.
+
+    Explicitly excludes ``created``, ``paused``, ``stopped``, ``done``, and ``error``
+    tasks. If a ticket has no matching row in ``tasks`` (isolated ticket-only unit
+    tests), it remains eligible unless a ``tasks`` row forbids it.
+    """
     ensure_schema_once(db_path)
     with sync_connection(db_path) as conn:
-        rows = conn.execute(
-            "SELECT DISTINCT task_id FROM swarm_tickets WHERE state = 'open' ORDER BY created_at ASC LIMIT ?",
-            (max(1, min(int(limit), 200)),),
-        ).fetchall()
+        try:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT st.task_id
+                FROM swarm_tickets st
+                LEFT JOIN tasks t ON st.task_id = t.id
+                WHERE st.state = 'open'
+                  AND (t.id IS NULL OR LOWER(COALESCE(t.status, '')) = 'running')
+                ORDER BY st.created_at ASC
+                LIMIT ?
+                """,
+                (max(1, min(int(limit), 200)),),
+            ).fetchall()
+        except Exception:
+            rows = conn.execute(
+                "SELECT DISTINCT task_id FROM swarm_tickets WHERE state = 'open' ORDER BY created_at ASC LIMIT ?",
+                (max(1, min(int(limit), 200)),),
+            ).fetchall()
     return [str(r["task_id"]) for r in rows]
 
 
@@ -81,11 +101,33 @@ def main(argv: list[str] | None = None) -> int:
     pool_size = max(1, min(args.concurrency, 32))
     logger.info("Riddle 1.0 Swarm worker daemon starting: host=%s concurrency=%d", host, pool_size)
 
+    def _resolve_llm_for_task(task_id: str) -> Any:
+        try:
+            from app.db.models import Task
+            from app.db.session import SessionLocal
+            import asyncio
+
+            async def _fetch():
+                async with SessionLocal() as s:
+                    return await s.get(Task, task_id)
+
+            task_obj = asyncio.run(_fetch())
+            if task_obj is not None:
+                return llm_client_for_task(task_obj)
+        except Exception:
+            logger.debug("falling back to default LLM client for task=%s", task_id, exc_info=True)
+        try:
+            from app.llm.client import LLMClient
+
+            return LLMClient()
+        except Exception:
+            return None
+
     def _worker_slot() -> bool:
         tasks = list_active_swarm_tasks()
         if not tasks:
             return False
-        llm = llm_client_for_task(tasks[0])
+        llm = _resolve_llm_for_task(tasks[0])
         if llm is None:
             return False
         out = run_once(llm, task_id=tasks[0], max_rounds=args.max_rounds, worker_host=host)

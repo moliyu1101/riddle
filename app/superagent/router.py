@@ -72,7 +72,7 @@ async def launch_mandate_task(
             target_source="manual",
             concurrency=max(1, min(int(max_active_bees or 6), 16)),
             guard_ops=guard_ops,
-            status="idle",
+            status="created",
         )
         session.add(task)
         await session.flush()
@@ -140,14 +140,29 @@ async def launch_mandate_task(
         pass
 
     started = False
+    start_error = ""
     if auto_start:
         try:
             from app.orchestrator.manager import manager
 
-            await manager.start_task(task_id)
+            async with sf() as session:
+                t_row = await session.get(Task, task_id)
+                if t_row is not None:
+                    t_row.status = "running"
+                    await session.commit()
+            await manager.ensure_running(task_id)
             started = True
         except Exception as exc:
+            start_error = f"{type(exc).__name__}: {exc}"
             logger.warning("superagent auto_start failed task=%s err=%s", task_id, exc)
+            try:
+                async with sf() as session:
+                    t_row = await session.get(Task, task_id)
+                    if t_row is not None and t_row.status == "running":
+                        t_row.status = "created"
+                        await session.commit()
+            except Exception:
+                pass
 
     record_audit_event(
         "superagent.mandate.launch",
@@ -170,6 +185,7 @@ async def launch_mandate_task(
         "targets_added": len(norm_targets),
         "swarm_tickets_seeded": len(seeded_tickets),
         "started": started,
+        "start_error": start_error,
         "mandate": mandate.to_dict(),
         "detail_url": f"/function/tasks/detail?id={task_id}",
     }

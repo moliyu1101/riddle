@@ -10,8 +10,8 @@ services:
     image: riddle:latest
     container_name: riddle
     ports:
-      # 宿主机端口:容器端口。改宿主机端口：在 .env 里设 RIDDLE_HOST_PORT
-      - "${RIDDLE_HOST_PORT:-18800}:18800"
+      # 默认仅绑定本机回环；公网暴露前务必设置 RIDDLE_API_TOKEN 并显式配置 RIDDLE_BIND_HOST=0.0.0.0
+      - "${RIDDLE_BIND_HOST:-127.0.0.1}:${RIDDLE_HOST_PORT:-18800}:18800"
     env_file:
       - .env
     environment:

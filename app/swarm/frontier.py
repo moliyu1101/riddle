@@ -70,6 +70,43 @@ def _row_to_ticket(row: Any) -> SwarmTicket:
     )
 
 
+def _is_parent_task_runnable(conn: Any, task_id: str) -> bool:
+    """Reject claiming tickets for tasks that are not explicitly ``running``.
+
+    When a task row exists in ``tasks``, ONLY ``status == 'running'`` may claim new
+    tickets (``created``, ``paused``, ``stopped``, ``done``, ``error`` are blocked).
+    If no ``tasks`` table or row exists (isolated ticket-only unit tests), allow claim.
+    """
+    try:
+        row = conn.execute("SELECT status FROM tasks WHERE id = ? LIMIT 1", (str(task_id),)).fetchone()
+    except Exception:
+        return True
+    if row is None:
+        return True
+    return str(row["status"] or "").strip().lower() == "running"
+
+
+def _record_stale_result_audit(task_id: str, ticket_id: str, bee_id: str, attempt: int | None, state: str, summary: str) -> None:
+    try:
+        from app.rbac_audit import record_audit_event
+
+        record_audit_event(
+            "swarm.stale_result_rejected",
+            actor=str(bee_id or "unknown_bee"),
+            resource_type="swarm_ticket",
+            resource_id=str(ticket_id),
+            outcome="rejected",
+            detail={
+                "task_id": str(task_id),
+                "expected_attempt": attempt,
+                "attempted_state": str(state),
+                "summary": str(summary or "")[:300],
+            },
+        )
+    except Exception:
+        pass
+
+
 class SwarmFrontier:
     """Thread- and multi-process-safe Swarm ticket frontier backed by unified DB gateway."""
 
@@ -174,6 +211,8 @@ class SwarmFrontier:
 
         now = _now_iso()
         with sync_connection(self.db_path, commit=True) as conn:
+            if not _is_parent_task_runnable(conn, task_id):
+                return None
             candidates = [_row_to_ticket(r) for r in conn.execute(sql, params).fetchall()]
             if not candidates:
                 return None
@@ -203,19 +242,32 @@ class SwarmFrontier:
         summary: str = "",
         result: dict[str, Any] | None = None,
         elapsed_ms: int = 0,
+        expected_bee_id: str = "",
+        expected_attempt: int | None = None,
     ) -> SwarmTicket | None:
-        st = state if state in ("done", "blocked", "failed", "exhausted", "open") else "done"
+        st = state if state in ("done", "blocked", "failed", "exhausted", "open") else "failed"
         now = _now_iso()
+        where_clauses = ["id = ?"]
+        where_params: list[Any] = [str(ticket_id)]
+        if expected_bee_id:
+            where_clauses.append("state = 'running'")
+            where_clauses.append("claimed_by_bee_id = ?")
+            where_params.append(str(expected_bee_id))
+        if expected_attempt is not None:
+            where_clauses.append("attempt_count = ?")
+            where_params.append(int(expected_attempt))
+
+        stale_task_id = ""
         with sync_connection(self.db_path, commit=True) as conn:
-            conn.execute(
-                """
+            cur = conn.execute(
+                f"""
                 UPDATE swarm_tickets
                 SET state = ?,
                     result_summary = ?,
                     result_json = ?,
                     elapsed_ms = COALESCE(elapsed_ms, 0) + ?,
                     updated_at = ?
-                WHERE id = ?
+                WHERE {' AND '.join(where_clauses)}
                 """,
                 (
                     st,
@@ -223,10 +275,17 @@ class SwarmFrontier:
                     json.dumps(dict(result or {}), ensure_ascii=False),
                     max(0, int(elapsed_ms or 0)),
                     now,
-                    str(ticket_id),
+                    *where_params,
                 ),
             )
-            row = conn.execute("SELECT * FROM swarm_tickets WHERE id = ?", (str(ticket_id),)).fetchone()
+            if int(cur.rowcount or 0) == 0:
+                existing = conn.execute("SELECT task_id FROM swarm_tickets WHERE id = ? LIMIT 1", (str(ticket_id),)).fetchone()
+                stale_task_id = str(existing["task_id"]) if existing is not None else ""
+                row = None
+            else:
+                row = conn.execute("SELECT * FROM swarm_tickets WHERE id = ?", (str(ticket_id),)).fetchone()
+        if row is None and (expected_bee_id or expected_attempt is not None):
+            _record_stale_result_audit(stale_task_id, ticket_id, expected_bee_id, expected_attempt, st, summary)
         return _row_to_ticket(row) if row is not None else None
 
     def reopen_ticket(self, ticket_id: str, *, reason: str = "") -> SwarmTicket | None:

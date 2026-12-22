@@ -46,6 +46,7 @@ class SwarmBeeResult:
     candidates: list[dict[str, Any]] = field(default_factory=list)
     rounds_used: int = 0
     tokens_used: int = 0
+    tokens_source: str = "measured"  # measured | estimated
     elapsed_ms: int = 0
     recalled_experience_ids: list[str] = field(default_factory=list)
 
@@ -59,6 +60,7 @@ class SwarmBeeResult:
             "candidates": self.candidates,
             "rounds_used": self.rounds_used,
             "tokens_used": self.tokens_used,
+            "tokens_source": self.tokens_source,
             "elapsed_ms": self.elapsed_ms,
             "recalled_experience_ids": self.recalled_experience_ids,
         }
@@ -255,6 +257,7 @@ class SwarmBee:
         tools = self.registry.export_schemas()
         rounds_used = 0
         tokens_used = 0
+        tokens_source = "measured"
         last_sig = ""
         repeat_count = 0
 
@@ -266,6 +269,7 @@ class SwarmBee:
                 step_tokens = int(usage.get("total_tokens") or 0) if isinstance(usage, dict) else 0
                 if step_tokens <= 0:
                     step_tokens = 250
+                    tokens_source = "estimated"
                 tokens_used += step_tokens
                 self.fission.record_token_usage(self.task_id, step_tokens)
 
@@ -314,11 +318,12 @@ class SwarmBee:
                     continue
 
                 parsed = self._parse_final_json(str(content or ""))
+                final_status = str(parsed.get("status") or "protocol_error")
                 elapsed = int((time.perf_counter() - t0) * 1000)
                 update_bee_heartbeat(
                     active_bee_id,
-                    state="completed",
-                    focus=parsed.get("summary") or "completed",
+                    state="completed" if final_status in ("done", "blocked", "failed") else "error",
+                    focus=parsed.get("summary") or final_status,
                     rounds_used=rounds_used,
                     tokens_used=tokens_used,
                     db_path=self.db_path,
@@ -326,25 +331,27 @@ class SwarmBee:
                 return SwarmBeeResult(
                     bee_id=active_bee_id,
                     ticket_id=ticket.id,
-                    status=str(parsed.get("status") or "done"),
+                    status=final_status,
                     summary=str(parsed.get("summary") or str(content or "")[:500]),
                     facts=list(parsed.get("facts") or []),
                     candidates=list(parsed.get("candidates") or []),
                     rounds_used=rounds_used,
                     tokens_used=tokens_used,
+                    tokens_source=tokens_source,
                     elapsed_ms=elapsed,
                     recalled_experience_ids=list(self._last_recalled_exp_ids),
                 )
 
             elapsed = int((time.perf_counter() - t0) * 1000)
-            update_bee_heartbeat(active_bee_id, state="completed", focus="max_rounds_reached", rounds_used=rounds_used, tokens_used=tokens_used, db_path=self.db_path)
+            update_bee_heartbeat(active_bee_id, state="incomplete", focus="max_rounds_reached", rounds_used=rounds_used, tokens_used=tokens_used, db_path=self.db_path)
             return SwarmBeeResult(
                 bee_id=active_bee_id,
                 ticket_id=ticket.id,
-                status="done",
-                summary=f"达到短周期上限 ({self.max_rounds} 轮)，自动收口",
+                status="incomplete",
+                summary=f"达到短周期上限 ({self.max_rounds} 轮)，尚未得出正式结论",
                 rounds_used=rounds_used,
                 tokens_used=tokens_used,
+                tokens_source=tokens_source,
                 elapsed_ms=elapsed,
                 recalled_experience_ids=list(self._last_recalled_exp_ids),
             )
@@ -358,6 +365,7 @@ class SwarmBee:
                 summary=f"{type(exc).__name__}: {exc}",
                 rounds_used=rounds_used,
                 tokens_used=tokens_used,
+                tokens_source=tokens_source,
                 elapsed_ms=elapsed,
                 recalled_experience_ids=list(self._last_recalled_exp_ids),
             )
@@ -366,11 +374,18 @@ class SwarmBee:
     def _parse_final_json(text: str) -> dict[str, Any]:
         clean = text.strip()
         if clean.startswith("```"):
-            clean = clean.strip("`").lstrip("json").strip()
+            clean = clean.strip("`")
+            if clean.lower().startswith("json"):
+                clean = clean[4:].strip()
         try:
             obj = json.loads(clean)
             if isinstance(obj, dict):
+                raw_status = str(obj.get("status") or "").strip().lower()
+                if raw_status not in ("done", "blocked", "failed"):
+                    obj["status"] = "protocol_error"
+                else:
+                    obj["status"] = raw_status
                 return obj
         except Exception:
             pass
-        return {"status": "done", "summary": text[:500], "facts": [], "candidates": []}
+        return {"status": "protocol_error", "summary": f"invalid_json_output: {text[:400]}", "facts": [], "candidates": []}

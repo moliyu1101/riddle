@@ -15,11 +15,13 @@ Zero-human closed-loop learning after every SwarmTicket:
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from app.db.gateway import resolve_sync_db_path
 from app.knowledge_memory.vector_store import VectorExperienceStore, log_evolution_event
 
 _SECRET_PATTERNS = re.compile(
@@ -129,7 +131,11 @@ def maybe_promote_to_skill(
     short_hash = hashlib.sha1(exp_id.encode("utf-8")).hexdigest()[:6]
     skill_name = f"auto-{fp_slug}-{short_hash}"
 
-    root = skills_root or (Path(__file__).resolve().parents[2] / "skills_packages")
+    if skills_root is not None:
+        root = skills_root
+    else:
+        env_dir = os.environ.get("RIDDLE_SKILLS_DATA_DIR", "").strip()
+        root = Path(env_dir) if env_dir else (Path(resolve_sync_db_path(db_path)).resolve().parent / "promoted_skills")
     skill_dir = root / skill_name
     skill_dir.mkdir(parents=True, exist_ok=True)
     title = f"[自进化] {exp['fingerprint']} {exp['kind']}"
@@ -190,27 +196,33 @@ def distill_from_bee_result(
     recalled_ids = list(getattr(bee_result, "recalled_experience_ids", None) or [])
 
     actions: dict[str, Any] = {"ok": True, "credit_updated": 0, "distilled_ids": [], "promoted": [], "pruned": 0}
+    if status in ("protocol_error", "incomplete", "error"):
+        # Invalid protocol outputs or exhausted rounds NEVER grant positive experience credit or distill verified playbooks
+        actions["skipped_reason"] = f"non_terminal_or_invalid_status:{status}"
+        return actions
+
     low_sum = f"{summary} {' '.join(str(x) for x in facts)}".lower()
     is_disproved = any(sig in low_sum for sig in _NEG_SIGNALS)
-    has_confirmed_vuln = status == "done" and not is_disproved and (t_kind == "verify_peer" or bool(candidates))
+    has_explicit_verified_cand = any(isinstance(c, dict) and bool(c.get("verified")) for c in candidates)
+    is_peer_verified = status == "done" and not is_disproved and (t_kind == "verify_peer" or has_explicit_verified_cand)
 
-    # 1. Closed-loop credit assignment on recalled experiences
+    # 1. Closed-loop credit assignment on recalled experiences (ONLY on authoritative peer-verified or explicit disproof)
     for eid in recalled_ids:
-        if status == "done" and not is_disproved:
+        if is_peer_verified:
             store.record_outcome(eid, succeeded=True, host=t_host)
             actions["credit_updated"] += 1
             promo = maybe_promote_to_skill(eid, db_path=db_path)
             if promo.get("promoted") and promo.get("reason") != "already_promoted":
                 actions["promoted"].append(promo["skill_name"])
-        elif status in ("failed", "error") or is_disproved:
+        elif status == "failed" or is_disproved:
             store.record_outcome(eid, succeeded=False, host=t_host)
             actions["credit_updated"] += 1
 
     blob = f"{t_title} {t_url} {summary} {' '.join(str(x) for x in facts[:6])}"
     fp = _detect_fingerprint_label(blob, t_host)
 
-    # 2. Positive distillation (verified finding / peer-verified confirmation)
-    if has_confirmed_vuln and (t_kind == "verify_peer" or candidates):
+    # 2. Positive distillation (strictly requires peer-verified confirmation or explicit verified=True candidate)
+    if is_peer_verified:
         cand = candidates[0] if candidates and isinstance(candidates[0], dict) else {}
         payload_tpl = sanitize_experience_text(str(cand.get("poc") or cand.get("payload") or t_url), host=t_host)
         method_sum = sanitize_experience_text(
