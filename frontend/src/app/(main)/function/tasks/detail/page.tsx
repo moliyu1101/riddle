@@ -62,6 +62,7 @@ import {
   riddleApi,
   riddleFetch,
 } from "@/lib/riddle-api";
+import { type TaskTimelineResponse, v3Api } from "@/lib/v3-api";
 import { cn } from "@/lib/utils";
 
 import { CreateTaskDialog } from "../_components/create-task-dialog";
@@ -134,6 +135,28 @@ function TaskDetailInner() {
   const [traceTarget, setTraceTarget] = React.useState<{ id: string; label: string } | null>(null);
   const [traceEvents, setTraceEvents] = React.useState<Array<Record<string, unknown>>>([]);
   const [traceLoading, setTraceLoading] = React.useState(false);
+
+  // Trusted Task Timeline (loaded strictly on-demand, zero polling overhead)
+  const [timelineData, setTimelineData] = React.useState<TaskTimelineResponse | null>(null);
+  const [timelineLoading, setTimelineLoading] = React.useState(false);
+
+  const loadTimeline = React.useCallback(async () => {
+    if (!taskId) return;
+    setTimelineLoading(true);
+    try {
+      setTimelineData(await v3Api.getTaskTimeline(taskId));
+    } catch {
+      setTimelineData(null);
+    } finally {
+      setTimelineLoading(false);
+    }
+  }, [taskId]);
+
+  React.useEffect(() => {
+    if (activeTab === "timeline") {
+      void loadTimeline();
+    }
+  }, [activeTab, loadTimeline]);
 
   const loadCore = React.useCallback(
     async (quiet = false) => {
@@ -475,6 +498,9 @@ function TaskDetailInner() {
               <TabsTrigger value="graph" className="h-7 px-3 text-xs">
                 蜂群图谱
               </TabsTrigger>
+              <TabsTrigger value="timeline" className="h-7 px-3 text-xs">
+                可信时间线
+              </TabsTrigger>
               <TabsTrigger value="findings" className="h-7 px-3 text-xs">
                 漏洞发现 ({findings.length})
               </TabsTrigger>
@@ -619,6 +645,66 @@ function TaskDetailInner() {
               </div>
               <AutonomyGraphView taskId={taskId} />
               <IntentFrontierPanel taskId={taskId} data={intentsData} onRefresh={() => loadCore(true)} />
+            </TabsContent>
+
+            <TabsContent value="timeline" className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-card px-4 py-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="font-semibold">可信任务时间线</span>
+                  {timelineData ? (
+                    <>
+                      <Badge variant="outline" className="font-mono text-[10px]">
+                        期望状态: {timelineData.requested_status}
+                      </Badge>
+                      <Badge
+                        variant={timelineData.runtime_confirmed_status === "running" ? "default" : "secondary"}
+                        className="font-mono text-[10px]"
+                      >
+                        运行确认: {timelineData.runtime_confirmed_status}
+                      </Badge>
+                      <Badge variant="outline" className="font-mono text-[10px]">
+                        模式: {timelineData.execution_mode}
+                      </Badge>
+                      <span className="text-muted-foreground tabular-nums">
+                        预算 {timelineData.budget_used_tokens.toLocaleString()} / {timelineData.max_token_budget.toLocaleString()}
+                      </span>
+                      <span className="text-muted-foreground tabular-nums">
+                        已核验 {timelineData.verified_count} · 未决 {timelineData.unresolved_count} · 迟到拦截 {timelineData.stale_rejections}
+                      </span>
+                    </>
+                  ) : null}
+                </div>
+                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void loadTimeline()} disabled={timelineLoading}>
+                  <RefreshCw className={cn("mr-1 size-3", timelineLoading && "animate-spin")} /> 刷新时间线
+                </Button>
+              </div>
+
+              <div className="divide-y divide-border/60 rounded-xl border border-border/80 bg-card">
+                {timelineLoading && !timelineData ? (
+                  <div className="py-10 text-center text-xs text-muted-foreground">正在聚合权威状态与证据版本…</div>
+                ) : (timelineData?.events ?? []).length === 0 ? (
+                  <div className="py-10 text-center text-xs text-muted-foreground">暂无可追溯事件。</div>
+                ) : (
+                  (timelineData?.events ?? []).map((ev) => (
+                    <div key={ev.id} className="flex flex-wrap items-center gap-2.5 px-4 py-2.5 text-xs">
+                      <Badge
+                        variant={ev.category === "stale_rejection" ? "destructive" : "outline"}
+                        className="shrink-0 font-mono text-[10px]"
+                      >
+                        {ev.category}
+                      </Badge>
+                      <span className="min-w-0 flex-1 truncate font-medium">{ev.summary}</span>
+                      {ev.evidence_version != null ? (
+                        <Badge variant="secondary" className="font-mono text-[10px]">v{ev.evidence_version}</Badge>
+                      ) : null}
+                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{ev.actor || "system"}</span>
+                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                        {(ev.timestamp || "").slice(0, 19).replace("T", " ")}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
             </TabsContent>
 
             <TabsContent value="findings" className="space-y-3">

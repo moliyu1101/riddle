@@ -297,6 +297,8 @@ export const v3Api = {
     v1Request<{ ok: boolean; compiled: number; skipped: number }>("/evolution/compile-intel", {
       method: "POST",
     }),
+  getTaskTimeline: (taskId: string, limit = 120) =>
+    v1Request<TaskTimelineResponse>(`/tasks/${encodeURIComponent(taskId)}/timeline?limit=${limit}`),
 };
 
 export interface SuperAgentStatusResponse {
@@ -506,6 +508,35 @@ export interface EvolutionEventItem {
   target_ref: string;
   detail: Record<string, unknown>;
   created_at: string;
+}
+
+export interface TaskTimelineEvent {
+  id: string;
+  timestamp: string;
+  category: "authorization" | "lifecycle" | "ticket" | "evidence" | "finding" | "stale_rejection" | string;
+  actor: string;
+  status: string;
+  summary: string;
+  evidence_version?: number | null;
+  ref_id: string;
+  detail: Record<string, unknown>;
+}
+
+export interface TaskTimelineResponse {
+  task_id: string;
+  task_name: string;
+  requested_status: string;
+  runtime_confirmed_status: string;
+  execution_mode: string;
+  mandate_id: string;
+  scope_hosts: string[];
+  forbidden_actions: string[];
+  budget_used_tokens: number;
+  max_token_budget: number;
+  verified_count: number;
+  unresolved_count: number;
+  stale_rejections: number;
+  events: TaskTimelineEvent[];
 }
 
 export interface EvolutionOverviewResponse {

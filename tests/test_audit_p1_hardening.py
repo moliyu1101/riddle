@@ -131,3 +131,51 @@ def test_backup_archive_includes_evidence_blobs_and_key_fingerprint_not_secret(t
         assert manifest["evidence_blob_count"] == 1
         assert manifest["vault_key_fingerprint"].startswith("sha256:")
         assert "abc123.bin" in manifest["evidence_blob_digests"]
+
+
+def test_trusted_task_timeline_endpoint(tmp_path: Path, monkeypatch):
+    from app.api.v1 import timeline as timeline_api
+    from app.db import session as db_session
+    from app.evidence_graph.graph import EvidenceGraph
+    from app.swarm.frontier import SwarmFrontier
+
+    db = tmp_path / "timeline.db"
+    monkeypatch.setattr(db_session, "DB_PATH", str(db))
+
+    async def _seed():
+        eng = create_async_engine(f"sqlite+aiosqlite:///{db}")
+        async with eng.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        maker = async_sessionmaker(eng, expire_on_commit=False)
+        async with maker() as s:
+            s.add(Task(id="t_tl_1", name="Timeline Audit", src_type="enterprise", status="paused"))
+            await s.commit()
+        await eng.dispose()
+
+    asyncio.run(_seed())
+    upsert_mandate("t_tl_1", goal="audit timeline", scope_hosts=["tl.example.com"], max_token_budget=120000, db_path=db)
+    frontier = SwarmFrontier(db_path=db)
+    tk = frontier.enqueue_ticket(task_id="t_tl_1", kind="explore", target_url="https://tl.example.com/", title="seed")
+    EvidenceGraph(db_path=db).assert_fact(
+        task_id="t_tl_1",
+        fact_key="auth_mode",
+        subject="tl.example.com",
+        predicate="uses_jwt",
+        value=True,
+    )
+
+    app = FastAPI()
+    app.include_router(timeline_api.router, prefix="/api/v1")
+    client = TestClient(app)
+    resp = client.get("/api/v1/tasks/t_tl_1/timeline")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["task_id"] == "t_tl_1"
+    assert body["requested_status"] == "paused"
+    assert body["runtime_confirmed_status"] == "paused"
+    assert body["max_token_budget"] == 120000
+    assert body["execution_mode"] == "hybrid_swarm_tickets"
+    cats = {e["category"] for e in body["events"]}
+    assert {"lifecycle", "authorization", "ticket", "evidence"}.issubset(cats)
+    assert tk is not None
+

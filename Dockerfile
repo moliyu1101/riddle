@@ -1,5 +1,5 @@
-﻿# ===== 阶段 1：构建 Vue 前端 =====
-FROM node:20-slim AS frontend
+﻿# ===== 阶段 1：构建 Next.js 前端（Node 24 LTS） =====
+FROM node:24-slim AS frontend
 WORKDIR /fe
 # npm ci 严格按 package-lock.json 安装：构建可复现，不随上游 minor/patch 浮动
 COPY frontend/package.json frontend/package-lock.json ./

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, riddle-1.0]
   pull_request:
 
 jobs:
@@ -19,6 +19,9 @@ jobs:
           pip install -r requirements.txt -r requirements-dev.txt
       - name: Compile check
         run: python -m compileall -q app tests
+      - name: Blank DB Alembic migration check
+        run: |
+          DB_PATH=/tmp/ci_blank_alembic.db python -m alembic upgrade head
       - name: Dockerfile syntax sanity check
         run: |
           python -c "from pathlib import Path; txt=Path('Dockerfile').read_text(encoding='utf-8'); assert '\\\\n    ||' not in txt and '\\\\n' not in txt.replace('\\\\n\"', ''), 'Found literal backslash-n in Dockerfile'"
@@ -33,7 +36,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
       - name: Install & verify frontend
         run: |
           cd frontend
