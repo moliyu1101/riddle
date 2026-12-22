@@ -650,8 +650,22 @@ export default function SkillsStudioPage() {
                           <span className="truncate font-mono font-semibold">{e.fingerprint || e.kind}</span>
                           {e.status === "promoted" ? <Badge className="h-4 px-1.5 text-[10px]">已晋升技能</Badge> : null}
                           {e.status === "archived" ? <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">已淘汰</Badge> : null}
+                          {e.status === "revoked" ? (
+                            <Badge variant="outline" className="h-4 border-rose-500/45 bg-rose-500/10 px-1.5 text-[10px] text-rose-700 dark:text-rose-300">
+                              已撤回
+                            </Badge>
+                          ) : (e.independent_eval_count ?? 0) === 0 ? (
+                            <Badge variant="outline" className="h-4 border-amber-500/45 bg-amber-500/10 px-1.5 text-[10px] text-amber-700 dark:text-amber-300">
+                              尚未验证
+                            </Badge>
+                          ) : null}
                         </div>
                         <p className="line-clamp-2 text-[11px] text-muted-foreground">{e.method_summary}</p>
+                        {e.status === "revoked" && e.revocation_reason ? (
+                          <p className="text-[10px] text-rose-600 dark:text-rose-400">撤回原因：{e.revocation_reason}</p>
+                        ) : e.source_ref ? (
+                          <p className="font-mono text-[10px] text-muted-foreground/80">来源：{e.source_ref}</p>
+                        ) : null}
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
                         <Button

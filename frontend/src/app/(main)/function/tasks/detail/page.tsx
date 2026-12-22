@@ -125,6 +125,10 @@ function TaskDetailInner() {
   const [intercepts, setIntercepts] = React.useState<InterceptItem[]>([]);
 
   const [modelInfo, setModelInfo] = React.useState<TaskModelSwitchInfo | null>(null);
+  const [inputReqInfo, setInputReqInfo] = React.useState<{ pending_count: number; conversation_id: string }>({
+    pending_count: 0,
+    conversation_id: "",
+  });
   const [modelPopoverOpen, setModelPopoverOpen] = React.useState(false);
   const [customModelInput, setCustomModelInput] = React.useState("");
   const [switchingModel, setSwitchingModel] = React.useState(false);
@@ -163,7 +167,7 @@ function TaskDetailInner() {
       if (!taskId) return;
       if (!quiet) setLoading(true);
       try {
-        const [tRes, bRes, tgRes, fRes, kRes, gRes, grRes, itRes, crRes, icRes, ssRes] = await Promise.allSettled([
+        const [tRes, bRes, tgRes, fRes, kRes, gRes, grRes, itRes, crRes, icRes, ssRes, irRes] = await Promise.allSettled([
           riddleApi.getTask(taskId),
           riddleApi.getTaskBoard(taskId),
           riddleApi.getTaskTargets(taskId, targetStatus, 200),
@@ -175,6 +179,7 @@ function TaskDetailInner() {
           riddleApi.listTaskCredentials(taskId),
           riddleApi.listIntercepts({ task_id: taskId }),
           riddleApi.listTaskSessions(taskId),
+          riddleApi.listTaskInputRequests(taskId, "pending"),
         ]);
         if (tRes.status === "fulfilled") setTask(tRes.value);
         if (bRes.status === "fulfilled") setBoard(bRes.value as BoardPayload);
@@ -187,6 +192,12 @@ function TaskDetailInner() {
         if (crRes.status === "fulfilled") setCredentials(crRes.value);
         if (icRes.status === "fulfilled") setIntercepts(icRes.value.items ?? []);
         if (ssRes.status === "fulfilled") setModelInfo(ssRes.value.model_info);
+        if (irRes.status === "fulfilled") {
+          setInputReqInfo({
+            pending_count: irRes.value.pending_count ?? 0,
+            conversation_id: irRes.value.conversation_id ?? "",
+          });
+        }
       } finally {
         setLoading(false);
       }
@@ -317,6 +328,19 @@ function TaskDetailInner() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {inputReqInfo.pending_count > 0 ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 border-amber-500/45 bg-amber-500/10 text-xs text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+              asChild
+            >
+              <Link href={inputReqInfo.conversation_id ? `/chat?c=${encodeURIComponent(inputReqInfo.conversation_id)}` : "/chat"}>
+                <span>有 {inputReqInfo.pending_count} 项待补充</span>
+                <span>→ 智能对话</span>
+              </Link>
+            </Button>
+          ) : null}
           <Popover open={modelPopoverOpen} onOpenChange={setModelPopoverOpen}>
             <PopoverTrigger asChild>
               <Button variant="outline" size="sm" className="h-8 gap-1.5 font-mono text-xs">

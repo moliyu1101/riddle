@@ -471,6 +471,36 @@ def _atomic_primitive_specs() -> list[ToolSpec]:
             core=True,
         ),
         ToolSpec(
+            name="request_human_input",
+            description="仅当确实缺失必要凭据、附件或业务口径且无法自主推断时调用，向 /chat 任务协作会话发起局部待补充请求（其余工作不阻塞）。",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "prompt_text": {"type": "string"},
+                    "reason_kind": {"type": "string", "enum": ["missing_credential", "missing_attachment", "business_clarification", "scope_confirm", "other"]},
+                    "material_key": {"type": "string"},
+                    "is_secret": {"type": "boolean"},
+                    "options": {"type": "array"},
+                },
+                "required": ["prompt_text"],
+            },
+            handler=lambda ctx, args: __import__(
+                "app.superagent.task_chat_bridge", fromlist=["request_human_input"]
+            ).request_human_input(
+                ctx.task_id,
+                work_item_id=str((ctx.metadata or {}).get("ticket_id") or ""),
+                reason_kind=str(args.get("reason_kind") or "business_clarification"),
+                material_key=str(args.get("material_key") or ""),
+                prompt_text=str(args.get("prompt_text") or ""),
+                options=list(args.get("options") or []),
+                is_secret=bool(args.get("is_secret", False)),
+                db_path=db_path,
+            ),
+            category="atomic",
+            required_args=("prompt_text",),
+            core=True,
+        ),
+        ToolSpec(
             name="task_control",
             description="读取任务 Mandate 边界与 Attention Inbox 状态。",
             parameters={"type": "object", "properties": {"op": {"type": "string", "enum": ["inbox", "mandate"]}}},

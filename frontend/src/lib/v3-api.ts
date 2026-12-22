@@ -479,7 +479,7 @@ export interface ExperienceItem {
   id: string;
   kind: string;
   polarity: "positive" | "negative" | "evasion";
-  status: "active" | "promoted" | "archived";
+  status: "active" | "promoted" | "archived" | "revoked";
   origin: string;
   fingerprint: string;
   preconditions: Record<string, unknown>;
@@ -490,12 +490,19 @@ export interface ExperienceItem {
   success_count: number;
   fail_count: number;
   reliability: number;
+  source_ref?: string;
+  source_version?: number;
+  independent_eval_count?: number;
+  verified_status?: "verified" | "unverified" | "revoked";
+  revocation_reason?: string;
+  revoked_at?: string;
   distinct_hosts: string[];
   promoted_skill: string;
   locked: boolean;
   similarity?: number;
   score?: number;
   preconditions_met?: boolean;
+  unmet_preconditions?: string[];
   updated_at: string;
 }
 

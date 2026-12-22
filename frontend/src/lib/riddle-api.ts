@@ -763,6 +763,10 @@ export interface ChatConversationItem {
   agent_name: string;
   title: string;
   model_override: string;
+  task_id?: string;
+  purpose?: string;
+  pending_input_count?: number;
+  latest_activity_id?: number;
   pinned: boolean;
   pinned_at: string | null;
   running: boolean;
@@ -772,6 +776,24 @@ export interface ChatConversationItem {
   last_preview?: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface TaskInputRequestItem {
+  id: string;
+  task_id: string;
+  conversation_id: string;
+  work_item_ids: string[];
+  reason_kind: string;
+  material_key: string;
+  prompt_text: string;
+  options: Array<{ id: string; label: string }>;
+  is_secret: boolean;
+  status: "pending" | "answered" | "skipped" | "cancelled";
+  answer_summary: string;
+  vault_credential_id: string;
+  task_version: number;
+  created_at: string;
+  answered_at: string;
 }
 
 export interface ChatActivityItem {
@@ -1747,6 +1769,26 @@ export const riddleApi = {
     if (params.limit) qs.set("limit", String(params.limit));
     return riddleFetch<{ items: ChatMentionItem[] }>(`/chat/mentions?${qs.toString()}`);
   },
+  listTaskInputRequests: (taskId: string, status = "") =>
+    riddleFetch<{
+      task_id: string;
+      conversation_id: string;
+      pending_count: number;
+      items: TaskInputRequestItem[];
+    }>(`/v1/tasks/${encodeURIComponent(taskId)}/input-requests${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  answerInputRequest: (
+    requestId: string,
+    body: { answer_text?: string; selected_option?: string; secret_payload?: Record<string, unknown> | string },
+  ) =>
+    riddleFetch<{ ok: boolean; status: string; vault_credential_id?: string; request: TaskInputRequestItem }>(
+      `/v1/input-requests/${encodeURIComponent(requestId)}/answer`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  skipInputRequest: (requestId: string, reason = "") =>
+    riddleFetch<{ ok: boolean; status: string; request: TaskInputRequestItem }>(
+      `/v1/input-requests/${encodeURIComponent(requestId)}/skip`,
+      { method: "POST", body: JSON.stringify({ reason }) },
+    ),
   listChatConversations: () =>
     riddleFetch<{ conversations: ChatConversationItem[] }>("/chat/conversations"),
   createChatConversation: (body: { agent_key: string; title?: string; model_override?: string }) =>

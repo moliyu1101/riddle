@@ -466,6 +466,8 @@ def _conv_dto(
     input_tokens: int = 0,
     output_tokens: int = 0,
     last_preview: str = "",
+    pending_input_count: int = 0,
+    latest_activity_id: int = 0,
 ) -> dict[str, Any]:
     agent_key = _normalize_agent_key(c.agent_key)
     agent_info = _CHAT_AGENTS_MAP.get(agent_key) or CHAT_AGENTS[0]
@@ -475,6 +477,10 @@ def _conv_dto(
         "agent_name": agent_info["name"],
         "title": c.title or "新对话",
         "model_override": c.model_override or "",
+        "task_id": str(getattr(c, "task_id", "") or ""),
+        "purpose": str(getattr(c, "purpose", "general") or "general"),
+        "pending_input_count": int(pending_input_count or 0),
+        "latest_activity_id": int(latest_activity_id or 0),
         "pinned": bool(c.pinned),
         "pinned_at": to_cst_iso(c.pinned_at),
         "running": running,
@@ -1448,19 +1454,26 @@ async def list_conversations(session: AsyncSession = Depends(get_session)):
                 func.count(ChatActivity.id),
                 func.coalesce(func.sum(ChatActivity.input_tokens), 0),
                 func.coalesce(func.sum(ChatActivity.output_tokens), 0),
+                func.coalesce(func.max(ChatActivity.id), 0),
             )
             .where(ChatActivity.conversation_id.in_(conv_ids))
             .group_by(ChatActivity.conversation_id)
         )
     ).all()
     stats_map = {
-        cid: (int(cnt or 0), int(inp or 0), int(outp or 0))
-        for cid, cnt, inp, outp in stats_rows
+        cid: (int(cnt or 0), int(inp or 0), int(outp or 0), int(max_id or 0))
+        for cid, cnt, inp, outp, max_id in stats_rows
     }
+    try:
+        from app.superagent.task_chat_bridge import pending_input_counts_by_conversation
+
+        pending_map = pending_input_counts_by_conversation()
+    except Exception:
+        pending_map = {}
 
     items = []
     for c in rows:
-        cnt, inp, outp = stats_map.get(c.id, (0, 0, 0))
+        cnt, inp, outp, max_id = stats_map.get(c.id, (0, 0, 0, 0))
         items.append(
             _conv_dto(
                 c,
@@ -1468,6 +1481,8 @@ async def list_conversations(session: AsyncSession = Depends(get_session)):
                 message_count=cnt,
                 input_tokens=inp,
                 output_tokens=outp,
+                pending_input_count=pending_map.get(c.id, 0),
+                latest_activity_id=max_id,
             )
         )
     return {"conversations": items}

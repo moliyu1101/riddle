@@ -42,6 +42,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { InlineInputRequestCards } from "@/components/riddle/inline-input-request-cards";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
@@ -137,6 +138,7 @@ export default function ChatPage() {
 
   // Active thread state
   const [activities, setActivities] = React.useState<ChatActivityItem[]>([]);
+  const [taskInputRequests, setTaskInputRequests] = React.useState<import("@/lib/riddle-api").TaskInputRequestItem[]>([]);
   const [cursor, setCursor] = React.useState(0);
   const [hasMore, setHasMore] = React.useState(false);
   const [loadingMessages, setLoadingMessages] = React.useState(false);
@@ -246,6 +248,51 @@ export default function ChatPage() {
     () => convs.find((c) => c.id === selectedId) ?? null,
     [convs, selectedId],
   );
+
+  const reloadTaskInputRequests = React.useCallback(async (tid: string) => {
+    if (!tid) {
+      setTaskInputRequests([]);
+      return;
+    }
+    try {
+      const res = await riddleApi.listTaskInputRequests(tid);
+      setTaskInputRequests(res.items ?? []);
+    } catch {
+      setTaskInputRequests([]);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    const tid = selectedConv?.task_id ?? "";
+    void reloadTaskInputRequests(tid);
+  }, [selectedConv?.task_id, selectedConv?.pending_input_count, reloadTaskInputRequests]);
+
+  // Pull background messages even when running === false if latest_activity_id advanced
+  React.useEffect(() => {
+    const latestId = Number(selectedConv?.latest_activity_id ?? 0);
+    if (!selectedId || running || latestId <= cursorRef.current) return;
+    let cancelled = false;
+    riddleApi
+      .listChatMessages(selectedId, { since: cursorRef.current })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.items && res.items.length > 0) {
+          setActivities((prev) => {
+            const seen = new Set(prev.map((p) => p.id));
+            const merged = [...prev];
+            for (const item of res.items) {
+              if (!seen.has(item.id)) merged.push(item);
+            }
+            return merged;
+          });
+          setCursor(res.cursor);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, running, selectedConv?.latest_activity_id]);
 
   React.useEffect(() => {
     if (!selectedId) {
@@ -690,6 +737,18 @@ export default function ChatPage() {
               <MessageSquare className="size-3 shrink-0 opacity-55" />
             )}
             <span className="truncate">{conv.title}</span>
+            {(conv.pending_input_count ?? 0) > 0 ? (
+              <Badge
+                variant="outline"
+                className="ml-auto h-4 shrink-0 border-amber-500/45 bg-amber-500/10 px-1.5 text-[10px] font-medium text-amber-700 dark:text-amber-300"
+              >
+                待补充 {conv.pending_input_count}
+              </Badge>
+            ) : conv.purpose === "task_input" ? (
+              <Badge variant="secondary" className="ml-auto h-4 shrink-0 px-1 text-[9px]">
+                任务协作
+              </Badge>
+            ) : null}
           </button>
         )}
 
@@ -1085,6 +1144,15 @@ export default function ChatPage() {
                 </div>
               ) : null}
               <ChatTranscript convId={selectedId} items={activities} running={running} />
+              {selectedConv?.task_id && taskInputRequests.some((x) => x.status === "pending") ? (
+                <InlineInputRequestCards
+                  items={taskInputRequests}
+                  onResolved={async () => {
+                    await reloadTaskInputRequests(selectedConv.task_id ?? "");
+                    await reloadConvs();
+                  }}
+                />
+              ) : null}
               <div ref={transcriptEndRef} />
             </div>
           )}
