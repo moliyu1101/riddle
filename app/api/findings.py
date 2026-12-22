@@ -1857,6 +1857,18 @@ async def user_review(finding_id: str, req: UserReviewRequest,
                 except Exception:
                     pass
     await session.commit()
+    if req.user_status == "rejected" and f is not None:
+        try:
+            from app.agents.knowledge import refresh_kb_cache
+            from app.knowledge_memory.vector_store import VectorExperienceStore
+
+            await refresh_kb_cache(session)
+            VectorExperienceStore().revoke_by_source(
+                f"finding:{f.id}",
+                reason=str(r.user_notes or "human_rejected")[:300],
+            )
+        except Exception:
+            pass
     if auto_distilled:
         try:
             from app.agents.knowledge import refresh_kb_cache

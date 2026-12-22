@@ -185,6 +185,7 @@ def test_p0_4_strict_bee_statuses_and_evolution_gate(tmp_path: Path):
     # Promoted skill defaults to writable DB data dir, NOT source tree skills_packages
     store.record_outcome(exp["id"], succeeded=True, host="a.test")
     store.record_outcome(exp["id"], succeeded=True, host="b.test")
+    store.record_outcome(exp["id"], succeeded=True, host="b.test")
     promo = maybe_promote_to_skill(exp["id"], db_path=db)
     assert promo["promoted"] is True
     expected_path = db.resolve().parent / "promoted_skills" / promo["skill_name"] / "SKILL.md"

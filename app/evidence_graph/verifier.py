@@ -52,7 +52,10 @@ class PeerBlindVerifier:
         related_fact_id: str = "",
     ) -> PeerVerificationVerdict:
         required = max(1, min(int(quorum or 1), 3))
-        peers = list(peer_bee_ids or [f"peer_{uuid.uuid4().hex[:8]}" for _ in range(required)])
+        if peer_bee_ids is not None:
+            peers = list(dict.fromkeys(str(p).strip() for p in peer_bee_ids if str(p).strip()))
+        else:
+            peers = [f"peer_{uuid.uuid4().hex[:8]}" for _ in range(required)]
         # Hard guard: reject self-verification
         if discovering_bee_id and discovering_bee_id in peers:
             return PeerVerificationVerdict(
@@ -65,25 +68,45 @@ class PeerBlindVerifier:
                 reason="发现工蜂严禁自证（Peer Blind Verification 规则拦截）",
             )
 
+        selected_peers = peers[:required]
         pos_ok_count = 0
         neg_ok_count = 0
+        explicit_falsified_count = 0
+        inconclusive_count = 0
         digests: list[str] = []
         notes: list[str] = []
-        for pid in peers[:required]:
-            res = runner_fn(candidate, pid) or {}
-            pos_ok = bool(res.get("reproduced"))
-            neg_ok = bool(res.get("negative_control_passed"))
+        for pid in selected_peers:
+            res = runner_fn(candidate, pid)
+            if not isinstance(res, dict) or not res:
+                inconclusive_count += 1
+                notes.append(f"{pid}: 空观察或无有效响应")
+                raw_sig = f"{pid}|inconclusive|empty"
+                digests.append(hashlib.sha256(raw_sig.encode("utf-8")).hexdigest()[:16])
+                continue
+            has_pos = isinstance(res.get("reproduced"), bool)
+            has_neg = isinstance(res.get("negative_control_passed"), bool)
+            if res.get("inconclusive") is True or (not has_pos and not has_neg):
+                inconclusive_count += 1
+                if res.get("reason"):
+                    notes.append(str(res["reason"])[:160])
+                raw_sig = f"{pid}|inconclusive|{res.get('evidence', '')}"
+                digests.append(hashlib.sha256(raw_sig.encode("utf-8")).hexdigest()[:16])
+                continue
+            pos_ok = bool(res.get("reproduced")) if has_pos else False
+            neg_ok = bool(res.get("negative_control_passed")) if has_neg else False
             if pos_ok:
                 pos_ok_count += 1
             if neg_ok:
                 neg_ok_count += 1
+            if (has_pos and not pos_ok) or (has_neg and not neg_ok):
+                explicit_falsified_count += 1
             raw_sig = f"{pid}|{pos_ok}|{neg_ok}|{res.get('evidence', '')}"
             digests.append(hashlib.sha256(raw_sig.encode("utf-8")).hexdigest()[:16])
             if res.get("reason"):
                 notes.append(str(res["reason"])[:160])
 
-        confirmed = pos_ok_count >= required and neg_ok_count >= required
-        falsified = pos_ok_count == 0 or (neg_ok_count == 0 and pos_ok_count > 0)
+        confirmed = len(selected_peers) >= required and pos_ok_count >= required and neg_ok_count >= required
+        falsified = not confirmed and explicit_falsified_count > 0 and inconclusive_count < len(selected_peers)
         digest = hashlib.sha256("|".join(digests).encode("utf-8")).hexdigest()[:24]
 
         if confirmed:
@@ -93,7 +116,7 @@ class PeerBlindVerifier:
                 negative_control_passed=True,
                 quorum_required=required,
                 quorum_met=min(pos_ok_count, neg_ok_count),
-                peer_bee_ids=peers[:required],
+                peer_bee_ids=selected_peers,
                 evidence_digest=digest,
                 reason="独立盲测正例 PoC 与负对照基线全部通过",
             )
@@ -104,7 +127,7 @@ class PeerBlindVerifier:
                     related_fact_id,
                     {"falsified": True, "digest": digest},
                     reason="peer_blind_verification_failed",
-                    source_bee_id=peers[0] if peers else "peer_verifier",
+                    source_bee_id=selected_peers[0] if selected_peers else "peer_verifier",
                     validity="falsified",
                 )
             return PeerVerificationVerdict(
@@ -113,7 +136,7 @@ class PeerBlindVerifier:
                 negative_control_passed=neg_ok_count >= required,
                 quorum_required=required,
                 quorum_met=min(pos_ok_count, neg_ok_count),
-                peer_bee_ids=peers[:required],
+                peer_bee_ids=selected_peers,
                 evidence_digest=digest,
                 reason="; ".join(notes) or "未通过独立正例复现或负对照校验，已拒收",
             )
@@ -124,7 +147,7 @@ class PeerBlindVerifier:
             negative_control_passed=neg_ok_count > 0,
             quorum_required=required,
             quorum_met=min(pos_ok_count, neg_ok_count),
-            peer_bee_ids=peers[:required],
+            peer_bee_ids=selected_peers,
             evidence_digest=digest,
-            reason="; ".join(notes) or "盲测共识不足，保持未确认状态",
+            reason="; ".join(notes) or "盲测观察不足或独立复核人数未达法定人数，保持未确认状态",
         )

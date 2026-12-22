@@ -38,6 +38,11 @@ _MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("promoted_skill", "TEXT NOT NULL DEFAULT ''"),
     ("locked", "INTEGER NOT NULL DEFAULT 0"),
     ("probe_spec_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("source_ref", "TEXT NOT NULL DEFAULT ''"),
+    ("source_version", "INTEGER NOT NULL DEFAULT 1"),
+    ("independent_eval_count", "INTEGER NOT NULL DEFAULT 0"),
+    ("revocation_reason", "TEXT NOT NULL DEFAULT ''"),
+    ("revoked_at", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
@@ -153,6 +158,17 @@ def _row_to_dto(r: Any) -> dict[str, Any]:
     promoted_skill = str(r["promoted_skill"] or "") if "promoted_skill" in keys else ""
     locked = bool(r["locked"]) if "locked" in keys else False
     probe_spec = _safe_json(r["probe_spec_json"], {}) if "probe_spec_json" in keys else {}
+    source_ref = str(r["source_ref"] or "") if "source_ref" in keys else ""
+    source_version = int(r["source_version"] or 1) if "source_version" in keys else 1
+    eval_cnt = int(r["independent_eval_count"] or 0) if "independent_eval_count" in keys else 0
+    revocation_reason = str(r["revocation_reason"] or "") if "revocation_reason" in keys else ""
+    revoked_at = str(r["revoked_at"] or "") if "revoked_at" in keys else ""
+    if status == "revoked":
+        verified_status = "revoked"
+    elif eval_cnt > 0:
+        verified_status = "verified"
+    else:
+        verified_status = "unverified"
     return {
         "id": str(r["id"]),
         "kind": str(r["kind"]),
@@ -169,6 +185,12 @@ def _row_to_dto(r: Any) -> dict[str, Any]:
         "fail_count": fc,
         "reliability": round(reliability, 4),
         "source_task_id": source_task_id,
+        "source_ref": source_ref,
+        "source_version": source_version,
+        "independent_eval_count": eval_cnt,
+        "verified_status": verified_status,
+        "revocation_reason": revocation_reason,
+        "revoked_at": revoked_at,
         "distinct_hosts": distinct_hosts,
         "promoted_skill": promoted_skill,
         "locked": locked,
@@ -198,6 +220,20 @@ def ensure_evolution_schema(db_path: str | Path | None = None) -> None:
                 experience_id TEXT NOT NULL DEFAULT '',
                 target_ref TEXT NOT NULL DEFAULT '',
                 detail_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS experience_feedback_events (
+                event_id TEXT PRIMARY KEY,
+                experience_id TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                host TEXT NOT NULL DEFAULT '',
+                task_id TEXT NOT NULL DEFAULT '',
+                source_ref TEXT NOT NULL DEFAULT '',
+                reverted INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL DEFAULT ''
             )
             """
@@ -279,23 +315,84 @@ class VectorExperienceStore:
         polarity: str = "positive",
         origin: str = "distilled",
         source_task_id: str = "",
+        source_ref: str = "",
+        source_version: int = 1,
         host: str = "",
         probe_spec: dict[str, Any] | None = None,
         locked: bool = False,
+        initial_success_count: int = 0,
     ) -> dict[str, Any]:
         pol = str(polarity or "positive").lower()
         if pol not in ("positive", "negative", "evasion"):
             pol = "positive"
-        eid = f"exp_{uuid.uuid4().hex[:12]}"
+        sref = str(source_ref or "").strip()[:255]
+        sver = max(1, int(source_version or 1))
         now = _now_iso()
         pre = dict(preconditions or {})
-        hosts = [str(host).strip().lower()] if str(host or "").strip() else []
+        norm_host = str(host or "").strip().lower()
+        hosts = [norm_host] if norm_host else []
         embed_text = (
             f"{kind} {pol} {fingerprint} {method_summary} {payload_template} "
             f"{' '.join(f'{k}:{v}' for k, v in pre.items())}"
         )
         emb = _compute_embedding(embed_text)
+        deduplicated = False
         with sync_connection(self.db_path, commit=True) as conn:
+            if sref:
+                existing = conn.execute(
+                    "SELECT id, distinct_hosts_json, status FROM knowledge_experiences "
+                    "WHERE source_ref = ? AND polarity = ? LIMIT 1",
+                    (sref, pol),
+                ).fetchone()
+                if existing is not None:
+                    eid = str(existing["id"])
+                    deduplicated = True
+                    ex_hosts = _safe_json(existing["distinct_hosts_json"], [])
+                    if norm_host and norm_host not in ex_hosts:
+                        ex_hosts.append(norm_host)
+                    # Keep revoked status intact on re-distill; never silently resurrect withdrawn knowledge
+                    conn.execute(
+                        """
+                        UPDATE knowledge_experiences SET
+                            kind = ?, fingerprint = ?, preconditions_json = ?,
+                            method_summary = ?, payload_template = ?,
+                            success_criteria = ?, failure_criteria = ?,
+                            embedding_json = ?, source_task_id = ?, source_version = ?,
+                            distinct_hosts_json = ?, probe_spec_json = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            str(kind or "technique")[:64],
+                            str(fingerprint or "")[:255],
+                            json.dumps(pre, ensure_ascii=False),
+                            str(method_summary or "")[:2000],
+                            str(payload_template or "")[:2000],
+                            str(success_criteria or "")[:1000],
+                            str(failure_criteria or "")[:1000],
+                            json.dumps(emb),
+                            str(source_task_id or "")[:64],
+                            sver,
+                            json.dumps(ex_hosts[:50], ensure_ascii=False),
+                            json.dumps(dict(probe_spec or {}), ensure_ascii=False),
+                            now,
+                            eid,
+                        ),
+                    )
+                    return {
+                        "ok": True,
+                        "id": eid,
+                        "kind": kind,
+                        "polarity": pol,
+                        "origin": origin,
+                        "fingerprint": fingerprint,
+                        "preconditions": pre,
+                        "source_ref": sref,
+                        "source_version": sver,
+                        "deduplicated": True,
+                        "status": str(existing["status"] or "active"),
+                    }
+            eid = f"exp_{uuid.uuid4().hex[:12]}"
+            init_sc = max(0, int(initial_success_count or 0))
             conn.execute(
                 """
                 INSERT INTO knowledge_experiences (
@@ -303,8 +400,10 @@ class VectorExperienceStore:
                     payload_template, success_criteria, failure_criteria,
                     embedding_json, success_count, fail_count,
                     polarity, status, origin, source_task_id,
-                    distinct_hosts_json, promoted_skill, locked, probe_spec_json, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, 'active', ?, ?, ?, '', ?, ?, ?)
+                    distinct_hosts_json, promoted_skill, locked, probe_spec_json,
+                    source_ref, source_version, independent_eval_count,
+                    revocation_reason, revoked_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'active', ?, ?, ?, '', ?, ?, ?, ?, 0, '', '', ?)
                 """,
                 (
                     eid,
@@ -316,12 +415,15 @@ class VectorExperienceStore:
                     str(success_criteria or "")[:1000],
                     str(failure_criteria or "")[:1000],
                     json.dumps(emb),
+                    init_sc,
                     pol,
                     str(origin or "distilled")[:32],
                     str(source_task_id or "")[:64],
                     json.dumps(hosts, ensure_ascii=False),
                     1 if locked else 0,
                     json.dumps(dict(probe_spec or {}), ensure_ascii=False),
+                    sref,
+                    sver,
                     now,
                 ),
             )
@@ -333,6 +435,10 @@ class VectorExperienceStore:
             "origin": origin,
             "fingerprint": fingerprint,
             "preconditions": pre,
+            "source_ref": sref,
+            "source_version": sver,
+            "deduplicated": deduplicated,
+            "status": "active",
         }
 
     def get_experience(self, exp_id: str) -> dict[str, Any] | None:
@@ -340,24 +446,206 @@ class VectorExperienceStore:
             r = conn.execute("SELECT * FROM knowledge_experiences WHERE id = ? LIMIT 1", (str(exp_id),)).fetchone()
         return _row_to_dto(r) if r is not None else None
 
-    def record_outcome(self, exp_id: str, *, succeeded: bool, host: str = "") -> None:
+    def record_outcome(
+        self,
+        exp_id: str,
+        *,
+        succeeded: bool,
+        host: str = "",
+        event_id: str = "",
+        task_id: str = "",
+        source_ref: str = "",
+    ) -> dict[str, Any]:
         col = "success_count" if succeeded else "fail_count"
+        outcome_label = "positive" if succeeded else "negative"
         norm_host = str(host or "").strip().lower()
+        ev_id = str(event_id or "").strip() or f"fb_{uuid.uuid4().hex[:16]}"
+        now = _now_iso()
         with sync_connection(self.db_path, commit=True) as conn:
+            dup = conn.execute(
+                "SELECT event_id FROM experience_feedback_events WHERE event_id = ? LIMIT 1",
+                (ev_id,),
+            ).fetchone()
+            if dup is not None:
+                return {"ok": True, "applied": False, "deduped": True, "event_id": ev_id}
             row = conn.execute(
-                "SELECT distinct_hosts_json FROM knowledge_experiences WHERE id = ? LIMIT 1",
+                "SELECT distinct_hosts_json, status, fingerprint FROM knowledge_experiences WHERE id = ? LIMIT 1",
                 (str(exp_id),),
             ).fetchone()
             if row is None:
-                return
+                return {"ok": False, "applied": False, "reason": "experience_not_found"}
+            cur_status = str(row["status"] or "active")
+            if cur_status in ("revoked", "archived"):
+                return {"ok": False, "applied": False, "reason": f"experience_not_active:{cur_status}"}
             hosts = _safe_json(row["distinct_hosts_json"], [])
             if succeeded and norm_host and norm_host not in hosts:
                 hosts.append(norm_host)
             conn.execute(
-                f"UPDATE knowledge_experiences SET {col} = COALESCE({col}, 0) + 1, "
-                "distinct_hosts_json = ?, updated_at = ? WHERE id = ?",
-                (json.dumps(hosts[:50], ensure_ascii=False), _now_iso(), str(exp_id)),
+                """
+                INSERT INTO experience_feedback_events
+                (event_id, experience_id, outcome, host, task_id, source_ref, reverted, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (ev_id, str(exp_id), outcome_label, norm_host, str(task_id or "")[:64], str(source_ref or "")[:255], now),
             )
+            conn.execute(
+                f"UPDATE knowledge_experiences SET {col} = COALESCE({col}, 0) + 1, "
+                "independent_eval_count = COALESCE(independent_eval_count, 0) + 1, "
+                "distinct_hosts_json = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(hosts[:50], ensure_ascii=False), now, str(exp_id)),
+            )
+            fp = str(row["fingerprint"] or "")
+        log_evolution_event(
+            "credit_positive" if succeeded else "credit_negative",
+            f"经验独立反馈记分（{outcome_label}）：{fp or exp_id}",
+            source_task_id=str(task_id or ""),
+            experience_id=str(exp_id),
+            target_ref=str(source_ref or fp),
+            detail={"event_id": ev_id, "host": norm_host},
+            db_path=self.db_path,
+        )
+        return {"ok": True, "applied": True, "deduped": False, "event_id": ev_id, "outcome": outcome_label}
+
+    def revert_outcome(self, event_id: str, *, reason: str = "") -> dict[str, Any]:
+        """Reversibly undo a prior feedback event without inflating fail_count."""
+        ev_id = str(event_id or "").strip()
+        if not ev_id:
+            return {"ok": False, "reverted": False, "reason": "missing_event_id"}
+        now = _now_iso()
+        with sync_connection(self.db_path, commit=True) as conn:
+            ev = conn.execute(
+                "SELECT * FROM experience_feedback_events WHERE event_id = ? LIMIT 1",
+                (ev_id,),
+            ).fetchone()
+            if ev is None:
+                return {"ok": False, "reverted": False, "reason": "event_not_found"}
+            if int(ev["reverted"] or 0) == 1:
+                return {"ok": True, "reverted": False, "already_reverted": True, "event_id": ev_id}
+            exp_id = str(ev["experience_id"])
+            outcome = str(ev["outcome"])
+            col = "success_count" if outcome == "positive" else "fail_count"
+            conn.execute(
+                "UPDATE experience_feedback_events SET reverted = 1 WHERE event_id = ?",
+                (ev_id,),
+            )
+            conn.execute(
+                f"UPDATE knowledge_experiences SET {col} = MAX(0, COALESCE({col}, 0) - 1), "
+                "independent_eval_count = MAX(0, COALESCE(independent_eval_count, 0) - 1), "
+                "updated_at = ? WHERE id = ?",
+                (now, exp_id),
+            )
+        log_evolution_event(
+            "credit_reverted",
+            f"撤回历史反馈记分（{outcome}）：{reason or ev_id}",
+            experience_id=exp_id,
+            target_ref=ev_id,
+            detail={"outcome": outcome, "reason": reason},
+            db_path=self.db_path,
+        )
+        return {"ok": True, "reverted": True, "event_id": ev_id, "experience_id": exp_id, "outcome": outcome}
+
+    def revoke_by_source(
+        self,
+        source_ref: str,
+        *,
+        reason: str = "",
+        skills_root: Path | None = None,
+    ) -> dict[str, Any]:
+        """Full-path revocation overriding locked=1 and status='promoted'."""
+        from app.db.gateway import resolve_sync_db_path
+
+        sref = str(source_ref or "").strip()
+        if not sref:
+            return {"ok": False, "revoked_count": 0, "revoked_ids": [], "revoked_skills": []}
+        now = _now_iso()
+        revoked_ids: list[str] = []
+        promoted_skills: list[str] = []
+        with sync_connection(self.db_path, commit=True) as conn:
+            rows = conn.execute(
+                "SELECT id, promoted_skill, fingerprint FROM knowledge_experiences "
+                "WHERE source_ref = ? AND COALESCE(status, 'active') != 'revoked'",
+                (sref,),
+            ).fetchall()
+            for r in rows:
+                eid = str(r["id"])
+                revoked_ids.append(eid)
+                sk = str(r["promoted_skill"] or "").strip()
+                if sk:
+                    promoted_skills.append(sk)
+                conn.execute(
+                    "UPDATE knowledge_experiences SET status = 'revoked', revocation_reason = ?, "
+                    "revoked_at = ?, updated_at = ? WHERE id = ?",
+                    (str(reason or "source_revoked")[:500], now, now, eid),
+                )
+            # Also disable matching Intel(kind='knowledge') rows if table exists
+            intel_disabled = 0
+            tables = {str(t[0]) for t in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            if "intel" in tables:
+                finding_id = sref.removeprefix("finding:") if sref.startswith("finding:") else ""
+                if finding_id:
+                    i_rows = conn.execute(
+                        "SELECT id, payload FROM intel WHERE kind = 'knowledge' AND payload LIKE ?",
+                        (f"%{finding_id}%",),
+                    ).fetchall()
+                    for ir in i_rows:
+                        pl = _safe_json(ir["payload"], {})
+                        if pl.get("source_finding_id") == finding_id or pl.get("source_ref") == sref:
+                            pl["enabled"] = False
+                            pl["revoked"] = True
+                            pl["revocation_reason"] = str(reason or "source_revoked")[:300]
+                            conn.execute(
+                                "UPDATE intel SET payload = ?, confidence = 'revoked' WHERE id = ?",
+                                (json.dumps(pl, ensure_ascii=False), ir["id"]),
+                            )
+                            intel_disabled += 1
+
+        # Retire promoted SKILL.md files so skill loader stops picking them up
+        revoked_skill_files: list[str] = []
+        if promoted_skills:
+            if skills_root is not None:
+                root = Path(skills_root)
+            else:
+                env_dir = os.environ.get("RIDDLE_SKILLS_DATA_DIR", "").strip()
+                root = Path(env_dir) if env_dir else (Path(resolve_sync_db_path(self.db_path)).resolve().parent / "promoted_skills")
+            for sk in promoted_skills:
+                sk_dir = root / sk
+                sk_md = sk_dir / "SKILL.md"
+                if sk_md.is_file():
+                    revoked_md = sk_dir / "SKILL.md.revoked"
+                    try:
+                        if revoked_md.exists():
+                            revoked_md.unlink()
+                        sk_md.rename(revoked_md)
+                        (sk_dir / "REVOKED.md").write_text(
+                            f"# 已撤回技能包：{sk}\n- 来源：`{sref}`\n- 原因：{reason or 'source_revoked'}\n- 时间：{now}\n",
+                            encoding="utf-8",
+                        )
+                        revoked_skill_files.append(sk)
+                    except Exception:
+                        pass
+
+        if revoked_ids or intel_disabled:
+            log_evolution_event(
+                "revoked",
+                f"来源失效全链路撤回：{sref}（经验 {len(revoked_ids)} 条，技能 {len(revoked_skill_files)} 个，知识 {intel_disabled} 条）",
+                target_ref=sref,
+                experience_id=revoked_ids[0] if revoked_ids else "",
+                detail={
+                    "reason": reason,
+                    "revoked_ids": revoked_ids,
+                    "revoked_skills": revoked_skill_files,
+                    "intel_disabled": intel_disabled,
+                },
+                db_path=self.db_path,
+            )
+        return {
+            "ok": True,
+            "source_ref": sref,
+            "revoked_count": len(revoked_ids),
+            "revoked_ids": revoked_ids,
+            "revoked_skills": revoked_skill_files,
+            "intel_disabled": intel_disabled,
+        }
 
     def set_experience_lock(self, exp_id: str, locked: bool) -> bool:
         with sync_connection(self.db_path, commit=True) as conn:
@@ -479,8 +767,19 @@ class VectorExperienceStore:
 
     def overview_counts(self) -> dict[str, int]:
         with sync_connection(self.db_path) as conn:
-            rows = conn.execute("SELECT polarity, status FROM knowledge_experiences").fetchall()
-        counts = {"total": 0, "positive": 0, "negative": 0, "evasion": 0, "promoted_skills": 0, "archived": 0}
+            rows = conn.execute(
+                "SELECT polarity, status, COALESCE(independent_eval_count, 0) AS eval_cnt FROM knowledge_experiences"
+            ).fetchall()
+        counts = {
+            "total": 0,
+            "positive": 0,
+            "negative": 0,
+            "evasion": 0,
+            "promoted_skills": 0,
+            "archived": 0,
+            "revoked": 0,
+            "unverified": 0,
+        }
         for r in rows:
             counts["total"] += 1
             pol = str(r["polarity"] or "positive")
@@ -488,6 +787,11 @@ class VectorExperienceStore:
             if st == "archived":
                 counts["archived"] += 1
                 continue
+            if st == "revoked":
+                counts["revoked"] += 1
+                continue
+            if int(r["eval_cnt"] or 0) == 0:
+                counts["unverified"] += 1
             if pol in ("positive", "negative", "evasion"):
                 counts[pol] += 1
             if st == "promoted":
@@ -510,7 +814,7 @@ class VectorExperienceStore:
         clauses: list[str] = []
         params: list[Any] = []
         if not include_archived:
-            clauses.append("COALESCE(status, 'active') != 'archived'")
+            clauses.append("COALESCE(status, 'active') IN ('active', 'promoted')")
         if polarity:
             clauses.append("COALESCE(polarity, 'positive') = ?")
             params.append(polarity.strip().lower())

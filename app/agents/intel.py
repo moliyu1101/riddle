@@ -671,6 +671,23 @@ async def apply_human_review_feedback(
                 if row.confidence != "likely" and not pl.get("human_verified"):
                     row.confidence = "likely"
                 downgraded += 1
-        return {"recorded": "rejected", "match_key": match_key, "downgraded": downgraded}
+        # Also disable matching distilled Intel(kind='knowledge') articles tied to this finding
+        finding_id = str(getattr(finding, "id", "") or (finding.get("id") if isinstance(finding, dict) else "") or "").strip()
+        kb_revoked = 0
+        if finding_id:
+            sref = f"finding:{finding_id}"
+            kb_rows = (await session.execute(
+                select(Intel).where(Intel.kind == "knowledge")
+            )).scalars().all()
+            for kb in kb_rows:
+                pl = dict(kb.payload or {})
+                if pl.get("source_finding_id") == finding_id or pl.get("source_ref") == sref:
+                    pl["enabled"] = False
+                    pl["revoked"] = True
+                    pl["revocation_reason"] = reason
+                    kb.payload = pl
+                    kb.confidence = "revoked"
+                    kb_revoked += 1
+        return {"recorded": "rejected", "match_key": match_key, "downgraded": downgraded, "kb_revoked": kb_revoked}
     except Exception:
         return {"recorded": "", "downgraded": 0}

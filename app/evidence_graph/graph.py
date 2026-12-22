@@ -78,8 +78,29 @@ class EvidenceGraph:
         fid = f"fact_{uuid.uuid4().hex[:12]}"
         now = _now_iso()
         val_obj = value if isinstance(value, dict) else {"value": value}
-        deps = [str(d).strip() for d in (depends_on or []) if str(d).strip()]
+        deps = list(dict.fromkeys(str(d).strip() for d in (depends_on or []) if str(d).strip()))
+        eff_validity = str(validity or "valid")
+        eff_reason = str(revision_reason or "")
+        missing_deps: list[str] = []
+        stale_deps: list[str] = []
         with sync_connection(self.db_path, commit=True) as conn:
+            if deps and eff_validity == "valid":
+                placeholders = ",".join("?" for _ in deps)
+                dep_rows = conn.execute(
+                    f"SELECT id, validity FROM evidence_facts WHERE id IN ({placeholders})",
+                    deps,
+                ).fetchall()
+                dep_map = {str(r["id"]): str(r["validity"] or "") for r in dep_rows}
+                missing_deps = [d for d in deps if d not in dep_map]
+                stale_deps = [d for d in deps if d in dep_map and dep_map[d] != "valid"]
+                if missing_deps or stale_deps:
+                    eff_validity = "invalidated"
+                    parts: list[str] = []
+                    if missing_deps:
+                        parts.append(f"missing_dependency:{','.join(missing_deps)}")
+                    if stale_deps:
+                        parts.append(f"stale_dependency:{','.join(stale_deps)}")
+                    eff_reason = (";".join(parts) + (f"|{eff_reason}" if eff_reason else ""))[:500]
             conn.execute(
                 """
                 INSERT INTO evidence_facts (
@@ -96,18 +117,23 @@ class EvidenceGraph:
                     str(predicate or "")[:255],
                     json.dumps(val_obj, ensure_ascii=False),
                     max(1, int(version or 1)),
-                    str(validity or "valid"),
+                    eff_validity,
                     str(supersedes_id or ""),
                     json.dumps(deps, ensure_ascii=False),
                     str(source_bee_id or ""),
                     str(evidence_ref or "")[:1000],
-                    str(revision_reason or "")[:500],
+                    eff_reason[:500],
                     now,
                     now,
                 ),
             )
             row = conn.execute("SELECT * FROM evidence_facts WHERE id = ?", (fid,)).fetchone()
-        return _row_to_fact(row)
+        dto = _row_to_fact(row)
+        if missing_deps:
+            dto["missing_dependencies"] = missing_deps
+        if stale_deps:
+            dto["stale_dependencies"] = stale_deps
+        return dto
 
     def get_fact(self, fact_id: str) -> dict[str, Any] | None:
         with sync_connection(self.db_path) as conn:
@@ -125,33 +151,62 @@ class EvidenceGraph:
         validity: str = "valid",
         enqueue_recheck: bool = True,
     ) -> dict[str, Any]:
-        """Create version+1 superseding ``fact_id`` and cascade-invalidate dependents."""
+        """Atomically create version+1 superseding ``fact_id`` and cascade-invalidate all dependents.
+
+        Uses CAS on ``validity = 'valid'`` so concurrent revisions on the same parent fact
+        cannot create duplicate valid v2 branches.
+        """
         old = self.get_fact(fact_id)
         if old is None:
-            return {"ok": False, "error": f"fact_not_found:{fact_id}"}
+            return {"ok": False, "error": f"fact_not_found:{fact_id}", "invalidated_ids": []}
         now = _now_iso()
-        new_fact = self.assert_fact(
-            task_id=old["task_id"],
-            fact_key=old["fact_key"],
-            subject=old["subject"],
-            predicate=old["predicate"],
-            value=new_value,
-            depends_on=old["depends_on"],
-            source_bee_id=source_bee_id,
-            evidence_ref=evidence_ref or old["evidence_ref"],
-            version=int(old["version"]) + 1,
-            supersedes_id=old["id"],
-            validity=validity,
-            revision_reason=reason,
-        )
-
-        # Mark old fact revised & recursively invalidate every dependent node
+        new_fid = f"fact_{uuid.uuid4().hex[:12]}"
+        val_obj = new_value if isinstance(new_value, dict) else {"value": new_value}
         invalidated_ids: list[str] = []
         with sync_connection(self.db_path, commit=True) as conn:
-            conn.execute(
-                "UPDATE evidence_facts SET validity = 'revised', revision_reason = ?, updated_at = ? WHERE id = ?",
+            cur = conn.execute(
+                "UPDATE evidence_facts SET validity = 'revised', revision_reason = ?, updated_at = ? "
+                "WHERE id = ? AND validity = 'valid'",
                 (str(reason or "superseded")[:500], now, old["id"]),
             )
+            if int(cur.rowcount or 0) == 0:
+                return {
+                    "ok": False,
+                    "conflict": True,
+                    "error": "fact_already_revised_or_not_valid",
+                    "fact_id": old["id"],
+                    "invalidated_ids": [],
+                    "recheck_tickets": [],
+                }
+            conn.execute(
+                """
+                INSERT INTO evidence_facts (
+                    id, task_id, fact_key, subject, predicate, value_json, version,
+                    validity, supersedes_id, depends_on_json, source_bee_id,
+                    evidence_ref, revision_reason, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_fid,
+                    old["task_id"],
+                    old["fact_key"],
+                    old["subject"],
+                    old["predicate"],
+                    json.dumps(val_obj, ensure_ascii=False),
+                    int(old["version"]) + 1,
+                    str(validity or "valid"),
+                    old["id"],
+                    json.dumps(old["depends_on"], ensure_ascii=False),
+                    str(source_bee_id or ""),
+                    str(evidence_ref or old["evidence_ref"])[:1000],
+                    str(reason or "")[:500],
+                    now,
+                    now,
+                ),
+            )
+            new_row = conn.execute("SELECT * FROM evidence_facts WHERE id = ?", (new_fid,)).fetchone()
+            new_fact = _row_to_fact(new_row)
+
             all_rows = conn.execute(
                 "SELECT id, depends_on_json, validity FROM evidence_facts WHERE task_id = ? AND validity = 'valid'",
                 (old["task_id"],),
@@ -168,8 +223,8 @@ class EvidenceGraph:
             queue: deque[str] = deque([old["id"]])
             visited: set[str] = {old["id"]}
             while queue:
-                cur = queue.popleft()
-                for child_id in children.get(cur, []):
+                cur_id = queue.popleft()
+                for child_id in children.get(cur_id, []):
                     if child_id in visited:
                         continue
                     visited.add(child_id)
@@ -180,7 +235,7 @@ class EvidenceGraph:
                     )
                     queue.append(child_id)
 
-        # Broadcast revision pheromone & schedule recheck tickets
+        # Broadcast revision pheromone & schedule recheck tickets for ALL invalidated dependents (no silent [:5] cap)
         recheck_tickets: list[str] = []
         try:
             from app.swarm.board import SwarmBoard
@@ -200,7 +255,7 @@ class EvidenceGraph:
             )
             if enqueue_recheck and invalidated_ids:
                 frontier = SwarmFrontier(db_path=self.db_path)
-                for inv_id in invalidated_ids[:5]:
+                for inv_id in invalidated_ids:
                     tk = frontier.enqueue_ticket(
                         task_id=old["task_id"],
                         kind="recheck",

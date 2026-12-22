@@ -109,6 +109,7 @@ def test_cross_host_auto_skill_promotion_and_intel_compilation(tmp_path: Path):
     )
     store.record_outcome(exp["id"], succeeded=True, host="a.example.com")
     store.record_outcome(exp["id"], succeeded=True, host="b.example.com")
+    store.record_outcome(exp["id"], succeeded=True, host="b.example.com")
     promo = maybe_promote_to_skill(exp["id"], db_path=db, skills_root=skills_root)
     assert promo["ok"] is True and promo["promoted"] is True
     skill_md = skills_root / promo["skill_name"] / "SKILL.md"

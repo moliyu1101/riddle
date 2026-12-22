@@ -49,6 +49,9 @@ class SwarmBeeResult:
     tokens_source: str = "measured"  # measured | estimated
     elapsed_ms: int = 0
     recalled_experience_ids: list[str] = field(default_factory=list)
+    recalled_positive_ids: list[str] = field(default_factory=list)
+    recalled_negative_ids: list[str] = field(default_factory=list)
+    adopted_experience_ids: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -63,6 +66,9 @@ class SwarmBeeResult:
             "tokens_source": self.tokens_source,
             "elapsed_ms": self.elapsed_ms,
             "recalled_experience_ids": self.recalled_experience_ids,
+            "recalled_positive_ids": self.recalled_positive_ids,
+            "recalled_negative_ids": self.recalled_negative_ids,
+            "adopted_experience_ids": self.adopted_experience_ids,
         }
 
 
@@ -160,9 +166,11 @@ class SwarmBee:
         self.board = SwarmBoard(db_path=db_path)
         self.fission = FissionGuard(db_path=db_path)
         self._last_recalled_exp_ids: list[str] = []
+        self._last_recalled_pos_ids: list[str] = []
+        self._last_recalled_neg_ids: list[str] = []
 
     def _recall_experiences_for_ticket(self, ticket: SwarmTicket) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """Auto-recall positive playbooks and negative anti-patterns for this ticket."""
+        """Auto-recall precondition-checked positive playbooks and negative anti-patterns."""
         positives: list[dict[str, Any]] = []
         negatives: list[dict[str, Any]] = []
         try:
@@ -173,19 +181,30 @@ class SwarmBee:
             ctx = dict(ticket.context or {})
             if ticket.host:
                 ctx.setdefault("host", ticket.host)
-            all_pos = store.recall_verified_experiences(
+            positives = store.recall_verified_experiences(
                 query,
                 ctx,
                 top_k=3,
+                require_preconditions=True,
+                min_similarity=0.08,
+                polarity="positive",
+            )
+            negatives = store.recall_verified_experiences(
+                query,
+                ctx,
+                top_k=2,
                 require_preconditions=False,
                 min_similarity=0.08,
+                polarity="negative",
             )
-            positives = [x for x in all_pos if str(x.get("polarity") or "positive") != "negative"][:3]
-            neg_candidates = [x for x in all_pos if str(x.get("polarity") or "positive") == "negative"][:2]
-            negatives = neg_candidates
-            self._last_recalled_exp_ids = [str(x["id"]) for x in [*positives, *negatives] if x.get("id")]
+            self._last_recalled_pos_ids = [str(x["id"]) for x in positives if x.get("id")]
+            self._last_recalled_neg_ids = [str(x["id"]) for x in negatives if x.get("id")]
+            # Only positive recalled IDs participate in positive/negative reward credit
+            self._last_recalled_exp_ids = list(self._last_recalled_pos_ids)
         except Exception:
             self._last_recalled_exp_ids = []
+            self._last_recalled_pos_ids = []
+            self._last_recalled_neg_ids = []
         return positives, negatives
 
     def _build_messages(self, ticket: SwarmTicket) -> list[dict[str, Any]]:
@@ -226,6 +245,9 @@ class SwarmBee:
                     "method_summary": e.get("method_summary"),
                     "payload_template": e.get("payload_template"),
                     "reliability": e.get("reliability"),
+                    "independent_eval_count": e.get("independent_eval_count", 0),
+                    "preconditions_met": bool(e.get("preconditions_met", True)),
+                    "unmet_preconditions": list(e.get("unmet_preconditions") or []),
                 }
                 for e in pos_exps
             ],
@@ -234,6 +256,8 @@ class SwarmBee:
                     "id": e["id"],
                     "fingerprint": e.get("fingerprint"),
                     "method_summary": e.get("method_summary"),
+                    "preconditions_met": bool(e.get("preconditions_met", True)),
+                    "unmet_preconditions": list(e.get("unmet_preconditions") or []),
                 }
                 for e in neg_exps
             ],
@@ -340,6 +364,9 @@ class SwarmBee:
                     tokens_source=tokens_source,
                     elapsed_ms=elapsed,
                     recalled_experience_ids=list(self._last_recalled_exp_ids),
+                    recalled_positive_ids=list(self._last_recalled_pos_ids),
+                    recalled_negative_ids=list(self._last_recalled_neg_ids),
+                    adopted_experience_ids=list(parsed.get("adopted_experience_ids") or []),
                 )
 
             elapsed = int((time.perf_counter() - t0) * 1000)
@@ -354,6 +381,8 @@ class SwarmBee:
                 tokens_source=tokens_source,
                 elapsed_ms=elapsed,
                 recalled_experience_ids=list(self._last_recalled_exp_ids),
+                recalled_positive_ids=list(self._last_recalled_pos_ids),
+                recalled_negative_ids=list(self._last_recalled_neg_ids),
             )
         except Exception as exc:
             elapsed = int((time.perf_counter() - t0) * 1000)
@@ -368,6 +397,8 @@ class SwarmBee:
                 tokens_source=tokens_source,
                 elapsed_ms=elapsed,
                 recalled_experience_ids=list(self._last_recalled_exp_ids),
+                recalled_positive_ids=list(self._last_recalled_pos_ids),
+                recalled_negative_ids=list(self._last_recalled_neg_ids),
             )
 
     @staticmethod

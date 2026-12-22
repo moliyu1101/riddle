@@ -74,8 +74,17 @@ def _detect_fingerprint_label(text: str, host: str = "") -> str:
     return "generic_web"
 
 
-def verify_evolution_replay_guard(exp: dict[str, Any], store: VectorExperienceStore) -> tuple[bool, str]:
-    """Autonomous anti-degradation gate before promoting an experience to a SkillPackage."""
+def verify_evolution_replay_guard(
+    exp: dict[str, Any],
+    store: VectorExperienceStore,
+    *,
+    eval_cases: list[dict[str, Any]] | None = None,
+) -> tuple[bool, str]:
+    """Static text/secret/conflict guard before promoting an experience to a SkillPackage.
+
+    Explicitly separates static text validation (``text_guard_passed``) from real
+    offline replay evaluation (``offline_eval_passed`` is ``None`` when no cases ran).
+    """
     summary = str(exp.get("method_summary") or "").strip()
     payload = str(exp.get("payload_template") or "")
     if len(summary) < 12:
@@ -91,7 +100,61 @@ def verify_evolution_replay_guard(exp: dict[str, Any], store: VectorExperienceSt
             if neg["reliability"] >= 0.85 and neg["fail_count"] == 0 and neg["success_count"] >= 3:
                 if neg["method_summary"][:40].lower() == summary[:40].lower():
                     return False, f"conflicts_with_antipattern:{neg['id']}"
-    return True, "replay_guard_passed"
+    if eval_cases:
+        eval_res = run_experience_offline_eval(exp["id"], eval_cases, db_path=store.db_path)
+        if not eval_res.get("offline_eval_passed"):
+            return False, f"offline_eval_failed:{eval_res.get('passed', 0)}/{eval_res.get('total', 0)}"
+        return True, "offline_eval_passed"
+    return True, "text_guard_passed_no_replay"
+
+
+def run_experience_offline_eval(
+    exp_id: str,
+    eval_cases: list[dict[str, Any]],
+    *,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Run deterministic offline replay evaluation cases against an experience."""
+    store = VectorExperienceStore(db_path=db_path)
+    exp = store.get_experience(exp_id)
+    if exp is None:
+        return {"ok": False, "offline_eval_passed": None, "total": 0, "passed": 0, "failed": 0, "reason": "experience_not_found"}
+    if not eval_cases:
+        return {"ok": True, "offline_eval_passed": None, "total": 0, "passed": 0, "failed": 0, "reason": "not_evaluated"}
+    passed = 0
+    failed = 0
+    details: list[dict[str, Any]] = []
+    haystack = f"{exp.get('fingerprint', '')} {exp.get('method_summary', '')} {exp.get('payload_template', '')}".lower()
+    for case in eval_cases:
+        expect_match = bool(case.get("expect_match", True))
+        must_contain = [str(k).lower() for k in (case.get("must_contain") or []) if str(k).strip()]
+        must_not_contain = [str(k).lower() for k in (case.get("must_not_contain") or []) if str(k).strip()]
+        matched = all(k in haystack for k in must_contain) and not any(k in haystack for k in must_not_contain)
+        ok = matched == expect_match
+        if ok:
+            passed += 1
+        else:
+            failed += 1
+        details.append({"case": str(case.get("name") or "")[:60], "ok": ok})
+    total = passed + failed
+    all_passed = failed == 0 and total > 0
+    log_evolution_event(
+        "offline_eval",
+        f"经验离线回放评测：{passed}/{total} 通过（{'PASS' if all_passed else 'FAIL'}）",
+        experience_id=exp_id,
+        target_ref=str(exp.get("fingerprint") or ""),
+        detail={"passed": passed, "failed": failed, "total": total, "offline_eval_passed": all_passed},
+        db_path=db_path,
+    )
+    return {
+        "ok": True,
+        "text_guard_passed": True,
+        "offline_eval_passed": all_passed,
+        "total": total,
+        "passed": passed,
+        "failed": failed,
+        "details": details,
+    }
 
 
 def maybe_promote_to_skill(
@@ -185,6 +248,7 @@ def distill_from_bee_result(
         return {"ok": True, "skipped": "auto_evolve_disabled"}
 
     store = VectorExperienceStore(db_path=db_path)
+    t_id = str(getattr(ticket, "id", "") or "")
     t_kind = str(getattr(ticket, "kind", "") or "")
     t_host = _extract_host(getattr(ticket, "host", "") or getattr(ticket, "target_url", ""))
     t_url = str(getattr(ticket, "target_url", "") or "")
@@ -193,33 +257,61 @@ def distill_from_bee_result(
     status = str(getattr(bee_result, "status", "") or "")
     facts = list(getattr(bee_result, "facts", None) or [])
     candidates = list(getattr(bee_result, "candidates", None) or [])
-    recalled_ids = list(getattr(bee_result, "recalled_experience_ids", None) or [])
+    pos_recalled_raw = getattr(bee_result, "recalled_positive_ids", None)
+    if pos_recalled_raw is not None:
+        recalled_pos_ids = list(pos_recalled_raw)
+    else:
+        recalled_pos_ids = list(getattr(bee_result, "recalled_experience_ids", None) or [])
 
     actions: dict[str, Any] = {"ok": True, "credit_updated": 0, "distilled_ids": [], "promoted": [], "pruned": 0}
-    if status in ("protocol_error", "incomplete", "error"):
-        # Invalid protocol outputs or exhausted rounds NEVER grant positive experience credit or distill verified playbooks
+    if status in ("protocol_error", "incomplete", "error", "blocked", "timeout", "waiting_input"):
+        # Invalid protocol outputs, blocked/waiting runs, timeouts, or exhausted rounds NEVER learn or credit
         actions["skipped_reason"] = f"non_terminal_or_invalid_status:{status}"
         return actions
 
     low_sum = f"{summary} {' '.join(str(x) for x in facts)}".lower()
     is_disproved = any(sig in low_sum for sig in _NEG_SIGNALS)
     has_explicit_verified_cand = any(isinstance(c, dict) and bool(c.get("verified")) for c in candidates)
-    is_peer_verified = status == "done" and not is_disproved and (t_kind == "verify_peer" or has_explicit_verified_cand)
+    has_verify_evidence = bool(getattr(bee_result, "verified_confirmed", False) or (facts and candidates))
+    is_peer_verified = status == "done" and not is_disproved and (
+        has_explicit_verified_cand or (t_kind == "verify_peer" and has_verify_evidence)
+    )
 
-    # 1. Closed-loop credit assignment on recalled experiences (ONLY on authoritative peer-verified or explicit disproof)
-    for eid in recalled_ids:
+    # 1. Closed-loop credit assignment on POSITIVE recalled experiences ONLY (never credit/penalize anti-patterns here)
+    for eid in dict.fromkeys(str(x) for x in recalled_pos_ids if x):
+        exp_obj = store.get_experience(eid)
+        if exp_obj is None or str(exp_obj.get("polarity") or "positive") != "positive":
+            continue
+        ev_id = f"ticket:{t_id}:exp:{eid}" if t_id else ""
         if is_peer_verified:
-            store.record_outcome(eid, succeeded=True, host=t_host)
-            actions["credit_updated"] += 1
+            res_fb = store.record_outcome(
+                eid,
+                succeeded=True,
+                host=t_host,
+                event_id=ev_id,
+                task_id=task_id,
+                source_ref=f"ticket:{t_id}" if t_id else "",
+            )
+            if res_fb.get("applied"):
+                actions["credit_updated"] += 1
             promo = maybe_promote_to_skill(eid, db_path=db_path)
             if promo.get("promoted") and promo.get("reason") != "already_promoted":
                 actions["promoted"].append(promo["skill_name"])
         elif status == "failed" or is_disproved:
-            store.record_outcome(eid, succeeded=False, host=t_host)
-            actions["credit_updated"] += 1
+            res_fb = store.record_outcome(
+                eid,
+                succeeded=False,
+                host=t_host,
+                event_id=ev_id,
+                task_id=task_id,
+                source_ref=f"ticket:{t_id}" if t_id else "",
+            )
+            if res_fb.get("applied"):
+                actions["credit_updated"] += 1
 
     blob = f"{t_title} {t_url} {summary} {' '.join(str(x) for x in facts[:6])}"
     fp = _detect_fingerprint_label(blob, t_host)
+    src_ref = f"ticket:{t_id}" if t_id else ""
 
     # 2. Positive distillation (strictly requires peer-verified confirmation or explicit verified=True candidate)
     if is_peer_verified:
@@ -248,6 +340,7 @@ def distill_from_bee_result(
             polarity="positive",
             origin="distilled",
             source_task_id=task_id,
+            source_ref=src_ref,
             host=t_host,
             probe_spec=probe_spec,
         )
@@ -258,12 +351,12 @@ def distill_from_bee_result(
             source_task_id=task_id,
             experience_id=rec["id"],
             target_ref=fp,
-            detail={"ticket_kind": t_kind, "host_redacted": True},
+            detail={"ticket_kind": t_kind, "host_redacted": True, "deduplicated": bool(rec.get("deduplicated"))},
             db_path=db_path,
         )
 
     # 3. Negative anti-pattern distillation (disproved FP / trap)
-    elif is_disproved or (t_kind == "verify_peer" and status in ("failed", "blocked")):
+    elif is_disproved or (t_kind == "verify_peer" and status == "failed"):
         method_sum = sanitize_experience_text(f"[避坑] {t_title}：{summary}", host=t_host)
         rec = store.store_experience(
             kind="anti_pattern",
@@ -276,6 +369,7 @@ def distill_from_bee_result(
             polarity="negative",
             origin="distilled",
             source_task_id=task_id,
+            source_ref=src_ref,
             host=t_host,
         )
         actions["distilled_ids"].append(rec["id"])
@@ -285,7 +379,7 @@ def distill_from_bee_result(
             source_task_id=task_id,
             experience_id=rec["id"],
             target_ref=fp,
-            detail={"ticket_kind": t_kind},
+            detail={"ticket_kind": t_kind, "deduplicated": bool(rec.get("deduplicated"))},
             db_path=db_path,
         )
 
@@ -306,6 +400,7 @@ def distill_from_bee_result(
                     polarity="evasion",
                     origin="distilled",
                     source_task_id=task_id,
+                    source_ref=src_ref,
                     host=t_host,
                 )
                 actions["distilled_ids"].append(rec["id"])

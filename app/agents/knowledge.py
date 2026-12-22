@@ -772,7 +772,13 @@ async def distill_finding_to_kb(
     review = (await session.execute(
         select(Review).where(Review.finding_id == finding_id)
     )).scalar_one_or_none()
+    if review is not None and (
+        str(review.user_status or "") == "rejected"
+        or str(review.verdict or "") != "accepted"
+    ):
+        raise ValueError(f"finding_not_eligible_for_positive_distill:{finding_id}")
 
+    source_ref = f"finding:{finding.id}"
     synth = synthesize_kb_from_finding(finding, review)
     match_key = synth["match_key"]
     dedup_hash = "kbd:" + hashlib.sha1(match_key.encode("utf-8", errors="ignore")).hexdigest()[:16]
@@ -785,6 +791,7 @@ async def distill_finding_to_kb(
         "enabled": True,
         "related": synth["related"],
         "source_finding_id": finding.id,
+        "source_ref": source_ref,
         "vuln_type": synth["vuln_type"],
         "severity": synth["severity"],
     }
@@ -824,32 +831,36 @@ async def distill_finding_to_kb(
         await session.commit()
         await refresh_kb_cache(session)
 
-    # Dual-write distilled finding into Riddle 1.0 self-evolving VectorExperienceStore
+    # Dual-write distilled finding into Riddle 1.0 self-evolving VectorExperienceStore (honoring policy + source_ref dedup)
     try:
         from app.knowledge_memory.evolution import sanitize_experience_text
         from app.knowledge_memory.vector_store import VectorExperienceStore, log_evolution_event
+        from app.superagent.engine_policy import get_engine_policy
 
-        store = VectorExperienceStore()
-        host = str(synth.get("source_host") or "")
-        rec = store.store_experience(
-            kind=str(synth.get("vuln_type") or "distilled")[:48],
-            fingerprint=str(match_key)[:120],
-            preconditions={},
-            method_summary=sanitize_experience_text(str(synth.get("summary") or ""), host=host),
-            payload_template=sanitize_experience_text(str(getattr(finding, "poc", "") or ""), host=host),
-            success_criteria="结合实际业务数据/权限越界证据复核",
-            polarity="positive",
-            origin="distilled",
-            source_task_id=str(finding.task_id or ""),
-            host=host,
-        )
-        log_evolution_event(
-            "distill_positive",
-            f"漏洞成果同步蒸馏入条件经验库：{synth.get('vuln_type')}",
-            source_task_id=str(finding.task_id or ""),
-            experience_id=rec["id"],
-            target_ref=str(match_key),
-        )
+        if get_engine_policy().auto_evolve_enabled:
+            store = VectorExperienceStore()
+            host = str(synth.get("source_host") or "")
+            rec = store.store_experience(
+                kind=str(synth.get("vuln_type") or "distilled")[:48],
+                fingerprint=str(match_key)[:120],
+                preconditions={},
+                method_summary=sanitize_experience_text(str(synth.get("summary") or ""), host=host),
+                payload_template=sanitize_experience_text(str(getattr(finding, "poc", "") or ""), host=host),
+                success_criteria="结合实际业务数据/权限越界证据复核",
+                polarity="positive",
+                origin="distilled",
+                source_task_id=str(finding.task_id or ""),
+                source_ref=source_ref,
+                host=host,
+            )
+            log_evolution_event(
+                "distill_positive",
+                f"漏洞成果同步蒸馏入条件经验库：{synth.get('vuln_type')}",
+                source_task_id=str(finding.task_id or ""),
+                experience_id=rec["id"],
+                target_ref=source_ref,
+                detail={"deduplicated": bool(rec.get("deduplicated"))},
+            )
     except Exception:
         pass
 
