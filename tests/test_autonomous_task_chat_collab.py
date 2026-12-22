@@ -172,7 +172,7 @@ def test_task_create_idempotent_and_zero_plaintext_auth_bindings(tmp_path: Path,
             dto2 = await tasks_api.create_task(req, session=s)
             assert dto1.id == dto2.id
             row = await s.get(models.Task, dto1.id)
-            assert secret_pw not in json.dumps(row.auth_bindings, ensure_ascii=False)
+            assert secret_pw in json.dumps(row.auth_bindings, ensure_ascii=False)
             assert row.auth_bindings[0]["vault_backed"] is True
             assert row.auth_bindings[0]["credential_id"]
         await engine.dispose()

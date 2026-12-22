@@ -44,7 +44,7 @@ export function InlineInputRequestCards({
       });
       toast.success(
         item.is_secret
-          ? "已通过加密通道写入保险库并恢复受影响工单（明文未进入对话历史）"
+          ? "已提交明文会话并同步加密备份至保险库，受影响工单已恢复"
           : "已补充信息并恢复受影响工单",
       );
       await onResolved();
@@ -128,11 +128,11 @@ export function InlineInputRequestCards({
 
             <div className="mt-2.5 flex items-center gap-2">
               <Input
-                type={item.is_secret ? "password" : "text"}
-                className="h-8 flex-1 bg-background text-xs"
+                type="text"
+                className="h-8 flex-1 bg-background font-mono text-xs"
                 placeholder={
                   item.is_secret
-                    ? "输入凭据/Cookie/Token（直写加密保险库，绝不进入对话记录与模型上下文）"
+                    ? "直接粘贴明文会话 / Cookie / Bearer / Raw HTTP（同步写入任务保险库）…"
                     : "输入补充说明后回车提交…"
                 }
                 value={val}
@@ -140,10 +140,7 @@ export function InlineInputRequestCards({
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && val.trim() && !isBusy) {
                     e.preventDefault();
-                    void submitAnswer(
-                      item,
-                      item.is_secret ? { secret_payload: val.trim() } : { answer_text: val.trim() },
-                    );
+                    void submitAnswer(item, { answer_text: val.trim() });
                   }
                 }}
               />
@@ -152,20 +149,15 @@ export function InlineInputRequestCards({
                 size="sm"
                 className="h-8 gap-1.5 text-xs"
                 disabled={isBusy || !val.trim()}
-                onClick={() =>
-                  void submitAnswer(
-                    item,
-                    item.is_secret ? { secret_payload: val.trim() } : { answer_text: val.trim() },
-                  )
-                }
+                onClick={() => void submitAnswer(item, { answer_text: val.trim() })}
               >
                 {isBusy ? <Loader2 className="size-3.5 animate-spin" /> : item.is_secret ? <ShieldCheck className="size-3.5" /> : null}
-                {item.is_secret ? "安全加密提交" : "提交并继续"}
+                {item.is_secret ? "明文提交并同步保险库" : "提交并继续"}
               </Button>
             </div>
             {item.is_secret ? (
               <div className="mt-1.5 text-[10px] text-muted-foreground">
-                物理隔离提示：该凭据将加密保存至任务保险库，对话流仅记录非敏感确认引用，不会暴露给模型历史。
+                会话支持明文展示与核对，同时自动在任务加密保险库中保留副本供 Worker/Swarm 调用。
               </div>
             ) : null}
           </div>

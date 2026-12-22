@@ -572,23 +572,20 @@ async def _compute_stats(session: AsyncSession, task_id: str) -> TaskStats:
     return stats
 
 
-def _strip_plaintext_auth_bindings(vault_dtos: list[dict]) -> list[dict]:
-    """Keep ONLY non-secret encrypted vault references on ``task.auth_bindings``."""
+def _merge_plaintext_with_vault_refs(raw_bindings: list[dict], vault_dtos: list[dict]) -> list[dict]:
+    """Preserve plaintext session fields on ``task.auth_bindings`` while linking encrypted vault IDs."""
     out: list[dict] = []
-    for d in vault_dtos or []:
-        if not isinstance(d, dict):
-            continue
-        out.append({
-            "credential_id": str(d.get("id") or ""),
-            "role_name": str(d.get("role_name") or ""),
-            "auth_kind": str(d.get("auth_kind") or ""),
-            "target": str(d.get("target_scope") or "*"),
-            "username": str(d.get("username") or ""),
-            "login_url": str(d.get("login_url") or ""),
-            "note": str(d.get("note") or ""),
-            "has_secret": True,
-            "vault_backed": True,
-        })
+    for idx, raw in enumerate(raw_bindings or []):
+        row = dict(raw) if isinstance(raw, dict) else {}
+        vd = vault_dtos[idx] if idx < len(vault_dtos) and isinstance(vault_dtos[idx], dict) else {}
+        if vd.get("id"):
+            row["credential_id"] = str(vd["id"])
+            row["vault_backed"] = True
+            if vd.get("role_name"):
+                row.setdefault("role_name", str(vd["role_name"]))
+            if vd.get("auth_kind"):
+                row.setdefault("auth_kind", str(vd["auth_kind"]))
+        out.append(row)
     return out
 
 
@@ -664,11 +661,12 @@ async def create_task(req: CreateTaskRequest, session: AsyncSession = Depends(ge
     session.add(task)
     cap_specs: list[dict] = []
     if raw_bindings:
+        task.auth_bindings = list(raw_bindings)
         await session.flush()
         try:
             vault_dtos, cap_specs = await _sync_bindings_to_vault_and_swarm(session, task.id, raw_bindings)
-            # Persist ONLY non-secret encrypted vault references (zero plaintext secret in task.auth_bindings)
-            task.auth_bindings = _strip_plaintext_auth_bindings(vault_dtos)
+            # Keep plaintext sessions directly usable while linking encrypted vault IDs
+            task.auth_bindings = _merge_plaintext_with_vault_refs(raw_bindings, vault_dtos)
         except Exception:
             logger.debug("auto vault sync skipped task=%s", task.id, exc_info=True)
     await session.commit()
@@ -1098,11 +1096,12 @@ async def update_task(task_id: str, req: UpdateTaskRequest, session: AsyncSessio
     if req.auth_bindings is not None:
         raw_upd_bindings = _dump_auth_bindings(req.auth_bindings)
         if raw_upd_bindings:
+            task.auth_bindings = list(raw_upd_bindings)
             try:
                 vault_dtos, pending_cap_specs = await _sync_bindings_to_vault_and_swarm(session, task.id, raw_upd_bindings)
-                task.auth_bindings = _strip_plaintext_auth_bindings(vault_dtos)
+                task.auth_bindings = _merge_plaintext_with_vault_refs(raw_upd_bindings, vault_dtos)
             except Exception:
-                task.auth_bindings = []
+                pass
         else:
             task.auth_bindings = []
     if scope_changed:
@@ -1925,7 +1924,7 @@ async def import_smart_credentials(
 
     dtos, cap_specs = await _sync_bindings_to_vault_and_swarm(session, task_id, bindings)
     merged = list(task.auth_bindings or [])
-    merged.extend(_strip_plaintext_auth_bindings(dtos))
+    merged.extend(_merge_plaintext_with_vault_refs(bindings, dtos))
     task.auth_bindings = merged[-200:]
     await session.commit()
     _publish_swarm_capabilities(task_id, cap_specs)

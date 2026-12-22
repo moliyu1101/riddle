@@ -510,21 +510,42 @@ def resolve_input_request(
             summary = f"已跳过此项补充：{str(answer_text or '').strip()[:120] or '暂不提供'}"
             safe_payload: dict[str, Any] = {"skipped": True, "reason": str(answer_text or "")[:300]}
             res_meta: dict[str, Any] = {"request_id": rid, "skipped": True}
-        elif secret_payload or is_secret:
-            # Physical isolation: secret material goes straight into encrypted task_credentials
-            effective_secret = secret_payload if secret_payload is not None else str(answer_text or "")
-            if not effective_secret:
-                return {"ok": False, "reason": "empty_secret_payload"}
+        elif secret_payload:
+            # Explicit secret_payload path: encrypt straight into task_credentials (redacted from chat)
             vault_cred_id = _store_secret_in_vault(
                 conn,
                 tid,
-                effective_secret,
+                secret_payload,
                 note=f"来自任务协作对话 {rid}",
             )
             new_status = "answered"
             summary = f"已通过安全加密通道补充凭据（保险库引用：{vault_cred_id[:12]}），明文未写入对话历史"
             safe_payload = {"vault_credential_id": vault_cred_id, "secret_redacted": True}
             res_meta = {"request_id": rid, "vault_credential_id": vault_cred_id}
+        elif is_secret:
+            # Plaintext session submission path (when user supplies answer_text directly):
+            # store encrypted backup in vault AND keep plaintext session available for WorkItems & review
+            plain_session = str(answer_text or selected_option or "").strip()[:4000]
+            if not plain_session:
+                return {"ok": False, "reason": "empty_answer"}
+            vault_cred_id = _store_secret_in_vault(
+                conn,
+                tid,
+                plain_session,
+                note=f"明文会话同步自任务协作对话 {rid}",
+            )
+            new_status = "answered"
+            summary = plain_session[:500]
+            safe_payload = {
+                "answer_text": plain_session,
+                "vault_credential_id": vault_cred_id,
+                "plaintext_session": True,
+            }
+            res_meta = {
+                "request_id": rid,
+                "vault_credential_id": vault_cred_id,
+                "session": plain_session[:2000],
+            }
         else:
             new_status = "answered"
             clean_ans = str(selected_option or answer_text or "").strip()[:2000]
