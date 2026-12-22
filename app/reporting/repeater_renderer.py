@@ -491,6 +491,9 @@ def find_chrome_headless_shell() -> str | None:
     return None
 
 
+_LAST_RENDER_ERROR = ""
+
+
 def render_repeater_png(
     raw_request: str,
     raw_response: str,
@@ -498,48 +501,57 @@ def render_repeater_png(
     output_path: Path | None = None,
     width: int = 1380,
     height: int = 780,
-    timeout: float = 15.0,
+    timeout: float = 35.0,
     **html_kwargs: Any,
 ) -> bytes | None:
     """Render a Burp Suite Repeater Light-Theme PNG screenshot via ``chrome-headless-shell`` or Chrome/Chromium."""
+    global _LAST_RENDER_ERROR
+    _LAST_RENDER_ERROR = ""
     exe = find_chrome_headless_shell()
     if not exe:
+        _LAST_RENDER_ERROR = "no_chrome_binary"
         return None
     html_doc = render_repeater_html(raw_request, raw_response, **html_kwargs)
     is_shell = "headless-shell" in Path(exe).name.lower() or "headless_shell" in Path(exe).name.lower()
     flag_attempts = ["--headless", "--headless=new"] if is_shell else ["--headless=new", "--headless"]
-    try:
-        with tempfile.TemporaryDirectory(prefix="riddle_rep_") as tmpdir:
-            html_file = Path(tmpdir) / "repeater.html"
-            png_file = Path(tmpdir) / "repeater.png"
-            profile_dir = Path(tmpdir) / "chrome_profile"
-            profile_dir.mkdir(parents=True, exist_ok=True)
-            html_file.write_text(html_doc, encoding="utf-8")
-            html_uri = html_file.resolve().as_uri()
-            for hl_flag in flag_attempts:
-                if png_file.exists():
-                    try:
-                        png_file.unlink()
-                    except Exception:
-                        pass
-                cmd = [
-                    exe,
-                    hl_flag,
-                    "--disable-gpu",
-                    "--no-sandbox",
-                    "--disable-dev-shm-usage",
-                    "--no-first-run",
-                    "--disable-crash-reporter",
-                    f"--user-data-dir={profile_dir}",
-                    "--hide-scrollbars",
-                    f"--window-size={int(width)},{int(height)}",
-                    f"--screenshot={png_file}",
-                    html_uri,
-                ]
-                subprocess.run(
+    with tempfile.TemporaryDirectory(prefix="riddle_rep_") as tmpdir:
+        html_file = Path(tmpdir) / "repeater.html"
+        png_file = Path(tmpdir) / "repeater.png"
+        profile_dir = Path(tmpdir) / "chrome_profile"
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        html_file.write_text(html_doc, encoding="utf-8")
+        html_uri = html_file.resolve().as_uri()
+        for hl_flag in flag_attempts:
+            if png_file.exists():
+                try:
+                    png_file.unlink()
+                except Exception:
+                    pass
+            cmd = [
+                exe,
+                hl_flag,
+                "--disable-gpu",
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-crash-reporter",
+                "--disable-extensions",
+                "--disable-background-networking",
+                "--disable-sync",
+                "--disable-default-apps",
+                "--mute-audio",
+                f"--user-data-dir={profile_dir}",
+                "--hide-scrollbars",
+                f"--window-size={int(width)},{int(height)}",
+                f"--screenshot={png_file}",
+                html_uri,
+            ]
+            try:
+                proc = subprocess.run(
                     cmd,
                     stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
                     timeout=float(timeout),
                     check=False,
                 )
@@ -550,8 +562,10 @@ def render_repeater_png(
                             output_path.parent.mkdir(parents=True, exist_ok=True)
                             output_path.write_bytes(data)
                         return data
-            return None
-    except Exception:
+                err_txt = (proc.stderr or b"").decode("utf-8", errors="ignore").strip()[:500]
+                _LAST_RENDER_ERROR = f"rc={proc.returncode} flag={hl_flag} stderr={err_txt}"
+            except Exception as exc:
+                _LAST_RENDER_ERROR = f"flag={hl_flag} exc={type(exc).__name__}: {exc}"
         return None
 
 
