@@ -53,27 +53,43 @@ _REPORT_TEMPLATES: dict[str, dict[str, Any]] = {
 
 
 def normalize_steps(steps: Any) -> list[dict]:
-    """把复现步骤统一成 [{desc, poc, poc_http}]：兼容旧版纯字符串列表与 Step 对象。
-
-    新版每步可以是 {desc, poc, poc_http} 对象（poc=curl 验证命令，poc_http=原始 HTTP 请求包）；
-    旧版是字符串，poc 归入全局 poc。
-    """
+    """把复现步骤统一成 [{desc, poc, poc_http, raw_request, raw_response, http_status, repeater_screenshot_ref}]。"""
     out: list[dict] = []
     for s in steps or []:
         if isinstance(s, dict):
             desc = str(s.get("desc") or s.get("text") or s.get("description") or s.get("step") or "").strip()
             poc = str(s.get("poc") or s.get("curl") or s.get("command") or "").strip()
             poc_http = str(s.get("poc_http") or s.get("http") or s.get("request") or "").strip()
+            raw_request = str(s.get("raw_request") or poc_http or "").strip()
+            raw_response = str(s.get("raw_response") or "").strip()
+            http_status = int(s.get("http_status") or 0)
+            rep_ref = str(s.get("repeater_screenshot_ref") or "").strip()
         elif isinstance(s, Step):
             desc = str(s.desc or "").strip()
             poc = str(s.poc or "").strip()
             poc_http = str(s.poc_http or "").strip()
+            raw_request = str(getattr(s, "raw_request", "") or poc_http or "").strip()
+            raw_response = str(getattr(s, "raw_response", "") or "").strip()
+            http_status = int(getattr(s, "http_status", 0) or 0)
+            rep_ref = str(getattr(s, "repeater_screenshot_ref", "") or "").strip()
         else:
             desc = str(s or "").strip()
             poc = ""
             poc_http = ""
+            raw_request = ""
+            raw_response = ""
+            http_status = 0
+            rep_ref = ""
         if desc:
-            out.append({"desc": desc, "poc": poc, "poc_http": poc_http})
+            out.append({
+                "desc": desc,
+                "poc": poc,
+                "poc_http": poc_http,
+                "raw_request": raw_request,
+                "raw_response": raw_response,
+                "http_status": http_status,
+                "repeater_screenshot_ref": rep_ref,
+            })
     return out
 
 
@@ -170,31 +186,40 @@ def _screenshot_base64(p: Path) -> str:
 
 
 
-def _docx_image_para(path: Path, r_id: str, max_width_px: int = 560) -> str:
-    _docx_image_para.img_seq += 1  # OOXML docPr id must be unique across the document
-    """生成 docx 内联图片段落 XML（OOXML drawing）。按 PNG 实际尺寸等比缩放。"""
-    _docx_image_para.img_seq += 1  # OOXML 要求文档内 docPr id 唯一，多截图自增
-    try:
-        data = path.read_bytes()
-    except Exception:
-        return ""
+def _docx_image_para_bytes(data: bytes, r_id: str, name: str = "screenshot.png", max_width_px: int = 560) -> str:
+    """生成 docx 内联图片段落 XML（纯标准库从 PNG 内存字节解析 IHDR 尺寸）。"""
+    seq = getattr(_docx_image_para, "img_seq", 0) + 1
+    _docx_image_para.img_seq = seq
     w, h = _png_size(data)
     if w <= 0 or h <= 0:
         return ""
     scale = min(1.0, max_width_px / w)
     cx = int(w * scale * 9525)  # 1px @96dpi = 9525 EMU
     cy = int(h * scale * 9525)
+    safe_name = _xml_escape(name)
     return (
         f'<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
         f'<wp:extent cx="{cx}" cy="{cy}"/>'
-        f'<wp:docPr id="{_docx_image_para.img_seq}" name="screenshot.png"/>'
+        f'<wp:docPr id="{seq}" name="{safe_name}"/>'
         f'<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
-        f'<pic:pic><pic:nvPicPr><pic:cNvPr id="{_docx_image_para.img_seq}" name="screenshot.png"/><pic:cNvPicPr/></pic:nvPicPr>'
+        f'<pic:pic><pic:nvPicPr><pic:cNvPr id="{seq}" name="{safe_name}"/><pic:cNvPicPr/></pic:nvPicPr>'
         f'<pic:blipFill><a:blip r:embed="{r_id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
         f'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>'
         f'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
         f'</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>'
     )
+
+
+def _docx_image_para(path: Path, r_id: str, max_width_px: int = 560) -> str:
+    """生成 docx 内联图片段落 XML（OOXML drawing）。按 PNG 实际尺寸等比缩放。"""
+    try:
+        data = path.read_bytes()
+    except Exception:
+        return ""
+    return _docx_image_para_bytes(data, r_id, name=path.name, max_width_px=max_width_px)
+
+
+_docx_image_para.img_seq = 0
 
 
 def _chain(f: Finding) -> list[dict]:
@@ -269,10 +294,54 @@ def _impact_summary(f: Finding, r: Review | None) -> dict:
         }
 
 
-def build_report_sections(f: Finding, r: Review | None, src_type: str = "edusrc") -> dict:
-    """按模板返回分节数据，前端据此渲染章节导航与正文。"""
+def _finding_work_dir(f: Finding) -> Path | None:
+    try:
+        ev = f.evidence or {}
+        if not isinstance(ev, dict):
+            ev = ev.model_dump() if hasattr(ev, "model_dump") else {}
+        snap = ev.get("snapshot")
+        dir_name = ""
+        if isinstance(snap, dict):
+            shot = snap.get("screenshot")
+            if isinstance(shot, dict):
+                dir_name = str(shot.get("workdir") or "").strip()
+        if not dir_name:
+            dir_name = "".join(c if c.isalnum() else "_" for c in (getattr(f, "target_url", "") or ""))[:60]
+        if dir_name:
+            return Path(worker_config.work_root) / dir_name
+    except Exception:
+        pass
+    return None
+
+
+def _enrich_steps(f: Finding, raw_steps: list[dict], *, render_png: bool = False) -> list[dict]:
+    try:
+        from app.reporting.repeater_renderer import enrich_steps_with_http_and_screenshots
+
+        return enrich_steps_with_http_and_screenshots(
+            f,
+            raw_steps,
+            work_dir=_finding_work_dir(f),
+            render_png=render_png,
+        )
+    except Exception:
+        return raw_steps
+
+
+def build_report_sections(
+    f: Finding,
+    r: Review | None,
+    src_type: str = "edusrc",
+    *,
+    render_repeater_png: bool = False,
+) -> dict:
+    """按模板返回分节数据，前端据此渲染章节导航与正文（含每步完整 HTTP 包与 Repeater 截图引用）。"""
     template = _REPORT_TEMPLATES.get((src_type or "edusrc").strip() or "edusrc", _REPORT_TEMPLATES["edusrc"])
     imp = _impact_summary(f, r)
+    steps_raw = normalize_steps(_eff(f, r, "steps"))
+    steps_enriched = _enrich_steps(f, steps_raw, render_png=render_repeater_png)
+    # Strip internal binary bytes before returning JSON-serializable sections
+    steps_public = [{k: v for k, v in s.items() if k != "_repeater_png_bytes"} for s in steps_enriched]
     data = {
         "overview": {
             "title": _eff(f, r, "title") or f.title,
@@ -289,12 +358,12 @@ def build_report_sections(f: Finding, r: Review | None, src_type: str = "edusrc"
             "score_breakdown": score_breakdown(f, r),
             "created_at": to_cst_iso(f.created_at),
             "llm_model": getattr(f, "llm_model", "") or "",
-            "steps_count": len(normalize_steps(_eff(f, r, "steps"))),
+            "steps_count": len(steps_public),
             "chain_count": len(_chain(f)),
         },
         "description": _eff(f, r, "description") or "",
         "scope": _eff(f, r, "affected_scope") or "",
-        "steps": normalize_steps(_eff(f, r, "steps")),
+        "steps": steps_public,
         "poc": _eff(f, r, "poc") or "",
         "poc_http": _eff(f, r, "poc_http") or "",
         "evidence": _evidence_items(f),
@@ -349,18 +418,30 @@ def build_report_markdown(f: Finding, r: Review | None, src_type: str = "edusrc"
         "## 复现步骤",
         "",
     ]
-    steps = d["steps"]
+    steps = _enrich_steps(f, normalize_steps(_eff(f, r, "steps")), render_png=True)
     if steps:
         for i, st in enumerate(steps, 1):
             lines.append(f"{i}. **{st['desc']}**")
-            if st["poc"]:
+            if st.get("poc"):
                 lines.append("")
                 lines += _fence(st["poc"], "bash", indent="   ")
-            if st["poc_http"]:
+            req_pkg = (st.get("http_preview") or {}).get("request", {}).get("raw_preview") or st.get("raw_request") or st.get("poc_http")
+            resp_pkg = (st.get("http_preview") or {}).get("response", {}).get("raw_preview") or st.get("raw_response")
+            if req_pkg:
                 lines.append("")
-                lines.append("   **请求包（yakit / Burp）**")
+                lines.append("   **完整 HTTP 请求数据包（头 + 正文预览）**")
                 lines.append("")
-                lines += _fence(st["poc_http"], "http", indent="   ")
+                lines += _fence(req_pkg, "http", indent="   ")
+            if resp_pkg:
+                lines.append("")
+                lines.append("   **完整 HTTP 响应数据包（头 + 正文预览）**")
+                lines.append("")
+                lines += _fence(resp_pkg, "http", indent="   ")
+            rep_bytes = st.get("_repeater_png_bytes")
+            if rep_bytes:
+                rep_b64 = base64.b64encode(rep_bytes).decode()
+                lines.append("")
+                lines.append(f"   ![Burp Suite Repeater 截图 · 步骤 {i}](data:image/png;base64,{rep_b64})")
             lines.append("")
     else:
         lines.append("-")
@@ -460,14 +541,35 @@ def build_docx_bytes(f: Finding, r: Review | None, src_type: str = "edusrc") -> 
     body.append(para(d["description"] or "-"))
     body.append(heading("影响范围", 2))
     body.append(para(d["scope"] or "-"))
-    body.append(heading("复现步骤", 2))
-    for i, st in enumerate(d["steps"], 1):
-        body.append(para(f"{i}. {st['desc']}"))
-        if st["poc"]:
+    body.append(heading("复现步骤（含完整 HTTP 数据包与 Burp Repeater 截图）", 2))
+    media: list[tuple[str, bytes]] = []
+    rel_entries: list[tuple[str, str]] = []
+    enriched_steps = _enrich_steps(f, normalize_steps(_eff(f, r, "steps")), render_png=True)
+    for i, st in enumerate(enriched_steps, 1):
+        body.append(para(f"{i}. {st['desc']}", bold=True))
+        if st.get("poc"):
+            body.append(para("验证命令 (curl)", bold=True, size="20"))
             body.append(code(st["poc"]))
-        if st["poc_http"]:
-            body.append(code(st["poc_http"]))
-    if not d["steps"]:
+        req_pkg = (st.get("http_preview") or {}).get("request", {}).get("raw_preview") or st.get("raw_request") or st.get("poc_http")
+        resp_pkg = (st.get("http_preview") or {}).get("response", {}).get("raw_preview") or st.get("raw_response")
+        if req_pkg:
+            body.append(para("HTTP 请求数据包（头 + 正文预览）", bold=True, size="20"))
+            body.append(code(req_pkg))
+        if resp_pkg:
+            body.append(para("HTTP 响应数据包（头 + 正文预览）", bold=True, size="20"))
+            body.append(code(resp_pkg))
+        rep_bytes = st.get("_repeater_png_bytes")
+        if rep_bytes:
+            idx = len(media) + 1
+            rid = f"rId{idx + 1}"
+            fname = f"repeater_step_{i}.png"
+            media.append((fname, rep_bytes))
+            rel_entries.append((rid, f"media/{fname}"))
+            img_para = _docx_image_para_bytes(rep_bytes, rid, name=fname)
+            if img_para:
+                body.append(para(f"Burp Suite Repeater 浅色主题渲染图（步骤 {i}）", size="18"))
+                body.append(img_para)
+    if not enriched_steps:
         body.append(para("-"))
     body.append(heading("验证 PoC", 2))
     body.append(para("curl 命令", bold=True))
@@ -476,8 +578,6 @@ def build_docx_bytes(f: Finding, r: Review | None, src_type: str = "edusrc") -> 
         body.append(para("原始请求包（yakit / Burp 可直接导入）", bold=True))
         body.append(code(d["poc_http"]))
     body.append(heading("证据链", 2))
-    media: list[tuple[str, bytes]] = []
-    rel_entries: list[tuple[str, str]] = []
     for item in d["evidence"]:
         body.append(para(item["label"], bold=True))
         body.append(code(item["content"]) if item["kind"] in ("code", "snapshot") else para(item["content"]))
@@ -580,13 +680,25 @@ def build_report_html(f: Finding, r: Review | None, src_type: str = "edusrc") ->
         parts.append(f"<h2>风险评分分解</h2><table class='meta'>{rows}</table>")
     parts.append(f"<h2>漏洞描述</h2><p>{esc(d['description'] or '-')}</p>")
     parts.append(f"<h2>影响范围</h2><p>{esc(d['scope'] or '-')}</p>")
-    parts.append("<h2>复现步骤</h2><ol>")
-    for i, st in enumerate(d["steps"], 1):
-        item = f"<li>{esc(st['desc'])}"
-        if st["poc"]:
-            item += f"<pre>{esc(st['poc'])}</pre>"
-        if st["poc_http"]:
-            item += f"<p class='poc-tag'>请求包（yakit / Burp）</p><pre>{esc(st['poc_http'])}</pre>"
+    parts.append("<h2>复现步骤（含完整 HTTP 数据包与 Burp Repeater 截图）</h2><ol>")
+    enriched_steps = _enrich_steps(f, normalize_steps(_eff(f, r, "steps")), render_png=True)
+    for i, st in enumerate(enriched_steps, 1):
+        item = f"<li><strong>{esc(st['desc'])}</strong>"
+        if st.get("poc"):
+            item += f"<p class='poc-tag'>验证命令 (curl)</p><pre>{esc(st['poc'])}</pre>"
+        req_pkg = (st.get("http_preview") or {}).get("request", {}).get("raw_preview") or st.get("raw_request") or st.get("poc_http")
+        resp_pkg = (st.get("http_preview") or {}).get("response", {}).get("raw_preview") or st.get("raw_response")
+        if req_pkg or resp_pkg:
+            item += "<div class='http-grid'>"
+            if req_pkg:
+                item += f"<div><p class='poc-tag'>HTTP 请求数据包（头 + 正文预览）</p><pre>{esc(req_pkg)}</pre></div>"
+            if resp_pkg:
+                item += f"<div><p class='poc-tag'>HTTP 响应数据包（头 + 正文预览）</p><pre>{esc(resp_pkg)}</pre></div>"
+            item += "</div>"
+        rep_bytes = st.get("_repeater_png_bytes")
+        if rep_bytes:
+            rep_b64 = base64.b64encode(rep_bytes).decode()
+            item += f"<p class='poc-tag'>Burp Suite Repeater 浅色主题渲染图（步骤 {i}）</p><img class='snap-shot' src='data:image/png;base64,{rep_b64}' alt='Burp Suite Repeater 步骤 {i}' />"
         parts.append(item + "</li>")
     parts.append("</ol>")
     parts.append(f"<h2>验证 PoC</h2><pre>{esc(d['poc'] or '-')}</pre>")
@@ -623,6 +735,7 @@ def build_report_html(f: Finding, r: Review | None, src_type: str = "edusrc") ->
         "pre{{background:#0f172a;color:#e2e8f0;padding:14px;border-radius:8px;overflow-x:auto;font-size:12.5px;white-space:pre-wrap;word-break:break-all}}"
         "blockquote{{border-left:4px solid #f59e0b;background:#fffbeb;padding:10px 14px;margin:12px 0;color:#78350f}}"
         "p.poc-tag{{font-size:12px;color:#3b9eff;margin:10px 0 2px;font-weight:600}}"
+        ".http-grid{{display:grid;grid-template-columns:1fr 1fr;gap:10px}}"
         "img.snap-shot{{max-width:100%;border:1px solid #e5e7eb;border-radius:8px;margin:10px 0}}"
         "ol{{padding-left:22px}}li{{margin:4px 0}}"
         "@media print{{body{{margin:0}}pre{{white-space:pre-wrap}}}}</style></head><body>{}</body></html>"

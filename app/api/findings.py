@@ -388,6 +388,56 @@ async def get_finding(finding_id: str, session: AsyncSession = Depends(get_sessi
     return d
 
 
+@router.get("/findings/{finding_id}/steps/{step_idx}/repeater")
+async def finding_step_repeater(
+    finding_id: str,
+    step_idx: int,
+    format: str = Query("png", pattern="^(png|html)$"),
+    session: AsyncSession = Depends(get_session),
+):
+    """按步骤即时渲染 Burp Suite Repeater 浅色主题截图（PNG 或自包含 HTML）。"""
+    f = await session.get(Finding, finding_id)
+    if not f:
+        raise HTTPException(404, "漏洞不存在")
+    r = (await session.execute(select(Review).where(Review.finding_id == f.id))).scalar_one_or_none()
+    from app.report_export import _eff, _finding_work_dir, normalize_steps
+    from app.reporting.repeater_renderer import (
+        enrich_steps_with_http_and_screenshots,
+        render_repeater_html,
+    )
+
+    steps_raw = normalize_steps(_eff(f, r, "steps"))
+    if step_idx < 1 or step_idx > max(1, len(steps_raw)):
+        raise HTTPException(404, "复现步骤不存在")
+    if not steps_raw:
+        steps_raw = [{"desc": f.title, "poc": f.poc or "", "poc_http": f.poc_http or ""}]
+    enriched = enrich_steps_with_http_and_screenshots(
+        f,
+        steps_raw,
+        work_dir=_finding_work_dir(f),
+        render_png=(format == "png"),
+    )
+    st = enriched[step_idx - 1]
+    if format == "html":
+        html_doc = render_repeater_html(
+            st.get("raw_request") or "",
+            st.get("raw_response") or "",
+            title=st.get("desc") or "",
+            target_url=f.target_url or "",
+            status_code=int(st.get("http_status") or 0),
+            step_index=step_idx,
+        )
+        return Response(html_doc, media_type="text/html; charset=utf-8")
+    png_bytes = st.get("_repeater_png_bytes")
+    if not png_bytes:
+        raise HTTPException(503, "服务端未检测到可用的 chrome-headless-shell 二进制，请使用 ?format=html 预览")
+    return Response(
+        png_bytes,
+        media_type="image/png",
+        headers={"Content-Disposition": f'inline; filename="repeater-step-{step_idx}.png"'},
+    )
+
+
 @router.get("/findings/{finding_id}/report")
 async def finding_report(finding_id: str, src_type: Optional[str] = Query(None),
                          session: AsyncSession = Depends(get_session)):

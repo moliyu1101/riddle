@@ -304,16 +304,58 @@ function FindingDetailInner() {
                   </p>
                 </section>
 
-                <section className="space-y-2 rounded-xl border border-border/80 bg-card p-5">
-                  <h2 className="font-semibold text-sm">复现步骤与 PoC</h2>
+                <section className="space-y-3 rounded-xl border border-border/80 bg-card p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-semibold text-sm">复现步骤与 PoC（完整 HTTP 数据包 + Burp Repeater 浅色主题截图）</h2>
+                    <Badge variant="outline" className="font-mono text-[10px]">
+                      纯标准库导出 · 服务端渲染
+                    </Badge>
+                  </div>
                   {displaySteps.length > 0 ? (
-                    <ol className="list-decimal space-y-1.5 pl-4 text-xs text-muted-foreground">
-                      {displaySteps.map((st, idx) => (
-                        <li key={idx} className="whitespace-pre-wrap">
-                          {st}
-                        </li>
-                      ))}
-                    </ol>
+                    <div className="space-y-4">
+                      {displaySteps.map((st, idx) => {
+                        const stepNum = idx + 1;
+                        const repPngUrl = `/api/findings/${encodeURIComponent(finding.id)}/steps/${stepNum}/repeater?format=png`;
+                        const repHtmlUrl = `/api/findings/${encodeURIComponent(finding.id)}/steps/${stepNum}/repeater?format=html`;
+                        return (
+                          <div key={idx} className="space-y-2.5 rounded-lg border border-border/75 bg-muted/15 p-3.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="text-xs font-medium text-foreground">
+                                <span className="mr-1.5 rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] text-primary">
+                                  步骤 {stepNum}
+                                </span>
+                                {st}
+                              </div>
+                              <a
+                                href={repHtmlUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-[11px] text-primary hover:underline"
+                              >
+                                打开 Repeater 浅色视图 ↗
+                              </a>
+                            </div>
+                            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                              <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all rounded-md border bg-background p-2.5 font-mono text-[10.5px] leading-relaxed">
+                                {finding.raw_request || finding.poc_http || proofPkt?.request_head || "（无请求包）"}
+                              </pre>
+                              <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all rounded-md border bg-background p-2.5 font-mono text-[10.5px] leading-relaxed">
+                                {finding.raw_response || proofPkt?.body_excerpt || "（无响应包）"}
+                              </pre>
+                            </div>
+                            <div className="overflow-hidden rounded-md border border-border/70 bg-white">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={repPngUrl}
+                                alt={`Burp Suite Repeater 截图 · 步骤 ${stepNum}`}
+                                loading="lazy"
+                                className="w-full object-contain"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   ) : null}
                   <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-muted/25 p-3.5 font-mono text-[11px] leading-relaxed">
                     {editPoc || finding.poc || finding.poc_http || finding.target_url}

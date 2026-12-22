@@ -29,9 +29,16 @@ def _steps(raw: Any) -> list[dict]:
     out: list[dict] = []
     for st in raw or []:
         if isinstance(st, dict):
-            out.append({"desc": _t(st.get("desc")), "poc": _t(st.get("poc")), "poc_http": _t(st.get("poc_http"))})
+            poc_http = _t(st.get("poc_http"))
+            out.append({
+                "desc": _t(st.get("desc")),
+                "poc": _t(st.get("poc")),
+                "poc_http": poc_http,
+                "raw_request": _t(st.get("raw_request") or poc_http),
+                "raw_response": _t(st.get("raw_response")),
+            })
         elif isinstance(st, str) and st.strip():
-            out.append({"desc": _t(st), "poc": "", "poc_http": ""})
+            out.append({"desc": _t(st), "poc": "", "poc_http": "", "raw_request": "", "raw_response": ""})
     return out
 
 
@@ -159,11 +166,17 @@ def render_document_xml(model: dict) -> str:
     body.append(_heading("四、复现步骤与 PoC", 1))
     if model["steps"]:
         for i, st in enumerate(model["steps"], 1):
-            body.append(_para(f'{i}. {st["desc"]}'))
+            body.append(_para(f'{i}. {st["desc"]}', bold=True))
             if st["poc"]:
                 body.append(_code(st["poc"]))
-            if st["poc_http"]:
-                body.append(_code(st["poc_http"]))
+            req_pkt = st.get("raw_request") or st.get("poc_http")
+            resp_pkt = st.get("raw_response") or ""
+            if req_pkt:
+                body.append(_para("HTTP 请求数据包（头 + 正文预览）", bold=True, size=18))
+                body.append(_code(req_pkt))
+            if resp_pkt:
+                body.append(_para("HTTP 响应数据包（头 + 正文预览）", bold=True, size=18))
+                body.append(_code(resp_pkt))
     else:
         body.append(_para(model["poc"] or "（无分步 PoC）"))
         if model["poc_http"]:

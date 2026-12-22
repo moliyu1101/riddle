@@ -79,10 +79,8 @@ class ReportSectionsTemplateTest(unittest.TestCase):
         self.assertIn("evidence", keys)
         self.assertIn("chain", keys)
         self.assertEqual(sec["data"]["overview"]["title"], "登录接口 SQL 注入")
-        self.assertEqual(sec["data"]["steps"], [
-            {"desc": "注入万能口令", "poc": "", "poc_http": ""},
-            {"desc": "绕过认证", "poc": "", "poc_http": ""},
-        ])
+        self.assertEqual([s["desc"] for s in sec["data"]["steps"]], ["注入万能口令", "绕过认证"])
+        self.assertTrue(all("raw_request" in s and "raw_response" in s for s in sec["data"]["steps"]))
         self.assertEqual(len(sec["data"]["chain"]), 1)
 
     def test_object_steps_keep_per_step_poc(self):
@@ -93,11 +91,11 @@ class ReportSectionsTemplateTest(unittest.TestCase):
         ])
         r = _review()
         sec = build_report_sections(f, r, "edusrc")
-        self.assertEqual(sec["data"]["steps"][0], {
-            "desc": "访问登录接口", "poc": "curl -s 'https://example.edu.cn/api/login'", "poc_http": "",
-        })
+        self.assertEqual(sec["data"]["steps"][0]["desc"], "访问登录接口")
+        self.assertEqual(sec["data"]["steps"][0]["poc"], "curl -s 'https://example.edu.cn/api/login'")
         self.assertEqual(sec["data"]["steps"][1]["poc"], "curl -s 'https://example.edu.cn/api/login' -d 'username=admin'")
-        self.assertEqual(sec["data"]["steps"][2], {"desc": "纯说明步骤", "poc": "", "poc_http": ""})
+        self.assertEqual(sec["data"]["steps"][2]["desc"], "纯说明步骤")
+        self.assertEqual(sec["data"]["steps"][2]["poc"], "")
         self.assertEqual(sec["data"]["overview"]["steps_count"], 3)
         md = build_report_markdown(f, r, "edusrc")
         self.assertIn("1. **访问登录接口**", md)
@@ -116,8 +114,10 @@ class ReportSectionsTemplateTest(unittest.TestCase):
         self.assertIn("curl -s 'https://example.edu.cn/api/login'", xml)
         self.assertIn("2. 纯说明步骤", xml)
         html = build_report_html(f, r, "edusrc")
-        self.assertIn("<li>访问登录接口<pre>curl -s &#x27;https://example.edu.cn/api/login&#x27;</pre></li>", html)
-        self.assertIn("<li>纯说明步骤</li>", html)
+        self.assertIn("<strong>访问登录接口</strong>", html)
+        self.assertIn("curl -s &#x27;https://example.edu.cn/api/login&#x27;", html)
+        self.assertIn("<strong>纯说明步骤</strong>", html)
+        self.assertIn("HTTP 请求数据包", html)
 
     def test_overview_embeds_score_breakdown(self):
         f = _finding()
@@ -286,7 +286,8 @@ class ReportPocHttpTest(unittest.TestCase):
         md = build_report_markdown(f, _review(), "edusrc")
         self.assertIn("1. **访问登录接口**", md)
         self.assertIn("curl -s 'https://example.edu.cn/api/login'", md)
-        self.assertIn("**请求包（yakit / Burp）**", md)
+        self.assertIn("完整 HTTP 请求数据包", md)
+        self.assertIn("完整 HTTP 响应数据包", md)
         self.assertIn("GET /api/login HTTP/1.1", md)
         self.assertIn("**原始请求包（yakit / Burp 可直接导入）**", md)
         self.assertIn("POST /api/login HTTP/1.1", md)
@@ -304,7 +305,8 @@ class ReportPocHttpTest(unittest.TestCase):
     def test_html_renders_both_formats(self):
         f = self._poc_finding()
         html = build_report_html(f, _review(), "edusrc")
-        self.assertIn("请求包（yakit / Burp）", html)
+        self.assertIn("HTTP 请求数据包", html)
+        self.assertIn("HTTP 响应数据包", html)
         self.assertIn("GET /api/login HTTP/1.1", html)
         self.assertIn("原始请求包（yakit / Burp 可直接导入）", html)
         self.assertIn("POST /api/login HTTP/1.1", html)
@@ -326,10 +328,8 @@ class ReportPocHttpTest(unittest.TestCase):
     def test_old_string_steps_still_normalize(self):
         f = _finding(steps=["注入万能口令", "绕过认证"])
         sec = build_report_sections(f, _review(), "edusrc")
-        self.assertEqual(sec["data"]["steps"], [
-            {"desc": "注入万能口令", "poc": "", "poc_http": ""},
-            {"desc": "绕过认证", "poc": "", "poc_http": ""},
-        ])
+        self.assertEqual([s["desc"] for s in sec["data"]["steps"]], ["注入万能口令", "绕过认证"])
+        self.assertTrue(all("raw_request" in s and "raw_response" in s for s in sec["data"]["steps"]))
 
 
 if __name__ == "__main__":

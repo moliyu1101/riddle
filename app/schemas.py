@@ -50,10 +50,14 @@ class ChainStep(BaseModel):
 
 
 class Step(BaseModel):
-    """复现步骤中的一步：操作说明 + 该步对应的可执行 PoC（curl + 原始请求包）。"""
+    """复现步骤中的一步：操作说明 + 该步对应的可执行 PoC + 完整 HTTP 请求/响应与 Repeater 截图。"""
     desc: str = Field(..., description="这一步的操作说明：做什么、预期结果、判断依据")
     poc: str = Field("", description="这一步对应的可执行 curl 命令 / payload；纯说明性步骤可留空")
     poc_http: str = Field("", description="这一步对应的原始 HTTP 请求包（请求行+Host+头+空行+请求体），可直接粘贴到 yakit / Burp 请求编辑器手动复现；纯说明性步骤可留空")
+    raw_request: str = Field("", description="该步骤完整 HTTP 请求数据包（头 + 正文预览）")
+    raw_response: str = Field("", description="该步骤完整 HTTP 响应数据包（头 + 正文预览）")
+    http_status: int = Field(0, description="该步骤 HTTP 响应状态码")
+    repeater_screenshot_ref: str = Field("", description="服务端渲染的 Burp Suite Repeater 浅色主题截图相对引用")
 
 
 class Finding(BaseModel):
