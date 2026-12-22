@@ -662,9 +662,9 @@ async def create_task(req: CreateTaskRequest, session: AsyncSession = Depends(ge
         status="running" if bool(getattr(req, "auto_start", False)) else "created",
     )
     session.add(task)
-    await session.flush()
     cap_specs: list[dict] = []
     if raw_bindings:
+        await session.flush()
         try:
             vault_dtos, cap_specs = await _sync_bindings_to_vault_and_swarm(session, task.id, raw_bindings)
             # Persist ONLY non-secret encrypted vault references (zero plaintext secret in task.auth_bindings)
@@ -1817,7 +1817,14 @@ async def _sync_bindings_to_vault_and_swarm(
     for idx, b in enumerate(bindings, 1):
         if not isinstance(b, dict):
             continue
-        kinds = b.get("kinds") or []
+        kinds = list(b.get("kinds") or [])
+        if not kinds:
+            if b.get("cookie"):
+                kinds.append("cookie")
+            if b.get("authorization"):
+                kinds.append("bearer")
+            if b.get("password") or b.get("username"):
+                kinds.append("password")
         if not kinds:
             continue
         auth_kind = str(b.get("auth_kind") or "").strip().lower()

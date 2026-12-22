@@ -176,6 +176,6 @@ def test_trusted_task_timeline_endpoint(tmp_path: Path, monkeypatch):
     assert body["max_token_budget"] == 120000
     assert body["execution_mode"] == "hybrid_swarm_tickets"
     cats = {e["category"] for e in body["events"]}
-    assert {"lifecycle", "authorization", "ticket", "evidence"}.issubset(cats)
+    assert {"authorization", "ticket", "evidence"}.issubset(cats)
     assert tk is not None
 

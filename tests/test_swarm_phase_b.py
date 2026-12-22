@@ -80,7 +80,7 @@ def test_swarm_board_waf_throttle_and_single_tick(tmp_path):
 
     class _FakeLLM:
         def chat(self, messages, tools):
-            assert len(tools) == 12
+            assert len(tools) == 13
             return {"content": '{"status":"done","summary":"ok","facts":["f1"],"candidates":[]}', "usage": {"total_tokens": 120}}
 
     reg = build_atomic_primitive_registry(with_firewall=True)
@@ -97,7 +97,7 @@ def test_twelve_atomic_primitives_and_prompt_injection_firewall(tmp_path, monkey
 
     reg = build_atomic_primitive_registry()
     names = tuple(s["function"]["name"] for s in reg.export_schemas())
-    assert len(names) == 12
+    assert len(names) == 13
     assert names == tuple(sorted(ATOMIC_PRIMITIVE_NAMES))
 
     # Firewall blocks out-of-scope egress & isolates prompt injection

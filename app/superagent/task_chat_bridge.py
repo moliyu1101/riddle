@@ -421,8 +421,11 @@ def _store_secret_in_vault(
                 target_scope TEXT NOT NULL DEFAULT '*',
                 username TEXT NOT NULL DEFAULT '',
                 encrypted_secret TEXT NOT NULL,
-                note TEXT NOT NULL DEFAULT '',
+                breaker_failures INTEGER NOT NULL DEFAULT 0,
+                breaker_until TEXT,
                 last_status TEXT NOT NULL DEFAULT 'ready',
+                last_error TEXT NOT NULL DEFAULT '',
+                note TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL DEFAULT ''
             )
@@ -433,26 +436,32 @@ def _store_secret_in_vault(
     login_url = str(payload_dict.get("login_url") or "")[:500] if isinstance(secret_payload, dict) else ""
     username = str(payload_dict.get("username") or "")[:160] if isinstance(secret_payload, dict) else ""
 
+    row_map: dict[str, Any] = {
+        "id": cred_id,
+        "task_id": task_id,
+        "role_name": role_name[:64],
+        "auth_kind": auth_kind[:32],
+        "login_url": login_url,
+        "target_scope": target_scope,
+        "username": username,
+        "encrypted_secret": enc,
+        "note": note[:300],
+        "last_status": "ready",
+        "created_at": now,
+        "updated_at": now,
+    }
+    if "breaker_failures" in tcols:
+        row_map["breaker_failures"] = 0
+    if "last_error" in tcols:
+        row_map["last_error"] = ""
     if "fail_count" in tcols:
-        conn.execute(
-            """
-            INSERT INTO task_credentials (
-                id, task_id, role_name, auth_kind, login_url, target_scope, username,
-                encrypted_secret, note, last_status, fail_count, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', 0, ?, ?)
-            """,
-            (cred_id, task_id, role_name[:64], auth_kind[:32], login_url, target_scope, username, enc, note[:300], now, now),
-        )
-    else:
-        conn.execute(
-            """
-            INSERT INTO task_credentials (
-                id, task_id, role_name, auth_kind, login_url, target_scope, username,
-                encrypted_secret, note, last_status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)
-            """,
-            (cred_id, task_id, role_name[:64], auth_kind[:32], login_url, target_scope, username, enc, note[:300], now, now),
-        )
+        row_map["fail_count"] = 0
+    cols_use = [c for c in row_map if c in tcols]
+    placeholders = ", ".join("?" for _ in cols_use)
+    conn.execute(
+        f"INSERT INTO task_credentials ({', '.join(cols_use)}) VALUES ({placeholders})",
+        [row_map[c] for c in cols_use],
+    )
     return cred_id
 
 

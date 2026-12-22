@@ -54,7 +54,7 @@ def test_capability_goal_rejects_fact_and_low_finding():
 
 def test_capability_goal_accepts_high_finding():
     goals, _ = goal_gate.validate_goals([_goal(
-        title="取得目标主机命令执行能力", criteria="命令输出回显 uid=0 的 curl 结果", kind="capability"
+        title="取得目标主机命令执行能力", criteria="命令输出回显 uid=0 的 curl 结果", kind="capability", match=["命令执行"]
     )])
     high = [{"severity_claimed": "high", "title": "命令执行已实证"}]
     assert goal_gate.evaluate(goals, high)["goal_met"] is True

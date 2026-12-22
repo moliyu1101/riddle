@@ -92,9 +92,9 @@ def test_primitives_respect_policy_and_mount_custom_python_tool(tmp_path: Path):
         db_path=db,
     )
 
-    # Default call stays strictly 12 primitives for legacy test compatibility
+    # Default call stays strictly 13 core atomic primitives (includes request_human_input)
     base_reg = build_atomic_primitive_registry(with_firewall=False, db_path=db)
-    assert len(base_reg.export_schemas()) == 12
+    assert len(base_reg.export_schemas()) == 13
 
     # Swarm runtime call applies disabled_primitives + mounts enabled custom tools
     swarm_reg = build_atomic_primitive_registry(
@@ -113,7 +113,7 @@ def test_primitives_respect_policy_and_mount_custom_python_tool(tmp_path: Path):
     assert out.get("ok") is True
 
     catalog = list_atomic_primitives_catalog(db_path=db)
-    assert len(catalog) == 12
+    assert len(catalog) == 13
     br = next(x for x in catalog if x["name"] == "browser_runtime")
     assert br["enabled"] is False
     stats = get_primitive_runtime_stats()
@@ -151,7 +151,7 @@ def test_default_executor_and_engine_api(tmp_path: Path, monkeypatch):
     r2 = client.put("/api/v1/engine/policy", json={"max_active_bees": 11, "auto_tool_forge_enabled": False})
     assert r2.status_code == 200 and r2.json()["policy"]["max_active_bees"] == 11
     r3 = client.get("/api/v1/engine/primitives")
-    assert r3.status_code == 200 and r3.json()["count"] == 12
+    assert r3.status_code == 200 and r3.json()["count"] == 13
     r4 = client.put("/api/v1/engine/primitives/oob_channel", json={"enabled": False, "custom_description": "custom oob desc"})
     assert r4.status_code == 200 and r4.json()["item"]["enabled"] is False
     assert r4.json()["item"]["description"] == "custom oob desc"

@@ -40,6 +40,7 @@ ATOMIC_PRIMITIVE_NAMES: tuple[str, ...] = (
     "mcp_invoke",
     "memory_recall",
     "oob_channel",
+    "request_human_input",
     "sandbox_exec",
     "submit_candidate",
     "task_control",

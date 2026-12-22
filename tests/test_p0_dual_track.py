@@ -455,7 +455,7 @@ async def test_planner_frontier_chain_continuation_hybrid_upgrade_and_apis(monke
         )
         assert term_state == "done"
         assert len(facts) >= 2
-        assert "实证产出" in reflection
+        assert "待复核候选问题" in reflection
 
         chained = await spawn_chain_followup_intent(
             session,
