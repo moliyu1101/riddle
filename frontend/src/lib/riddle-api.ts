@@ -21,7 +21,7 @@ function buildAuthHeaders(extra?: HeadersInit): Headers {
 }
 
 function handleUnauthorized(): void {
-  auth.clearToken(false);
+  auth.clearToken(true);
   if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
     const from = encodeURIComponent(window.location.pathname + window.location.search);
     window.location.replace(`/login?from=${from}`);

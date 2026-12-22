@@ -14,13 +14,62 @@ export interface CurrentUser {
   role: string;
 }
 
+export interface ServerAuthState {
+  authRequired: boolean;
+  authenticated: boolean;
+  role: string | null;
+}
+
 export const auth = {
+  isLocalPlaceholder(token: string | null | undefined): boolean {
+    return Boolean(token && token.endsWith(".local"));
+  },
+
+  getSavedToken(): string | null {
+    if (typeof window === "undefined") return null;
+    const saved = localStorage.getItem(TOKEN_KEY) ?? localStorage.getItem(RIDDLE_TOKEN_KEY);
+    if (!saved || this.isLocalPlaceholder(saved)) return null;
+    return saved;
+  },
+
   getToken(): string | null {
     if (typeof window === "undefined") return null;
     const saved = localStorage.getItem(TOKEN_KEY) ?? localStorage.getItem(RIDDLE_TOKEN_KEY);
     if (saved) return saved;
     if (localStorage.getItem(LOGOUT_KEY) === "1") return null;
     return DEFAULT_LOCAL_TOKEN;
+  },
+
+  async verifyServerAuth(): Promise<ServerAuthState> {
+    if (typeof window === "undefined") {
+      return { authRequired: false, authenticated: false, role: null };
+    }
+    const realToken = this.getSavedToken();
+    const headers: Record<string, string> = {};
+    if (realToken) {
+      headers.Authorization = `Bearer ${realToken}`;
+    }
+    try {
+      const res = await fetch("/api/auth/status", {
+        method: "GET",
+        headers,
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        return { authRequired: false, authenticated: Boolean(realToken), role: null };
+      }
+      const data = (await res.json()) as { auth_required?: boolean; role?: string | null };
+      const authRequired = Boolean(data.auth_required);
+      const role = data.role ?? null;
+      return {
+        authRequired,
+        authenticated: !authRequired || Boolean(role),
+        role,
+      };
+    } catch {
+      return { authRequired: false, authenticated: Boolean(realToken), role: null };
+    }
   },
 
   setToken(token: string): void {

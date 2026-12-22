@@ -11,12 +11,20 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
   const [authed, setAuthed] = React.useState(false);
 
   React.useEffect(() => {
-    if (auth.getToken()) {
+    let cancelled = false;
+    auth.verifyServerAuth().then(({ authRequired, authenticated }) => {
+      if (cancelled) return;
+      if (authRequired && !authenticated) {
+        auth.clearToken(true);
+        const from = encodeURIComponent(window.location.pathname + window.location.search);
+        window.location.replace(`/login?from=${from}`);
+        return;
+      }
       setAuthed(true);
-    } else {
-      auth.clearToken();
-      window.location.href = "/login";
-    }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   if (!authed) return null;

@@ -139,16 +139,17 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: {
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(token && !auth.isLocalPlaceholder(token) ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers as Record<string, string> | undefined),
     },
   });
   if (r.status === 401) {
-    if (typeof window !== "undefined") {
+    if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
       auth.clearToken(true);
-      window.location.href = "/login";
+      const from = encodeURIComponent(window.location.pathname + window.location.search);
+      window.location.replace(`/login?from=${from}`);
     }
-    throw new Error("未授权");
+    throw Object.assign(new Error("未授权"), { status: 401 });
   }
   if (!r.ok) {
     const fallback = `${init?.method ?? "GET"} ${path}: ${r.status}`;

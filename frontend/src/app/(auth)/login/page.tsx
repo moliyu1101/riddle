@@ -12,6 +12,15 @@ import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
 import { auth } from "@/lib/auth";
 
+function safeRedirectTarget(): string {
+  if (typeof window === "undefined") return "/dashboard";
+  const from = new URLSearchParams(window.location.search).get("from") || "";
+  if (from.startsWith("/") && !from.startsWith("//") && !from.startsWith("/login")) {
+    return from;
+  }
+  return "/dashboard";
+}
+
 // Keep neutral anti-fingerprint login copy (no product name/logo pre-auth).
 export default function LoginPage() {
   const router = useRouter();
@@ -25,19 +34,44 @@ export default function LoginPage() {
   const termsBodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const token = auth.getToken();
-    if (token) {
-      auth.setToken(token);
-      window.location.replace("/dashboard");
-      return;
-    }
-    api
-      .authStatus()
-      .then(({ initialized }) => {
-        if (!initialized) router.replace("/setup");
+    let cancelled = false;
+    auth
+      .verifyServerAuth()
+      .then(async ({ authRequired, authenticated }) => {
+        if (cancelled) return;
+        if (authRequired) {
+          if (authenticated) {
+            window.location.replace(safeRedirectTarget());
+            return;
+          }
+          auth.clearToken(true);
+          setChecking(false);
+          return;
+        }
+        try {
+          const { initialized } = await api.authStatus();
+          if (cancelled) return;
+          if (!initialized) {
+            router.replace("/setup");
+            return;
+          }
+          window.location.replace(safeRedirectTarget());
+        } catch {
+          if (!cancelled) {
+            setError("无法连接到后端服务");
+            setChecking(false);
+          }
+        }
       })
-      .catch(() => setError("无法连接到后端服务"))
-      .finally(() => setChecking(false));
+      .catch(() => {
+        if (!cancelled) {
+          setError("无法连接到后端服务");
+          setChecking(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
   useEffect(() => {
@@ -58,7 +92,7 @@ export default function LoginPage() {
     try {
       const { token } = await api.login("Riddle", password);
       auth.setToken(token);
-      window.location.replace("/dashboard");
+      window.location.replace(safeRedirectTarget());
     } catch (e) {
       const err = e as Error & { status?: number };
       if (!err.status) setError("网络异常，无法连接服务端");

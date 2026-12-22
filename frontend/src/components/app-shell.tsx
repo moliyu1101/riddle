@@ -267,7 +267,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   const handleLogout = () => {
-    auth.clearToken();
+    auth.clearToken(true);
     window.location.href = "/login";
   };
 
