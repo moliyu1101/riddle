@@ -92,6 +92,8 @@ export default function TasksPage() {
   const [archives, setArchives] = React.useState<StoredTaskArchiveItem[]>([]);
   const [pendingScopeByTask, setPendingScopeByTask] = React.useState<Record<string, number>>({});
   const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const reconnectTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [search, setSearch] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState("all");
@@ -122,11 +124,40 @@ export default function TasksPage() {
         riddleApi.listStoredTaskArchives(),
         riddleApi.getScopeCandidatesSummary(),
       ]);
-      if (taskRes.status === "fulfilled") setTasks(taskRes.value ?? []);
+      if (taskRes.status === "fulfilled") {
+        setTasks(taskRes.value ?? []);
+        setLoadError(null);
+        if (reconnectTimerRef.current) {
+          clearTimeout(reconnectTimerRef.current);
+          reconnectTimerRef.current = null;
+        }
+      } else {
+        const msg =
+          taskRes.reason instanceof Error
+            ? taskRes.reason.message
+            : String(taskRes.reason || "加载任务列表失败");
+        setLoadError(msg);
+        // 后端重启中（网络错误 / 502 / 503）自动 2.5s 快速重连一次
+        const lower = msg.toLowerCase();
+        const isRestarting =
+          lower.includes("failed to fetch") ||
+          lower.includes("network") ||
+          lower.includes("502") ||
+          lower.includes("503") ||
+          lower.includes("504");
+        if (isRestarting && !reconnectTimerRef.current) {
+          reconnectTimerRef.current = setTimeout(() => {
+            reconnectTimerRef.current = null;
+            void loadAll(true);
+          }, 2500);
+        }
+      }
       if (archRes.status === "fulfilled") setArchives(archRes.value.items ?? []);
       if (scopeRes.status === "fulfilled") setPendingScopeByTask(scopeRes.value.pending_by_task ?? {});
     } catch (err) {
-      toast.error(`加载任务数据失败：${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      setLoadError(msg);
+      toast.error(`加载任务数据失败：${msg}`);
     } finally {
       setLoading(false);
     }
@@ -134,12 +165,26 @@ export default function TasksPage() {
 
   React.useEffect(() => {
     void loadAll(false);
-    const timer = setInterval(() => void loadAll(true), 10000);
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void loadAll(true);
+    }, 10000);
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        void loadAll(true);
+      }
+    };
     const onCreated = () => void loadAll(true);
     window.addEventListener("riddle:task-created", onCreated);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       clearInterval(timer);
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
       window.removeEventListener("riddle:task-created", onCreated);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [loadAll]);
 
@@ -531,6 +576,18 @@ export default function TasksPage() {
           )
         }
       />
+
+      {loadError ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-2.5 text-xs text-destructive">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="size-4 shrink-0" />
+            <span>任务列表暂时无法加载（{loadError}），若服务正在重启将在数秒内自动重连。</span>
+          </div>
+          <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => void loadAll(false)}>
+            <RefreshCw className="mr-1 size-3" /> 立即重试
+          </Button>
+        </div>
+      ) : null}
 
       {activeMainTab === "active" ? (
         loading ? (

@@ -12,16 +12,16 @@ from sqlalchemy import event, inspect
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.db import extra_models  # noqa: F401  (registers consolidated v3 tables on Base.metadata)
-from app.db.gateway import is_sqlite_url, resolve_database_url
+from app.db.gateway import default_sqlite_path, is_sqlite_url, resolve_database_url
 from app.db.models import Base
 
 logger = logging.getLogger(__name__)
 
-DB_PATH = os.environ.get("DB_PATH", str(Path(__file__).resolve().parent.parent.parent / "data" / "riddle.db"))
+DB_PATH = default_sqlite_path()
 DATABASE_URL = resolve_database_url()
 IS_SQLITE = is_sqlite_url(DATABASE_URL)
 
-if IS_SQLITE:
+if IS_SQLITE and DB_PATH != ":memory:":
     Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
 
 _engine_kwargs: dict = {
@@ -39,7 +39,7 @@ SessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=
 # 一遇写锁立刻 SQLITE_BUSY）。24x7 下 orchestrator 写事件 + N 个 heartbeat +
 # API 读 + worker 落库高并发，这几项是缓解锁竞争性价比最高的优化。
 _CONNECT_PRAGMAS = (
-    "PRAGMA busy_timeout=5000;",          # 写锁最多等 5s 再报错，吸收瞬时竞争
+    "PRAGMA busy_timeout=15000;",          # 写锁最多等 15s 再报错，吸收瞬时竞争
     "PRAGMA synchronous=NORMAL;",         # WAL 下安全，显著降低写延迟
     "PRAGMA foreign_keys=ON;",
     "PRAGMA cache_size=-16000;",          # 约 16MB page cache；每条连接一份，不能再开 64MB
@@ -187,6 +187,11 @@ _SECONDARY_INDEXES = [
     # 看板历史回放：WHERE task_id=? ORDER BY id DESC LIMIT N。
     ("ix_task_events_task_id_id",
      "CREATE INDEX IF NOT EXISTS ix_task_events_task_id_id ON task_events(task_id, id)"),
+    # 会话列表/详情加速：按 (task_id, agent, id) 与 (task_id, json_extract(payload,'$.target_id'), id) 直查。
+    ("ix_task_events_task_agent_id",
+     "CREATE INDEX IF NOT EXISTS ix_task_events_task_agent_id ON task_events(task_id, agent, id)"),
+    ("ix_task_events_task_target_id",
+     "CREATE INDEX IF NOT EXISTS ix_task_events_task_target_id ON task_events(task_id, json_extract(payload, '$.target_id'), id)"),
 ]
 
 # 废弃的残留列：老 schema 里是 NOT NULL 无默认值，新代码不再写入会导致 INSERT 失败。
@@ -246,9 +251,15 @@ def _alembic_align() -> None:
     finally:
         sync_engine.dispose()
     if has_version:
-        command.upgrade(cfg, "head")
+        try:
+            command.upgrade(cfg, "head")
+        except Exception as exc:
+            logger.warning("alembic upgrade head 警告（表结构已由 create_all 保障）：%s", exc)
     else:
-        command.stamp(cfg, "head")
+        try:
+            command.stamp(cfg, "head")
+        except Exception as exc:
+            logger.warning("alembic stamp head 警告：%s", exc)
 
 
 async def _ensure_unique_indexes(conn) -> None:
@@ -381,6 +392,20 @@ async def _recreate_table_nullable(conn, table: str, cols_to_null: list[str]) ->
     )
     await conn.exec_driver_sql(f'DROP TABLE "{table}"')
     await conn.exec_driver_sql(f'ALTER TABLE "{table}__new" RENAME TO "{table}"')
+
+
+async def checkpoint_and_dispose() -> None:
+    """Flush SQLite WAL back into the main DB file and dispose the async engine."""
+    if IS_SQLITE:
+        try:
+            async with engine.begin() as conn:
+                await conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE);")
+        except Exception as exc:
+            logger.warning("SQLite WAL checkpoint 失败：%s", exc)
+    try:
+        await engine.dispose()
+    except Exception:
+        pass
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:

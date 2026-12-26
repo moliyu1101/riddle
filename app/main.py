@@ -38,7 +38,7 @@ from app.api import assets, backup, chat, console_compat, findings, fusion, inte
 from app.api.v1 import router as v1_router
 from app.backup import run_periodic_backup
 from app.config import worker_config
-from app.db.session import init_db
+from app.db.session import DB_PATH, checkpoint_and_dispose, init_db
 from app.ds2api_proxy import ENABLED as DS2API_ENABLED, router as ds2api_router
 from app.orchestrator import manager
 from app.settings_service import init_settings_cache
@@ -168,6 +168,16 @@ async def lifespan(app: FastAPI):
         pass
     await init_db()
     await init_settings_cache()
+    try:
+        from sqlalchemy import func, select
+        from app.db.models import Task
+        from app.db.session import SessionLocal
+
+        async with SessionLocal() as _s:
+            _task_cnt = (await _s.execute(select(func.count()).select_from(Task))).scalar() or 0
+        DIAG_LOG.info("数据库就绪：DB_PATH=%s tasks=%d", DB_PATH, _task_cnt)
+    except Exception as exc:
+        DIAG_LOG.warning("启动统计任务数失败：DB_PATH=%s err=%s", DB_PATH, exc)
     autonomy_task = None
     try:
         from app.orchestrator.autonomy_watch import run_periodic_autonomy_sweep
@@ -227,6 +237,7 @@ async def lifespan(app: FastAPI):
             except asyncio.CancelledError:
                 pass
         await manager.shutdown()
+        await checkpoint_and_dispose()
         default_executor.shutdown(wait=False, cancel_futures=True)
 
 

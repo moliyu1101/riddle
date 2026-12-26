@@ -15,20 +15,51 @@ from typing import Any, Iterator
 
 _SCHEMA_LOCK = threading.Lock()
 _SCHEMA_INITIALIZED: set[str] = set()
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+_DOTENV_LOADED = False
 
 SQLITE_SYNC_PRAGMAS = (
-    "PRAGMA busy_timeout=5000;",
+    "PRAGMA busy_timeout=15000;",
     "PRAGMA synchronous=NORMAL;",
     "PRAGMA foreign_keys=ON;",
     "PRAGMA temp_store=MEMORY;",
 )
 
 
+def _ensure_dotenv_loaded() -> None:
+    """Load project-root ``.env`` once before reading DB_PATH/DATABASE_URL."""
+    global _DOTENV_LOADED
+    if _DOTENV_LOADED:
+        return
+    _DOTENV_LOADED = True
+    env_path = _PROJECT_ROOT / ".env"
+    if not env_path.exists():
+        return
+    try:
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, val = line.partition("=")
+            key, val = key.strip(), val.strip().strip('"').strip("'")
+            if key:
+                os.environ.setdefault(key, val)
+    except OSError:
+        pass
+
+
 def default_sqlite_path() -> str:
-    return os.environ.get(
-        "DB_PATH",
-        str(Path(__file__).resolve().parent.parent.parent / "data" / "riddle.db"),
-    )
+    """Return a canonical absolute SQLite path independent of process cwd."""
+    _ensure_dotenv_loaded()
+    raw = os.environ.get("DB_PATH", "").strip()
+    if not raw:
+        return str((_PROJECT_ROOT / "data" / "riddle.db").resolve())
+    if raw == ":memory:":
+        return raw
+    p = Path(raw)
+    if not p.is_absolute():
+        return str((_PROJECT_ROOT / p).resolve())
+    return str(p)
 
 
 def resolve_database_url(db_path: str | Path | None = None) -> str:

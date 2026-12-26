@@ -135,6 +135,18 @@ class OrchestratorManager:
         runner.trigger_planner_wakeup()
         return True
 
+    def board_snapshot(self, task_id: str) -> dict:
+        """Return lightweight live execution snapshot for session status indicators."""
+        runner = self.get_runner(task_id)
+        if runner is None:
+            return {"live_workers": [], "live_escalations": [], "planner_running": False, "active": False}
+        return {
+            "live_workers": runner.live_workers(),
+            "live_escalations": runner.live_escalations(),
+            "planner_running": bool(getattr(runner, "_planner_running", False)),
+            "active": not runner._stop.is_set(),
+        }
+
     def diagnostic_snapshot(self) -> dict:
         return {
             "runner_count": len(self._runners),
@@ -202,10 +214,12 @@ class OrchestratorManager:
             await runner.pause()
 
     async def restore_on_startup(self) -> None:
-        """重启恢复：把 running/idle 的任务重新拉起。"""
+        """重启恢复：把 running/idle 的任务重新拉起（轻量错峰避免多任务同时抢 SQLite 写锁）。"""
         async with SessionLocal() as session:
-            rows = await session.execute(select(Task).where(Task.status.in_(["running", "idle"])))
-            for task in rows.scalars().all():
+            rows = (await session.execute(select(Task).where(Task.status.in_(["running", "idle"])))).scalars().all()
+            for idx, task in enumerate(rows):
+                if idx > 0:
+                    await asyncio.sleep(0.05)
                 await self.ensure_running(task.id)
 
     async def pause_on_startup(self) -> None:

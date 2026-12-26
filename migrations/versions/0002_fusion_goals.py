@@ -21,7 +21,8 @@ depends_on = None
 
 def upgrade() -> None:
     bind = op.get_bind()
-    if sa.inspect(bind).has_table("fusion_goals"):
+    insp = sa.inspect(bind)
+    if insp.has_table("fusion_goals"):
         return
     op.create_table(
         "fusion_goals",
@@ -37,11 +38,15 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("updated_at", sa.DateTime(), nullable=False),
     )
-    op.create_index("ix_fusion_goals_task_id", "fusion_goals", ["task_id"])
-    op.create_index("ix_fusion_goals_status", "fusion_goals", ["status"])
-    op.create_index(
-        "ux_fusion_goals_task_key", "fusion_goals", ["task_id", "goal_key"], unique=True
-    )
+    existing_idx = {idx["name"] for idx in insp.get_indexes("fusion_goals")} if insp.has_table("fusion_goals") else set()
+    if "ix_fusion_goals_task_id" not in existing_idx:
+        op.create_index("ix_fusion_goals_task_id", "fusion_goals", ["task_id"])
+    if "ix_fusion_goals_status" not in existing_idx:
+        op.create_index("ix_fusion_goals_status", "fusion_goals", ["status"])
+    if "ux_fusion_goals_task_key" not in existing_idx:
+        op.create_index(
+            "ux_fusion_goals_task_key", "fusion_goals", ["task_id", "goal_key"], unique=True
+        )
 
 
 def downgrade() -> None:

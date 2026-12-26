@@ -2,10 +2,21 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 logger = logging.getLogger(__name__)
+_BOARD_CACHE_LOCK = threading.Lock()
+_BOARD_CACHE: dict[tuple[str, bool, bool], tuple[float, dict]] = {}
+_BOARD_CACHE_TTL_SECONDS = 2.0
+
+
+def _invalidate_board_cache(task_id: str) -> None:
+    with _BOARD_CACHE_LOCK:
+        for k in [key for key in _BOARD_CACHE if key[0] == task_id]:
+            _BOARD_CACHE.pop(k, None)
 from pydantic import BaseModel
 from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -831,19 +842,52 @@ async def list_tasks(request: Request, session: AsyncSession = Depends(get_sessi
         tcount_map.setdefault(tid, {})[status] = cnt
 
     observer = _is_observer(request)
-    goal_map = {} if observer else await goal_gate.evaluate_task_goals(session, [t.id for t in tasks])
-    return [
-        _task_to_dto(
-            t,
-            pending_user_review=pending_map.get(t.id, 0),
-            total_targets=sum(tcount_map.get(t.id, {}).values()),
-            total_vulns=vuln_map.get(t.id, 0),
-            progress=_task_progress(tcount_map.get(t.id, {})),
-            observer=observer,
-            goal_summary=goal_map.get(t.id),
-        )
-        for t in tasks
-    ]
+    goal_map: dict[str, dict] = {}
+    if not observer and tasks:
+        try:
+            goal_map = await goal_gate.evaluate_task_goals(session, [t.id for t in tasks])
+        except Exception as exc:
+            logger.warning("list_tasks goal_gate 评估降级：%s", exc)
+            goal_map = {}
+    out: list[TaskResponse] = []
+    for t in tasks:
+        try:
+            out.append(
+                _task_to_dto(
+                    t,
+                    pending_user_review=pending_map.get(t.id, 0),
+                    total_targets=sum(tcount_map.get(t.id, {}).values()),
+                    total_vulns=vuln_map.get(t.id, 0),
+                    progress=_task_progress(tcount_map.get(t.id, {})),
+                    observer=observer,
+                    goal_summary=goal_map.get(t.id),
+                )
+            )
+        except Exception as exc:
+            logger.warning("list_tasks DTO 序列化降级 task=%s：%s", t.id, exc)
+            out.append(
+                TaskResponse(
+                    id=t.id,
+                    name=t.name,
+                    status=t.status,
+                    src_type=t.src_type,
+                    track_mode=normalize_track_mode(getattr(t, "track_mode", "src_sweep")),
+                    program_profile={},
+                    vuln_types=t.vuln_types or [],
+                    target_source=t.target_source,
+                    engine=t.engine or "",
+                    fofa_query="" if observer else (t.fofa_query or ""),
+                    concurrency=t.concurrency,
+                    deepen_cap=clamp_deepen_cap(getattr(t, "deepen_cap", None)),
+                    created_at=to_cst_iso(t.created_at),
+                    updated_at=to_cst_iso(t.updated_at),
+                    pending_user_review=pending_map.get(t.id, 0),
+                    total_targets=sum(tcount_map.get(t.id, {}).values()),
+                    total_vulns=vuln_map.get(t.id, 0),
+                    progress=_task_progress(tcount_map.get(t.id, {})),
+                )
+            )
+    return out
 
 
 @router.get("/hard-targets")
@@ -1342,8 +1386,14 @@ async def task_board(
     if not task:
         raise HTTPException(404, "任务不存在")
 
-    runner = manager.get_runner(task_id)
     observer = _is_observer(request)
+    cache_key = (task_id, observer, bool(verbose))
+    now_mono = time.monotonic()
+    with _BOARD_CACHE_LOCK:
+        cached = _BOARD_CACHE.get(cache_key)
+        if cached and (now_mono - cached[0]) < _BOARD_CACHE_TTL_SECONDS:
+            return cached[1]
+    runner = manager.get_runner(task_id)
     live = runner.live_workers() if runner else []
     live_escalations = runner.live_escalations() if runner else []
     if observer:
@@ -1467,8 +1517,11 @@ async def task_board(
                     site_overview["blackboard"] = snap
 
     fofa_cfg = _observer_fofa_config() if observer else _public_fofa_config(task)
-    goal_map = {} if observer else await goal_gate.evaluate_task_goals(session, [task_id])
-    return {
+    try:
+        goal_map = {} if observer else await goal_gate.evaluate_task_goals(session, [task_id])
+    except Exception:
+        goal_map = {}
+    payload_out = {
         "task_status": task.status,
         "live_workers": live,
         "live_escalations": live_escalations,
@@ -1486,6 +1539,11 @@ async def task_board(
         "site_collab": site_overview,
         "goal_summary": goal_map.get(task_id),
     }
+    with _BOARD_CACHE_LOCK:
+        if len(_BOARD_CACHE) > 256:
+            _BOARD_CACHE.clear()
+        _BOARD_CACHE[cache_key] = (time.monotonic(), payload_out)
+    return payload_out
 
 
 @router.get("/{task_id}/timeline")
@@ -1686,6 +1744,7 @@ async def start_task(task_id: str, session: AsyncSession = Depends(get_session))
         fc.pop("last_fofa_error", None)
         task.fofa_config = fc
     await session.commit()
+    _invalidate_board_cache(task_id)
     await manager.ensure_running(task_id)
     await session.refresh(task)
     return _task_to_dto(task)
@@ -1699,6 +1758,7 @@ async def pause_task(task_id: str, session: AsyncSession = Depends(get_session))
     task.status = "paused"
     task.task_version = int(getattr(task, "task_version", 1) or 1) + 1
     await session.commit()
+    _invalidate_board_cache(task_id)
     await manager.pause(task_id)
     await session.refresh(task)
     return _task_to_dto(task)
@@ -1712,6 +1772,7 @@ async def stop_task(task_id: str, session: AsyncSession = Depends(get_session)):
     task.status = "stopped"
     task.task_version = int(getattr(task, "task_version", 1) or 1) + 1
     await session.commit()
+    _invalidate_board_cache(task_id)
     await manager.stop(task_id)
     try:
         from app.superagent.task_chat_bridge import cancel_pending_requests_for_task
