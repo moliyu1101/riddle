@@ -2457,7 +2457,13 @@ export const riddleApi = {
     taskId: string,
     body: { session_key: string; message: string; dimension?: string },
   ) =>
-    riddleFetch<{ ok: boolean; mode: string; message: string }>(
+    riddleFetch<{
+      ok: boolean;
+      mode: string;
+      message: string;
+      user_step?: TaskSessionStepItem;
+      reply_step?: TaskSessionStepItem;
+    }>(
       `/hub/tasks/${encodeURIComponent(taskId)}/sessions/steer`,
       { method: "POST", body: JSON.stringify(body) },
     ),
@@ -2984,13 +2990,14 @@ export interface TaskSessionsOverviewResponse {
     cost_usd: number;
   };
   pending_intercepts: InterceptItem[];
+  total_workers?: number;
   sessions: TaskSessionNavItem[];
   workers: TaskSessionNavItem[];
 }
 
 export interface TaskSessionStepItem {
   id: string;
-  step_type: "thought" | "tool_use" | "finding" | "directive" | "milestone" | "error" | string;
+  step_type: "thought" | "tool_use" | "finding" | "directive" | "milestone" | "error" | "assistant" | string;
   kind: string;
   agent: string;
   level: string;
