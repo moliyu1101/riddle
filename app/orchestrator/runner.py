@@ -122,4 +122,7 @@ class TaskRunner(DispatchMixin, DeepTrackMixin, WorkersMixin, ReviewMixin, Kills
         self._planner_rounds: int = 0
         self._planner_force_wakeup: bool = False
         self._planner_last_run_at: float = 0.0
+        self._planner_running: bool = False
+        # 同款簇状态 15s 内存缓存，避免多资产时每拍重复全表扫描 targets
+        self._cluster_state_cache: tuple[float, dict[str, dict], set[str]] = (0.0, {}, set())
 

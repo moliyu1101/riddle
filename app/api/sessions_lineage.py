@@ -15,6 +15,8 @@ import re
 import shutil
 import sqlite3
 import tarfile
+import threading
+import time
 import uuid
 import zipfile
 from datetime import datetime, timezone
@@ -25,7 +27,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,7 +42,7 @@ from app.db.models import (
     TaskEvent,
     to_cst_iso,
 )
-from app.db.session import DB_PATH, SessionLocal, get_session
+from app.db.session import DB_PATH, IS_SQLITE, SessionLocal, get_session
 from app.fusion import intercept
 from app.fusion.regression_suite import (
     ensure_regression_schema,
@@ -102,13 +104,39 @@ def _classify_file_kind(rel_path: str) -> str:
     return "binary"
 
 
+_SESSION_NOISE_KINDS = frozenset({"llm_round_start", "worker_start", "worker_heartbeat"})
+_TOKEN_USAGE_LOCK = threading.Lock()
+_TOKEN_USAGE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_TOKEN_USAGE_TTL_SECONDS = 5.0
+
+_STATUS_QUESTION_MARKERS = (
+    "怎么样", "咋样", "如何", "进度", "进展", "状态", "汇报", "总结",
+    "有什么发现", "发现什么", "扫出", "查到", "结果如何", "卡住", "在干嘛", "在做什么",
+)
+
+
+def _is_status_question(text: str) -> bool:
+    t = (text or "").strip().lower()
+    if not t:
+        return False
+    # If the user gives an imperative attack verb, treat as a steering directive rather than pure query.
+    action_verbs = ("优先", "测试", "绕过", "尝试", "注入", "爆破", "扫", "抓", "重探", "打一下", "继续测", "停止", "跳过", "focus", "test ")
+    if any(v in t for v in action_verbs) and not any(q in t for q in ("怎么样", "进度", "汇报", "总结")):
+        return False
+    return any(m in t for m in _STATUS_QUESTION_MARKERS) or (t.endswith("?") or t.endswith("？"))
+
+
 def _event_to_session_step(ev: TaskEvent, idx: int) -> dict[str, Any]:
     payload = ev.payload if isinstance(ev.payload, dict) else {}
     kind = str(ev.kind or "event")
     msg = str(ev.message or "")
     ts = to_cst_iso(ev.ts)
 
-    if kind in ("worker_thought", "worker_reflect", "planner_round", "tool_update_cognition"):
+    if kind in ("worker_reply", "planner_reply", "assistant_reply"):
+        step_type = "assistant"
+        title = "实时回复"
+        detail = str(payload.get("text") or msg)
+    elif kind in ("worker_thought", "worker_reflect", "planner_round", "tool_update_cognition"):
         step_type = "thought"
         title = "态势推理与规划" if kind == "planner_round" else "思考推理"
         detail = str(payload.get("text") or payload.get("thought") or msg)
@@ -156,6 +184,12 @@ def _event_to_session_step(ev: TaskEvent, idx: int) -> dict[str, Any]:
 
 def _read_task_token_usage(task_id: str, db_path: str | Path | None = None) -> dict[str, Any]:
     target_db = str(db_path or DB_PATH)
+    cache_key = f"{target_db}::{task_id}"
+    now_mono = time.monotonic()
+    with _TOKEN_USAGE_LOCK:
+        cached = _TOKEN_USAGE_CACHE.get(cache_key)
+        if cached and (now_mono - cached[0]) < _TOKEN_USAGE_TTL_SECONDS:
+            return dict(cached[1])
     out = {
         "prompt_tokens": 0,
         "cache_hit_tokens": 0,
@@ -191,6 +225,10 @@ def _read_task_token_usage(task_id: str, db_path: str | Path | None = None) -> d
             conn.close()
     except Exception:
         pass
+    with _TOKEN_USAGE_LOCK:
+        if len(_TOKEN_USAGE_CACHE) > 256:
+            _TOKEN_USAGE_CACHE.clear()
+        _TOKEN_USAGE_CACHE[cache_key] = (now_mono, dict(out))
     return out
 
 
@@ -306,89 +344,120 @@ async def api_list_task_sessions(
     session: AsyncSession = Depends(get_session),
 ):
     _require_non_observer(request)
-    await refresh_cache(session)
     task = await session.get(Task, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="任务不存在")
 
     lead_conv_id = await _ensure_task_lead_conversation(task)
 
-    targets = (
-        await session.execute(
-            select(Target).where(Target.task_id == task_id).order_by(Target.priority_score.desc(), Target.created_at.asc()).limit(120)
-        )
-    ).scalars().all()
+    board = manager.board_snapshot(task_id) if hasattr(manager, "board_snapshot") else {}
+    live_workers_list = board.get("live_workers") or []
+    live_target_ids = {
+        str(w.get("target_id") or "")
+        for w in live_workers_list
+        if isinstance(w, dict) and w.get("target_id")
+    }
 
-    intents = (
-        await session.execute(
-            select(ExplorationIntent).where(ExplorationIntent.task_id == task_id).order_by(ExplorationIntent.priority.desc()).limit(100)
-        )
-    ).scalars().all()
+    total_workers = int(
+        (await session.execute(select(func.count()).select_from(Target).where(Target.task_id == task_id))).scalar() or 0
+    )
 
-    findings = (
-        await session.execute(select(Finding.target_id).where(Finding.task_id == task_id, Finding.status != "superseded"))
+    findings_rows = (
+        await session.execute(
+            select(Finding.target_id, func.count())
+            .where(Finding.task_id == task_id, Finding.status != "superseded")
+            .group_by(Finding.target_id)
+        )
     ).all()
-    finding_counts: dict[str, int] = {}
-    for (tid,) in findings:
-        if tid:
-            finding_counts[str(tid)] = finding_counts.get(str(tid), 0) + 1
+    finding_counts: dict[str, int] = {str(tid): int(cnt or 0) for tid, cnt in findings_rows if tid}
 
-    recent_events = (
+    # Scalar target columns ordered with live/scanning targets first so active workers are always visible
+    target_rows = (
         await session.execute(
-            select(TaskEvent.agent, TaskEvent.kind, TaskEvent.payload)
+            select(Target.id, Target.title, Target.host, Target.url, Target.status, Target.priority_score)
+            .where(Target.task_id == task_id)
+            .order_by(
+                case((Target.status.in_(("scanning", "assigned")), 0), else_=1),
+                Target.priority_score.desc(),
+                Target.created_at.asc(),
+            )
+            .limit(200)
+        )
+    ).all()
+
+    intent_count = int(
+        (await session.execute(select(func.count()).select_from(ExplorationIntent).where(ExplorationIntent.task_id == task_id))).scalar() or 0
+    )
+
+    # SQL-level event counts by agent (no full payload scan!)
+    agent_ev_rows = (
+        await session.execute(
+            select(TaskEvent.agent, func.count())
             .where(TaskEvent.task_id == task_id)
-            .order_by(TaskEvent.id.desc())
-            .limit(800)
+            .group_by(TaskEvent.agent)
         )
     ).all()
+    agent_counts = {str(ag or ""): int(cnt or 0) for ag, cnt in agent_ev_rows}
+    planner_ev_count = agent_counts.get("planner", 0)
+    reverse_ev_count = agent_counts.get("reverse_agent", 0) + agent_counts.get("cyberspace_scout", 0)
+    audit_ev_count = sum(
+        cnt for ag, cnt in agent_counts.items()
+        if ag not in ("worker", "planner", "reverse_agent", "cyberspace_scout")
+    )
 
-    planner_ev_count = 0
-    reverse_ev_count = 0
-    audit_ev_count = 0
     worker_ev_counts: dict[str, int] = {}
-
-    for ag, kd, pl in recent_events:
-        ag_s = str(ag or "")
-        kd_s = str(kd or "")
-        if ag_s == "planner" or kd_s in ("planner_round", "intent_completed"):
-            planner_ev_count += 1
-        elif ag_s in ("reverse_agent", "cyberspace_scout") or kd_s.startswith("reverse_") or kd_s in ("awaiting_scope_confirm", "scope_confirmed"):
-            reverse_ev_count += 1
-        elif ag_s == "worker":
-            tid = str((pl or {}).get("target_id") or "")
-            if tid:
-                worker_ev_counts[tid] = worker_ev_counts.get(tid, 0) + 1
-        else:
-            audit_ev_count += 1
+    if IS_SQLITE and target_rows:
+        try:
+            tgt_expr = func.json_extract(TaskEvent.payload, "$.target_id")
+            wev_rows = (
+                await session.execute(
+                    select(tgt_expr, func.count())
+                    .where(TaskEvent.task_id == task_id, TaskEvent.agent == "worker")
+                    .group_by(tgt_expr)
+                )
+            ).all()
+            worker_ev_counts = {str(tid): int(cnt or 0) for tid, cnt in wev_rows if tid}
+        except Exception:
+            worker_ev_counts = {}
 
     prof = dict(task.program_profile or {})
     cat = str(prof.get("task_category") or "web_src")
     meta = dict(prof.get("category_meta") or {})
     has_reverse_session = cat != "web_src" or reverse_ev_count > 0 or bool(meta.get("staged_files"))
 
-    board = manager.board_snapshot(task_id) if hasattr(manager, "board_snapshot") else {}
-    live_target_ids = {
-        str(w.get("target_id") or "")
-        for w in (board.get("live_workers") or [])
-        if isinstance(w, dict) and w.get("target_id")
-    }
+    # Accurate live status checks (zero false spinners!)
+    from app.api.chat import is_conversation_busy
+
+    lead_busy = is_conversation_busy(lead_conv_id)
+    planner_running = bool(board.get("planner_running", False))
 
     worker_sessions: list[dict[str, Any]] = []
-    for idx, t in enumerate(targets):
-        is_live = t.id in live_target_ids or t.status in ("scanning", "assigned")
-        st = "running" if is_live else ("done" if t.status == "done" else ("blocked" if t.status == "dead" else "queued"))
-        label = t.title or t.host or t.url or f"目标 #{idx + 1}"
+    for idx, (tid, title, host, url, t_status, _score) in enumerate(target_rows):
+        tid_s = str(tid)
+        is_live = tid_s in live_target_ids
+        if is_live:
+            st = "running"
+        elif t_status == "done":
+            st = "done"
+        elif t_status == "dead":
+            st = "blocked"
+        else:
+            st = "queued"
+        label = title or host or url or f"目标 #{idx + 1}"
         worker_sessions.append({
-            "key": f"worker:{t.id}",
+            "key": f"worker:{tid_s}",
             "group": "workers",
             "index": idx + 1,
-            "target_id": t.id,
-            "title": label[:64],
-            "subtitle": t.url or t.host or "",
+            "target_id": tid_s,
+            "title": str(label)[:64],
+            "subtitle": str(url or host or ""),
             "status": st,
-            "findings_count": finding_counts.get(t.id, 0),
-            "event_count": worker_ev_counts.get(t.id, 0),
+            "findings_count": finding_counts.get(tid_s, 0),
+            "event_count": worker_ev_counts.get(tid_s, 0),
         })
+
+    # Keep live workers at the very top, then targets with findings, keeping original priority order otherwise
+    worker_sessions.sort(key=lambda w: (0 if w["status"] == "running" else 1, -int(w["findings_count"] or 0), int(w["index"])))
 
     sessions_out: list[dict[str, Any]] = [
         {
@@ -396,7 +465,7 @@ async def api_list_task_sessions(
             "group": "lead",
             "title": "主 Agent · 协同会话",
             "subtitle": "下达全局战术指令或实时研判追问",
-            "status": "running" if task.status == "running" else "idle",
+            "status": "running" if lead_busy else "idle",
             "conversation_id": lead_conv_id,
             "event_count": 0,
         },
@@ -404,9 +473,9 @@ async def api_list_task_sessions(
             "key": "planner",
             "group": "planner",
             "title": "规划 Planner · 态势研判",
-            "subtitle": f"意图队列 {len(intents)} 条",
-            "status": "running" if any(it.state == "running" for it in intents) else "done",
-            "event_count": planner_ev_count + len(intents),
+            "subtitle": f"意图队列 {intent_count} 条",
+            "status": "running" if planner_running else ("done" if (planner_ev_count > 0 or intent_count > 0) else "idle"),
+            "event_count": planner_ev_count + intent_count,
         },
     ]
 
@@ -417,7 +486,7 @@ async def api_list_task_sessions(
             "group": "planner",
             "title": "逆向与测绘流水线",
             "subtitle": "客户端/固件解包与范围提取",
-            "status": "blocked" if stage_lbl == "awaiting_scope_confirm" else "done",
+            "status": "blocked" if stage_lbl == "awaiting_scope_confirm" else ("done" if reverse_ev_count > 0 else "idle"),
             "event_count": reverse_ev_count,
         })
 
@@ -426,7 +495,7 @@ async def api_list_task_sessions(
         "group": "audit",
         "title": "系统事件 · 复核与调度",
         "subtitle": "收集器、AI 复审、通杀与模型切换",
-        "status": "done",
+        "status": "done" if audit_ev_count > 0 else "idle",
         "event_count": audit_ev_count,
     })
 
@@ -442,6 +511,7 @@ async def api_list_task_sessions(
         "model_info": _build_model_options(task),
         "token_usage": _read_task_token_usage(task_id),
         "pending_intercepts": pending_intercepts,
+        "total_workers": total_workers,
         "sessions": sessions_out,
         "workers": worker_sessions,
     }
@@ -489,7 +559,9 @@ async def api_get_task_session_detail(
         ).scalars().all()
         steps: list[dict[str, Any]] = []
         for idx, ev in enumerate(reversed(ev_rows)):
-            if ev.agent == "planner" or ev.kind in ("planner_round", "intent_completed"):
+            if str(ev.kind or "") in _SESSION_NOISE_KINDS:
+                continue
+            if ev.agent == "planner" or ev.kind in ("planner_round", "intent_completed", "planner_reply", "worker_directive"):
                 steps.append(_event_to_session_step(ev, idx))
         for it in intents:
             refl_txt = json.dumps(it.reflection, ensure_ascii=False) if isinstance(it.reflection, dict) and it.reflection else ""
@@ -570,7 +642,11 @@ async def api_get_task_session_detail(
         ev_rows = (
             await session.execute(
                 select(TaskEvent)
-                .where(TaskEvent.task_id == task_id, TaskEvent.agent != "worker")
+                .where(
+                    TaskEvent.task_id == task_id,
+                    TaskEvent.agent != "worker",
+                    TaskEvent.kind.notin_(tuple(_SESSION_NOISE_KINDS)),
+                )
                 .order_by(TaskEvent.id.desc())
                 .limit(limit)
             )
@@ -590,23 +666,47 @@ async def api_get_task_session_detail(
         if tgt is None or tgt.task_id != task_id:
             raise HTTPException(status_code=404, detail="目标 Worker 会话不存在")
 
-        ev_rows = (
-            await session.execute(
-                select(TaskEvent)
-                .where(TaskEvent.task_id == task_id, TaskEvent.agent == "worker")
-                .order_by(TaskEvent.id.desc())
-                .limit(min(limit * 4, 1600))
-            )
-        ).scalars().all()
-
         matched: list[TaskEvent] = []
-        for ev in ev_rows:
-            pl = ev.payload if isinstance(ev.payload, dict) else {}
-            if str(pl.get("target_id") or "") == target_id:
-                matched.append(ev)
-                if len(matched) >= limit:
-                    break
-        matched.reverse()
+        if IS_SQLITE:
+            try:
+                ev_rows = (
+                    await session.execute(
+                        select(TaskEvent)
+                        .where(
+                            TaskEvent.task_id == task_id,
+                            TaskEvent.agent == "worker",
+                            func.json_extract(TaskEvent.payload, "$.target_id") == target_id,
+                            TaskEvent.kind.notin_(tuple(_SESSION_NOISE_KINDS)),
+                        )
+                        .order_by(TaskEvent.id.desc())
+                        .limit(limit)
+                    )
+                ).scalars().all()
+                matched = list(reversed(ev_rows))
+            except Exception:
+                matched = []
+
+        if not matched:
+            ev_rows = (
+                await session.execute(
+                    select(TaskEvent)
+                    .where(
+                        TaskEvent.task_id == task_id,
+                        TaskEvent.agent == "worker",
+                        TaskEvent.kind.notin_(tuple(_SESSION_NOISE_KINDS)),
+                    )
+                    .order_by(TaskEvent.id.desc())
+                    .limit(min(limit * 4, 1600))
+                )
+            ).scalars().all()
+            for ev in ev_rows:
+                pl = ev.payload if isinstance(ev.payload, dict) else {}
+                if str(pl.get("target_id") or "") == target_id:
+                    matched.append(ev)
+                    if len(matched) >= limit:
+                        break
+            matched.reverse()
+
         steps = [_event_to_session_step(ev, idx) for idx, ev in enumerate(matched)]
 
         t_findings = (
@@ -652,6 +752,175 @@ class _SteerSessionBody(BaseModel):
     dimension: str = "custom_steer"
 
 
+async def _build_session_reply(
+    session: AsyncSession,
+    task: Task,
+    *,
+    skey: str,
+    user_text: str,
+    tgt: Target | None = None,
+    live_info: dict[str, Any] | None = None,
+    mode: str = "",
+    pure_question: bool = False,
+) -> str:
+    """Build an immediate, grounded natural-language reply for a user message/directive.
+
+    Attempts a fast (8s hard timeout) LLM synthesis from real DB state/events; falls
+    back seamlessly to a structured Chinese summary so the user ALWAYS receives an
+    instant reply without fabricated claims.
+    """
+    is_worker = tgt is not None
+    context_lines: list[str] = [f"任务：{task.name}（状态：{task.status}）"]
+    fallback_lines: list[str] = []
+
+    if is_worker and tgt is not None:
+        label = tgt.title or tgt.host or tgt.url or tgt.id
+        st_label = {
+            "scanning": "正在执行",
+            "assigned": "已分配执行",
+            "queued": "排队等待中",
+            "done": "已完成",
+            "dead": "已终止/硬骨头",
+            "skipped": "已跳过",
+        }.get(str(tgt.status or ""), str(tgt.status or "未知"))
+        context_lines.append(f"目标：{label}（{tgt.url or tgt.host}，状态：{st_label}，结论：{tgt.verdict or '暂无'}）")
+        if live_info:
+            r_no = live_info.get("round")
+            act = str(live_info.get("action") or "").strip()
+            context_lines.append(f"实时状态：在跑中 · 当前第 {r_no or '?'} 轮 · 正在：{act or '推理中'}")
+
+        t_findings = (
+            await session.execute(
+                select(Finding.title, Finding.severity_claimed, Finding.vuln_type)
+                .where(Finding.task_id == task.id, Finding.target_id == tgt.id, Finding.status != "superseded")
+                .limit(10)
+            )
+        ).all()
+        recent_evs: list[TaskEvent] = []
+        if IS_SQLITE:
+            try:
+                recent_evs = list(
+                    (
+                        await session.execute(
+                            select(TaskEvent)
+                            .where(
+                                TaskEvent.task_id == task.id,
+                                TaskEvent.agent == "worker",
+                                func.json_extract(TaskEvent.payload, "$.target_id") == tgt.id,
+                                TaskEvent.kind.notin_(tuple(_SESSION_NOISE_KINDS | {"worker_directive", "worker_reply"})),
+                            )
+                            .order_by(TaskEvent.id.desc())
+                            .limit(12)
+                        )
+                    ).scalars().all()
+                )
+            except Exception:
+                recent_evs = []
+
+        ev_summaries = []
+        for ev in reversed(recent_evs[:8]):
+            txt = (ev.message or "").strip()
+            if not txt and isinstance(ev.payload, dict):
+                txt = str(ev.payload.get("text") or ev.payload.get("command") or ev.payload.get("url") or "").strip()
+            if txt:
+                ev_summaries.append(f"- [{ev.kind}] {txt[:140]}")
+        if ev_summaries:
+            context_lines.append("最近执行轨迹：\n" + "\n".join(ev_summaries))
+        if t_findings:
+            context_lines.append("已提交漏洞：\n" + "\n".join(f"- [{sev}] {ft} ({vt})" for ft, sev, vt in t_findings))
+        else:
+            context_lines.append("已提交漏洞：暂无")
+
+        if mode == "live_injected":
+            fallback_lines.append(
+                f"已收到你的指令「{user_text[:80]}」，并已实时注入当前运行中的 Worker（下一轮推理前优先执行）。"
+            )
+        elif pure_question:
+            fallback_lines.append(f"当前目标 **{label}** 状态为「{st_label}」。")
+        elif task.status in ("paused", "stopped"):
+            fallback_lines.append(
+                f"已记录你的指令并转为高优探索意图（重新入队），但当前任务处于「{task.status}」状态，恢复运行后将优先执行。"
+            )
+        else:
+            fallback_lines.append(f"已收到指令，已为 **{label}** 创建高优复探意图并重新入队。")
+
+        if live_info:
+            fallback_lines.append(
+                f"- **实时进度**：第 {live_info.get('round') or '?'} 轮，当前动作：{str(live_info.get('action') or '分析中')[:120]}"
+            )
+        if t_findings:
+            fallback_lines.append(
+                f"- **已发现漏洞 ({len(t_findings)})**：" + "；".join(f"[{sev}] {ft}" for ft, sev, _vt in t_findings[:4])
+            )
+        else:
+            fallback_lines.append("- **已发现漏洞**：暂未提交确凿漏洞。")
+        if ev_summaries:
+            fallback_lines.append("- **最近动态**：\n" + "\n".join(ev_summaries[-3:]))
+        if tgt.dead_reason:
+            fallback_lines.append(f"- **终止/跳过原因**：{tgt.dead_reason[:180]}")
+    else:
+        t_counts_rows = (
+            await session.execute(
+                select(Target.status, func.count()).where(Target.task_id == task.id).group_by(Target.status)
+            )
+        ).all()
+        t_counts = {str(st or ""): int(c or 0) for st, c in t_counts_rows}
+        f_cnt = int(
+            (await session.execute(select(func.count()).select_from(Finding).where(Finding.task_id == task.id, Finding.status != "superseded"))).scalar() or 0
+        )
+        i_counts_rows = (
+            await session.execute(
+                select(ExplorationIntent.state, func.count()).where(ExplorationIntent.task_id == task.id).group_by(ExplorationIntent.state)
+            )
+        ).all()
+        i_counts = {str(st or ""): int(c or 0) for st, c in i_counts_rows}
+        board = manager.board_snapshot(task.id) if hasattr(manager, "board_snapshot") else {}
+        live_n = len(board.get("live_workers") or [])
+        context_lines.append(
+            f"资产概况：实时在跑 {live_n}，排队 {t_counts.get('queued', 0)}，完成 {t_counts.get('done', 0)}，终止/跳过 {t_counts.get('dead', 0) + t_counts.get('skipped', 0)}；漏洞数 {f_cnt}；意图 open={i_counts.get('open', 0)} / running={i_counts.get('running', 0)}。"
+        )
+        if pure_question:
+            fallback_lines.append(f"当前任务 **{task.name}** 状态为「{task.status}」：")
+        else:
+            wake_note = "已唤醒 Planner 准备重规划。" if mode == "planner_intent_woken" else "已写入全局高优探索意图队列。"
+            if task.status in ("paused", "stopped"):
+                wake_note += f"（任务当前为「{task.status}」，恢复运行后将生效）"
+            fallback_lines.append(f"已收到指令「{user_text[:80]}」，{wake_note}")
+        fallback_lines.append(
+            f"- **实时在跑**：{live_n} 个目标 Worker\n"
+            f"- **目标进度**：完成 {t_counts.get('done', 0)} / 排队 {t_counts.get('queued', 0)} / 终止跳过 {t_counts.get('dead', 0) + t_counts.get('skipped', 0)}\n"
+            f"- **探索意图**：待派发 {i_counts.get('open', 0)} / 执行中 {i_counts.get('running', 0)}\n"
+            f"- **已提交漏洞**：{f_cnt} 条"
+        )
+
+    fallback = "\n".join(fallback_lines).strip()
+
+    # Optional fast LLM synthesis (strictly bounded at 8s, zero blocking if no API key configured)
+    try:
+        cfg = resolve_llm_config(task)
+        if not str(cfg.api_key or "").strip():
+            return fallback
+        from app.llm.client import LLMClient
+
+        llm_client = LLMClient(cfg)
+        prompt = (
+            "你是知蠹 Riddle 的实时执行助手。请基于以下真实状态数据，用简洁、直接的中文回复用户的问题或指令。"
+            "严禁编造任何未出现在数据中的漏洞、路径或进度，不要重复粘贴大段原始日志。\n\n"
+            f"【实时上下文】\n{chr(10).join(context_lines)}\n\n"
+            f"【用户消息】{user_text[:600]}\n"
+            f"【系统动作】{mode}"
+        )
+
+        def _call() -> str:
+            resp = llm_client.chat([{"role": "user", "content": prompt}])
+            return str(getattr(resp, "content", "") or "").strip()
+
+        ans = await asyncio.wait_for(asyncio.to_thread(_call), timeout=8.0)
+        return ans[:2000] if ans else fallback
+    except Exception:
+        return fallback
+
+
 @router.post("/tasks/{task_id}/sessions/steer")
 async def api_steer_task_session(
     task_id: str,
@@ -670,6 +939,7 @@ async def api_steer_task_session(
 
     now = datetime.now(timezone.utc)
     skey = (body.session_key or "lead").strip()
+    pure_q = _is_status_question(text)
 
     if skey.startswith("worker:"):
         target_id = skey.split(":", 1)[1].strip()
@@ -677,33 +947,111 @@ async def api_steer_task_session(
         if tgt is None or tgt.task_id != task_id:
             raise HTTPException(status_code=404, detail="目标不存在")
 
+        board = manager.board_snapshot(task_id) if hasattr(manager, "board_snapshot") else {}
+        live_info = next(
+            (w for w in (board.get("live_workers") or []) if isinstance(w, dict) and str(w.get("target_id") or "") == target_id),
+            None,
+        )
+
+        user_ev = TaskEvent(
+            task_id=task_id,
+            agent="worker",
+            kind="worker_directive",
+            level="info",
+            message=f"人工指令: {text[:200]}",
+            payload={"target_id": target_id, "directive": text[:1000]},
+            ts=now,
+        )
+        session.add(user_ev)
+
         live_res = manager.inject_directive(task_id, target_id, text)
         if live_res.get("ok"):
-            return {"ok": True, "mode": "live_injected", "message": "已实时注入在跑 Worker，下一步推理前生效"}
-
-        # 若该 Worker 已结束或尚未领单，写入轨迹事件并派生高优先级复探意图 + 重新入队该目标
-        session.add(
-            TaskEvent(
-                task_id=task_id,
-                agent="worker",
-                kind="worker_directive",
-                level="info",
-                message=f"人工追加指导：{text[:200]}",
-                payload={"target_id": target_id, "directive": text[:1000]},
-                ts=now,
+            mode = "live_injected"
+            ack_msg = "已实时注入在跑 Worker，并已生成当前进度回复"
+        elif pure_q:
+            mode = "status_replied"
+            ack_msg = "已根据最新状态生成进度回复（未重复入队）"
+        else:
+            mode = "queued_intent"
+            ack_msg = "已转化为高优探索意图并重新入队该目标"
+            session.add(
+                ExplorationIntent(
+                    id=uuid.uuid4().hex[:16],
+                    task_id=task_id,
+                    host=(tgt.host or normalize_host(tgt.url or ""))[:255],
+                    target_url=(tgt.url or "")[:500],
+                    dimension=body.dimension[:40] or "custom_steer",
+                    title=f"人工定向纠偏：{text[:60]}",
+                    hypothesis=text[:600],
+                    directive=text[:600],
+                    priority=95,
+                    state="open",
+                    facts=[],
+                    reflection={},
+                    created_at=now,
+                    updated_at=now,
+                )
             )
+            if tgt.status in ("done", "dead", "skipped"):
+                tgt.status = "queued"
+
+        await session.flush()
+        reply_text = await _build_session_reply(
+            session,
+            task,
+            skey=skey,
+            user_text=text,
+            tgt=tgt,
+            live_info=live_info,
+            mode=mode,
+            pure_question=pure_q,
         )
+        reply_ev = TaskEvent(
+            task_id=task_id,
+            agent="worker",
+            kind="worker_reply",
+            level="info",
+            message=reply_text[:300],
+            payload={"target_id": target_id, "text": reply_text[:2000], "mode": mode},
+            ts=datetime.now(timezone.utc),
+        )
+        session.add(reply_ev)
+        await session.commit()
+        return {
+            "ok": True,
+            "mode": mode,
+            "message": ack_msg,
+            "user_step": _event_to_session_step(user_ev, 0),
+            "reply_step": _event_to_session_step(reply_ev, 1),
+        }
+
+    # Planner / Lead / Audit 级全局战术指令或进度询问
+    user_ev = TaskEvent(
+        task_id=task_id,
+        agent="planner",
+        kind="worker_directive",
+        level="info",
+        message=f"人工指令: {text[:200]}",
+        payload={"session_key": skey, "directive": text[:1000]},
+        ts=now,
+    )
+    session.add(user_ev)
+
+    if pure_q:
+        mode = "status_replied"
+        ack_msg = "已根据全局态势生成实时进度回复"
+    else:
         session.add(
             ExplorationIntent(
                 id=uuid.uuid4().hex[:16],
                 task_id=task_id,
-                host=(tgt.host or normalize_host(tgt.url or ""))[:255],
-                target_url=(tgt.url or "")[:500],
-                dimension=body.dimension[:40] or "custom_steer",
-                title=f"人工定向纠偏：{text[:60]}",
-                hypothesis=text[:600],
-                directive=text[:600],
-                priority=95,
+                host="",
+                target_url="",
+                dimension="human_priority",
+                title=f"人工高优意图：{text[:60]}",
+                hypothesis=text[:800],
+                directive=text[:800],
+                priority=98,
                 state="open",
                 facts=[],
                 reflection={},
@@ -711,43 +1059,37 @@ async def api_steer_task_session(
                 updated_at=now,
             )
         )
-        if tgt.status in ("done", "dead", "skipped"):
-            tgt.status = "queued"
-        await session.commit()
-        return {"ok": True, "mode": "queued_intent", "message": "已转化为高优探索意图并重新入队该目标"}
+        woken = manager.trigger_planner_wakeup(task_id) if hasattr(manager, "trigger_planner_wakeup") else False
+        mode = "planner_intent_woken" if woken else "planner_intent"
+        ack_msg = "已注入全局高优探索意图" + ("并唤醒 Planner" if woken else "")
 
-    # Planner / Lead 级全局战术指令：写入高优先级意图并留痕
-    session.add(
-        ExplorationIntent(
-            id=uuid.uuid4().hex[:16],
-            task_id=task_id,
-            host="",
-            target_url="",
-            dimension="human_priority",
-            title=f"人工高优意图：{text[:60]}",
-            hypothesis=text[:800],
-            directive=text[:800],
-            priority=98,
-            state="open",
-            facts=[],
-            reflection={},
-            created_at=now,
-            updated_at=now,
-        )
+    await session.flush()
+    reply_text = await _build_session_reply(
+        session,
+        task,
+        skey=skey,
+        user_text=text,
+        mode=mode,
+        pure_question=pure_q,
     )
-    session.add(
-        TaskEvent(
-            task_id=task_id,
-            agent="planner",
-            kind="planner_round",
-            level="info",
-            message=f"收到人工战术引导并派发高优意图：{text[:180]}",
-            payload={"text": text[:1000]},
-            ts=now,
-        )
+    reply_ev = TaskEvent(
+        task_id=task_id,
+        agent="planner",
+        kind="planner_reply",
+        level="info",
+        message=reply_text[:300],
+        payload={"session_key": skey, "text": reply_text[:2000], "mode": mode},
+        ts=datetime.now(timezone.utc),
     )
+    session.add(reply_ev)
     await session.commit()
-    return {"ok": True, "mode": "planner_intent", "message": "已注入全局高优探索意图"}
+    return {
+        "ok": True,
+        "mode": mode,
+        "message": ack_msg,
+        "user_step": _event_to_session_step(user_ev, 0),
+        "reply_step": _event_to_session_step(reply_ev, 1),
+    }
 
 
 # ══════════════════════════════════════════════════════════════════════════════

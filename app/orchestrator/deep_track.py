@@ -267,7 +267,11 @@ class DeepTrackMixin:
                 planner_llm = _llm_for_task(task, role="planner")
             except Exception:
                 planner_llm = None
-            plan_res = await plan_next_intents(session, task, llm=planner_llm)
+            self._planner_running = True
+            try:
+                plan_res = await plan_next_intents(session, task, llm=planner_llm)
+            finally:
+                self._planner_running = False
             await session.commit()
             added_n = int(plan_res.get("added") or 0)
             if added_n > 0:

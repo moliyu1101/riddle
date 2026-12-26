@@ -385,6 +385,11 @@ def _is_busy(conv_id: str) -> bool:
         return conv_id in _CHAT_BUSY
 
 
+def is_conversation_busy(conv_id: str) -> bool:
+    """Thread-safe public read-only check for active chat generation."""
+    return _is_busy(conv_id)
+
+
 def _cancel_conversation(conv_id: str) -> bool:
     with _CHAT_STATE_LOCK:
         ev = _CHAT_CANCEL_EVENTS.get(conv_id)

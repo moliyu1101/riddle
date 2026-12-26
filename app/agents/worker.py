@@ -689,59 +689,73 @@ class Worker:
                     directive = (pop_directive() or "").strip()
                 except Exception:
                     directive = ""
+            pending_directive_reply = bool(directive)
             if directive:
                 messages.append({
                     "role": "user",
                     "content": (
                         "# 人工实时指令（优先执行）\n"
                         f"{directive}\n\n"
-                        "请按上述指令调整本轮打法，继续调用工具验证或 finish。"
+                        "请先在回复正文用简洁中文直接回答用户提问或确认本轮调整方向，再按需要调用工具验证或 finish。"
                     ),
                 })
                 self._emit("worker_directive", round=rounds + 1, text=directive[:500])
             rounds += 1
             try:
                 self._emit("llm_round_start", round=rounds)
-                tools = list(TOOL_SCHEMAS)
-                if getattr(self, "blackboard", None) is None:
-                    # 单站协作专属工具不在普通任务下发：工具描述里「动手前先查黑板」
-                    # 的文案会诱导 LLM 在非协作任务上做无谓的黑板思考与调用。
-                    tools = [t for t in tools
-                             if not str(t.get("name") or "").startswith("blackboard_")]
-                # 会话保持工具全模式开放：拿到泄露/用户凭证登录后固化登录态再深挖。
-                tools += SESSION_TOOL_SCHEMAS
-                if self._js_tool_enabled:
-                    tools += JS_ANALYZER_TOOL_SCHEMAS
-                try:
-                    from app.tools.custom_tools import build_custom_tool_schemas
-
-                    prof_obj = getattr(self.executor, "program_profile", None) or {}
-                    only_custom = prof_obj.get("custom_tools") if isinstance(prof_obj, dict) else None
-                    tools += build_custom_tool_schemas(
-                        only_names=only_custom if isinstance(only_custom, list) else None,
-                        db_path=getattr(self.executor, "db_path_override", None),
-                    )
-                except Exception:
-                    pass
-                try:
-                    from app.fusion.agent_assembly import filter_and_override_tools_for_agent
-
-                    tools = filter_and_override_tools_for_agent(
-                        "worker",
-                        tools,
-                        db_path=getattr(self.executor, "db_path_override", None),
-                    )
-                except Exception:
-                    pass
-                _binding = self._route_binding()
-                _pref_tools = [str(x) for x in (_binding.get("preferred_tools") or []) if str(x)] if _binding else []
-                if _pref_tools:
+                # 缓存组装后的工具 Schema 列表，避免每轮 LLM 调用都重复查询 SQLite
+                _has_bb = getattr(self, "blackboard", None) is not None
+                _schema_key = (bool(self._js_tool_enabled), _has_bb)
+                _cached_map = getattr(self, "_assembled_tools_cache", None)
+                if not isinstance(_cached_map, dict):
+                    _cached_map = {}
+                    self._assembled_tools_cache = _cached_map
+                if _schema_key in _cached_map:
+                    tools = list(_cached_map[_schema_key])
+                else:
+                    tools = list(TOOL_SCHEMAS)
+                    if not _has_bb:
+                        # 单站协作专属工具不在普通任务下发：工具描述里「动手前先查黑板」
+                        # 的文案会诱导 LLM 在非协作任务上做无谓的黑板思考与调用。
+                        tools = [t for t in tools
+                                 if not str(t.get("name") or "").startswith("blackboard_")]
+                    # 会话保持工具全模式开放：拿到泄露/用户凭证登录后固化登录态再深挖。
+                    tools += SESSION_TOOL_SCHEMAS
+                    if self._js_tool_enabled:
+                        tools += JS_ANALYZER_TOOL_SCHEMAS
                     try:
-                        from app.agents.playbook_router import prioritize_tools_by_binding
+                        from app.tools.custom_tools import build_custom_tool_schemas
 
-                        tools = prioritize_tools_by_binding(tools, _pref_tools)
+                        prof_obj = getattr(self.executor, "program_profile", None) or {}
+                        only_custom = prof_obj.get("custom_tools") if isinstance(prof_obj, dict) else None
+                        tools += build_custom_tool_schemas(
+                            only_names=only_custom if isinstance(only_custom, list) else None,
+                            db_path=getattr(self.executor, "db_path_override", None),
+                        )
                     except Exception:
                         pass
+                    try:
+                        from app.fusion.agent_assembly import filter_and_override_tools_for_agent
+
+                        tools = filter_and_override_tools_for_agent(
+                            "worker",
+                            tools,
+                            db_path=getattr(self.executor, "db_path_override", None),
+                        )
+                    except Exception:
+                        pass
+                    _binding = self._route_binding()
+                    _pref_tools = [str(x) for x in (_binding.get("preferred_tools") or []) if str(x)] if _binding else []
+                    if _pref_tools:
+                        try:
+                            from app.agents.playbook_router import prioritize_tools_by_binding
+
+                            tools = prioritize_tools_by_binding(tools, _pref_tools)
+                        except Exception:
+                            pass
+                    _cached_map[_schema_key] = list(tools)
+                _binding = self._route_binding()
+                _pref_tools = [str(x) for x in (_binding.get("preferred_tools") or []) if str(x)] if _binding else []
                 self._all_tools_cache = list(tools)
                 try:
                     from app.agents.tool_visibility import apply_tool_visibility
@@ -857,6 +871,9 @@ class Worker:
             js_hint_pending = False
             if msg.content:
                 self._emit("worker_thought", round=rounds, text=msg.content[:2000])
+                if pending_directive_reply:
+                    self._emit("worker_reply", round=rounds, text=msg.content[:2000])
+                    pending_directive_reply = False
                 if self._maybe_enable_js_tool(msg.content, "模型明确提出 JS/前端分析意图"):
                     js_hint_pending = True
             js_hint_msg = {
@@ -997,7 +1014,7 @@ class Worker:
                                         new_sigs,
                                         online=True,
                                         db_path=getattr(self.executor, "db_path_override", None),
-                                        timeout=3.5,
+                                        timeout=2.5,
                                     )
                                     directive = str(vl.get("injected_directive") or "").strip()
                                     if directive:

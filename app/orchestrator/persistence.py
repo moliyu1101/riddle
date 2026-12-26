@@ -113,6 +113,8 @@ class PersistenceMixin:
             msg = f"$ {safe.get('command', '')}"[:300]
         elif kind == "worker_directive":
             msg = f"人工指令: {(safe.get('text') or '')[:200]}"
+        elif kind in ("worker_reply", "planner_reply"):
+            msg = str(safe.get("text") or safe.get("message") or "")[:300]
         elif kind in ("llm_error", "tool_exception", "tool_arg_error"):
             msg = str(safe.get("error") or safe.get("message") or kind)[:300]
         else:
