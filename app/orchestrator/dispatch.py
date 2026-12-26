@@ -112,6 +112,7 @@ class DispatchMixin:
         return {
             "task_id": self.task_id,
             "stopped": self._stop.is_set(),
+            "planner_running": bool(getattr(self, "_planner_running", False)),
             "active_workers": len(self._active_workers),
             "worker_cancel_events": len(self._worker_cancel_events),
             "review_inflight": len(self._review_inflight),
@@ -244,11 +245,10 @@ class DispatchMixin:
 
             if track_mode in ("src_sweep", "hybrid"):
                 free = effective_cap - len(self._active_workers) - len(self._active_intent_workers)
-                for _ in range(max(0, free)):
-                    target = await self._pop_queued(session)
-                    if not target:
-                        break
-                    self._spawn_worker(task, target)
+                if free > 0:
+                    batch = await self._pop_queued_batch(session, free)
+                    for target in batch:
+                        self._spawn_worker(task, target)
 
                 # 2. 队列水位低 → 补目标（可能很慢，但不再堵住上面的派发）
                 async def collector_progress(phase: str, text: str, payload: dict) -> None:
@@ -331,11 +331,10 @@ class DispatchMixin:
                 await self._reclaim_stale(session)
                 effective_cap = await self._effective_cap(session, task)
                 free = effective_cap - len(self._active_workers) - len(self._active_intent_workers)
-                for _ in range(max(0, free)):
-                    target = await self._pop_queued(session)
-                    if not target:
-                        break
-                    self._spawn_worker(task, target)
+                if free > 0:
+                    batch = await self._pop_queued_batch(session, free)
+                    for target in batch:
+                        self._spawn_worker(task, target)
 
                 # 若广度模式下用户也手动注入了 open 意图，顺带消费空闲槽位
                 if track_mode == "src_sweep":
@@ -460,12 +459,17 @@ class DispatchMixin:
         return cap
 
     async def _pop_queued(self, session: AsyncSession) -> Target | None:
-        # 按 EduSRC 优先级评分降序派发：高价值目标先挖。
-        # 多取一批是为了遇到同款系统正在跑/已冷却时，能跳到其它 cluster。
+        batch = await self._pop_queued_batch(session, 1)
+        return batch[0] if batch else None
+
+    async def _pop_queued_batch(self, session: AsyncSession, limit: int) -> list[Target]:
+        """批量按优先级出队最多 ``limit`` 个存活目标，单次查库 + 单次 commit，避免多资产循环全表扫。"""
+        if limit <= 0:
+            return []
         loop = asyncio.get_running_loop()
         now = loop.time()
         if self._llm_pool_retry_after > now:
-            return None
+            return []
         self._llm_pool_retry_after = 0
         if self._queue_prefilter_retry_after:
             self._queue_prefilter_retry_after = {
@@ -475,16 +479,14 @@ class DispatchMixin:
             self._llm_provider_retry_after = {
                 tid: until for tid, until in self._llm_provider_retry_after.items() if until > now
             }
+        cand_limit = max(QUEUE_DISPATCH_CANDIDATE_LIMIT, limit * 4)
         candidates = (await session.execute(
             select(Target).where(Target.task_id == self.task_id, Target.status == "queued")
-            .order_by(Target.priority_score.desc(), Target.created_at).limit(QUEUE_DISPATCH_CANDIDATE_LIMIT)
+            .order_by(Target.priority_score.desc(), Target.created_at).limit(cand_limit)
         )).scalars().all()
         if not candidates:
-            return None
+            return []
 
-        # 是否真的需要簇状态：仅当【非企业】且本批存在“受同款簇冷却/并发限流”的候选时才需要。
-        # 企业模式、或本批候选全是 manual/深挖/单站时，下面的全表 load + O(总目标数) 遍历
-        # 结果永远不会被读取（见下方按目标的同款簇冷却/并发限流守卫），此处直接短路，避免长跑越跑越慢。
         need_cluster = (not self._is_enterprise) and any(
             (not t.deepen_context and t.source != "manual"
              and not site_collab.is_site_source(t.source)
@@ -492,40 +494,41 @@ class DispatchMixin:
             for t in candidates
         )
         if need_cluster:
-            # 只取簇计算用到的列，不再水化不断增长的 dead/skipped 完整 ORM 实体。
-            all_targets = (await session.execute(
-                select(
-                    Target.host, Target.url, Target.title, Target.org,
-                    Target.status, Target.verdict, Target.dead_reason, Target.last_error,
-                ).where(
-                    Target.task_id == self.task_id,
-                    Target.status.in_(["queued", "assigned", "scanning", "dead", "skipped"]),
-                ).order_by(Target.updated_at.desc()).limit(5000)
-            )).all()
-            cluster_state = self._cluster_state(all_targets)
-            active_clusters = {
-                target_cluster.target_cluster_key(t.host or t.url, t.title, t.org)
-                for t in all_targets
-                if t.status in ("assigned", "scanning")
-            }
-            active_clusters.discard("")
+            cached_at, cached_state, cached_active = getattr(self, "_cluster_state_cache", (0.0, {}, set()))
+            if cached_at and (now - cached_at) < 15.0:
+                cluster_state = cached_state
+                active_clusters = set(cached_active)
+            else:
+                all_targets = (await session.execute(
+                    select(
+                        Target.host, Target.url, Target.title, Target.org,
+                        Target.status, Target.verdict, Target.dead_reason, Target.last_error,
+                    ).where(
+                        Target.task_id == self.task_id,
+                        Target.status.in_(["queued", "assigned", "scanning", "dead", "skipped"]),
+                    ).order_by(Target.updated_at.desc()).limit(5000)
+                )).all()
+                cluster_state = self._cluster_state(all_targets)
+                active_clusters = {
+                    target_cluster.target_cluster_key(t.host or t.url, t.title, t.org)
+                    for t in all_targets
+                    if t.status in ("assigned", "scanning")
+                }
+                active_clusters.discard("")
+                self._cluster_state_cache = (now, cluster_state, set(active_clusters))
         else:
             cluster_state = {}
             active_clusters = set()
 
         skipped_cooldown = 0
         eligible: list[Target] = []
+        picked_clusters: set[str] = set()
         for target in candidates:
             if self._queue_prefilter_retry_after.get(target.id, 0) > now:
                 continue
             if self._llm_provider_retry_after.get(target.id, 0) > now:
                 continue
             key = target_cluster.target_cluster_key(target.host or target.url, target.title, target.org)
-            # 企业模式：目标多为用户指定的具体资产（pre-paycenter/test-gateway 等不同子系统），
-            # 不做同款簇冷却/并发限流，每个指定资产都要挖——否则会被"同簇打不穿3个"误跳。
-            # 定向深挖目标同样不受同簇冷却影响（人工/审核明确要求继续打穿的例外）。
-            # 手动清单（source=manual）是用户明确点名要打的，逐个挖，绝不因同款簇冷却跳过
-            # （与低成功率预筛的 manual 豁免保持一致，见 _low_success_skip_reason）。
             if (not self._is_enterprise and not target.deepen_context
                     and target.source != "manual"
                     and not site_collab.is_site_source(target.source) and key):
@@ -537,135 +540,101 @@ class DispatchMixin:
                     target.last_error = ""
                     skipped_cooldown += 1
                     continue
-                if key in active_clusters:
+                if key in active_clusters or key in picked_clusters:
                     continue
+                picked_clusters.add(key)
 
             eligible.append(target)
-
-        if not eligible:
-            if skipped_cooldown:
-                await session.commit()
-                await self._log(
-                    session, "orchestrator", "cluster_cooldown_skip",
-                    f"派发前跳过 {skipped_cooldown} 个同款冷却目标",
-                    level="info", skipped=skipped_cooldown,
-                )
-            return None
 
         removed_unreachable = 0
         skipped_low_success = 0
         deferred_transient = 0
-        selected: tuple[Target, dict] | None = None
-        # 小批探活：不必每次把最多 120 个候选全探完才派发一个 worker。
-        # 高分优先的小批里一旦找到可打目标就立刻返回，剩余候选留给下一轮，
-        # 避免一堆慢/死站把空闲 worker 卡在调度阶段。
-        for i in range(0, len(eligible), QUEUE_LIVENESS_BATCH_SIZE):
-            batch = eligible[i:i + QUEUE_LIVENESS_BATCH_SIZE]
-            liveness = await self._probe_queued_liveness(batch)
-            for target in batch:
-                probe = liveness.get(target.id) or {"alive": False}
-                if not probe.get("alive"):
-                    self._queue_prefilter_retry_after.pop(target.id, None)
-                    target.status = "dead"
-                    target.verdict = "unreachable"
-                    target.assigned_worker = ""
-                    target.heartbeat_at = None
-                    target.last_error = ""
-                    target.dead_reason = (probe.get("reason") or "派发前探活失败：目标访问不了")[:300]
-                    removed_unreachable += 1
-                    continue
+        selected_list: list[Target] = []
+        probe_cap = max(limit * 3, QUEUE_LIVENESS_BATCH_SIZE)
+        batch_size = max(QUEUE_LIVENESS_BATCH_SIZE, min(limit * 2, QUEUE_LIVENESS_CONCURRENCY))
 
-                skip_reason = self._low_success_skip_reason(target, probe)
-                if skip_reason:
-                    if self._is_transient_prefilter_reason(skip_reason):
-                        self._queue_prefilter_retry_after[target.id] = now + QUEUE_TRANSIENT_PREFILTER_COOLDOWN
-                        target.status = "queued"
-                        target.verdict = ""
+        if eligible:
+            capped_eligible = eligible[:probe_cap]
+            for i in range(0, len(capped_eligible), batch_size):
+                if len(selected_list) >= limit:
+                    break
+                batch = capped_eligible[i:i + batch_size]
+                liveness = await self._probe_queued_liveness(batch)
+                for target in batch:
+                    probe = liveness.get(target.id) or {"alive": False}
+                    if not probe.get("alive"):
+                        self._queue_prefilter_retry_after.pop(target.id, None)
+                        target.status = "dead"
+                        target.verdict = "unreachable"
                         target.assigned_worker = ""
                         target.heartbeat_at = None
-                        target.last_error = skip_reason[:500]
-                        target.dead_reason = ""
-                        deferred_transient += 1
+                        target.last_error = ""
+                        target.dead_reason = (probe.get("reason") or "派发前探活失败：目标访问不了")[:300]
+                        removed_unreachable += 1
                         continue
-                    self._queue_prefilter_retry_after.pop(target.id, None)
-                    target.status = "skipped"
-                    target.verdict = "skip_low_success"
-                    target.assigned_worker = ""
-                    target.heartbeat_at = None
-                    target.last_error = ""
-                    target.dead_reason = skip_reason[:300]
-                    skipped_low_success += 1
-                    continue
 
-                if probe.get("alive"):
-                    selected = (target, probe)
-                    break
-            if selected:
-                break
+                    skip_reason = self._low_success_skip_reason(target, probe)
+                    if skip_reason:
+                        if self._is_transient_prefilter_reason(skip_reason):
+                            self._queue_prefilter_retry_after[target.id] = now + QUEUE_TRANSIENT_PREFILTER_COOLDOWN
+                            target.status = "queued"
+                            target.verdict = ""
+                            target.assigned_worker = ""
+                            target.heartbeat_at = None
+                            target.last_error = skip_reason[:500]
+                            target.dead_reason = ""
+                            deferred_transient += 1
+                            continue
+                        self._queue_prefilter_retry_after.pop(target.id, None)
+                        target.status = "skipped"
+                        target.verdict = "skip_low_success"
+                        target.assigned_worker = ""
+                        target.heartbeat_at = None
+                        target.last_error = ""
+                        target.dead_reason = skip_reason[:300]
+                        skipped_low_success += 1
+                        continue
 
-        if selected:
-            target, probe = selected
-            self._queue_prefilter_retry_after.pop(target.id, None)
-            target.status = "assigned"
-            target.assigned_worker = f"w-{target.id[:8]}"
-            target.heartbeat_at = _now()
-            target.dead_reason = ""
-            target.last_error = ""
-            alive_url = probe.get("url") or ""
-            if alive_url and alive_url != target.url:
-                target.url = alive_url
+                    if probe.get("alive") and len(selected_list) < limit:
+                        self._queue_prefilter_retry_after.pop(target.id, None)
+                        target.status = "assigned"
+                        target.assigned_worker = f"w-{target.id[:8]}"
+                        target.heartbeat_at = _now()
+                        target.dead_reason = ""
+                        target.last_error = ""
+                        alive_url = probe.get("url") or ""
+                        if alive_url and alive_url != target.url:
+                            target.url = alive_url
+                        selected_list.append(target)
+
+        if selected_list or skipped_cooldown or removed_unreachable or skipped_low_success or deferred_transient:
             await session.commit()
-            if removed_unreachable:
-                await self._log(
-                    session, "orchestrator", "target_unreachable",
-                    f"派发前剔除 {removed_unreachable} 个访问不了的目标",
-                    level="warn", removed=removed_unreachable,
-                )
-            if skipped_low_success:
-                await self._log(
-                    session, "orchestrator", "target_prefilter_skip",
-                    f"派发前跳过 {skipped_low_success} 个低成功率目标",
-                    level="warn", skipped=skipped_low_success,
-                )
-            if deferred_transient:
-                await self._log(
-                    session, "orchestrator", "target_prefilter_defer",
-                    f"派发前暂缓 {deferred_transient} 个临时异常目标，稍后重试",
-                    level="info", deferred=deferred_transient,
-                    cooldown_seconds=QUEUE_TRANSIENT_PREFILTER_COOLDOWN,
-                )
-            return target
-
         if skipped_cooldown:
-            await session.commit()
             await self._log(
                 session, "orchestrator", "cluster_cooldown_skip",
                 f"派发前跳过 {skipped_cooldown} 个同款冷却目标",
                 level="info", skipped=skipped_cooldown,
             )
         if removed_unreachable:
-            await session.commit()
             await self._log(
                 session, "orchestrator", "target_unreachable",
                 f"派发前剔除 {removed_unreachable} 个访问不了的目标",
                 level="warn", removed=removed_unreachable,
             )
         if skipped_low_success:
-            await session.commit()
             await self._log(
                 session, "orchestrator", "target_prefilter_skip",
                 f"派发前跳过 {skipped_low_success} 个低成功率目标",
                 level="warn", skipped=skipped_low_success,
             )
         if deferred_transient:
-            await session.commit()
             await self._log(
                 session, "orchestrator", "target_prefilter_defer",
                 f"派发前暂缓 {deferred_transient} 个临时异常目标，稍后重试",
                 level="info", deferred=deferred_transient,
                 cooldown_seconds=QUEUE_TRANSIENT_PREFILTER_COOLDOWN,
             )
-        return None
+        return selected_list
 
     async def _probe_queued_liveness(self, targets: list[Target]) -> dict[str, dict]:
         if not targets:

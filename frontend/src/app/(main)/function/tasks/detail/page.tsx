@@ -162,36 +162,22 @@ function TaskDetailInner() {
     }
   }, [activeTab, loadTimeline]);
 
+  // Lightweight core poll: only task + board + pending input requests/intercepts.
+  // Heavy tab payloads (targets, findings, killsweeps, graph, intents, credentials) load strictly on demand!
   const loadCore = React.useCallback(
     async (quiet = false) => {
       if (!taskId) return;
       if (!quiet) setLoading(true);
       try {
-        const [tRes, bRes, tgRes, fRes, kRes, gRes, grRes, itRes, crRes, icRes, ssRes, irRes] = await Promise.allSettled([
+        const [tRes, bRes, icRes, irRes] = await Promise.allSettled([
           riddleApi.getTask(taskId),
           riddleApi.getTaskBoard(taskId),
-          riddleApi.getTaskTargets(taskId, targetStatus, 200),
-          riddleApi.listTaskFindings(taskId, { limit: 200 }),
-          riddleApi.listKillsweeps(taskId),
-          riddleApi.getGoals(taskId),
-          riddleApi.getFusionGraph(taskId),
-          riddleApi.listTaskIntents(taskId),
-          riddleApi.listTaskCredentials(taskId),
-          riddleApi.listIntercepts({ task_id: taskId }),
-          riddleApi.listTaskSessions(taskId),
+          riddleApi.listIntercepts({ task_id: taskId, status: "pending" }),
           riddleApi.listTaskInputRequests(taskId, "pending"),
         ]);
         if (tRes.status === "fulfilled") setTask(tRes.value);
         if (bRes.status === "fulfilled") setBoard(bRes.value as BoardPayload);
-        if (tgRes.status === "fulfilled") setTargets(tgRes.value);
-        if (fRes.status === "fulfilled") setFindings(extractFindings(fRes.value));
-        if (kRes.status === "fulfilled") setKillsweeps(kRes.value);
-        if (gRes.status === "fulfilled") setGoals(gRes.value.goals ?? []);
-        if (grRes.status === "fulfilled") setGraphData(grRes.value);
-        if (itRes.status === "fulfilled") setIntentsData(itRes.value);
-        if (crRes.status === "fulfilled") setCredentials(crRes.value);
         if (icRes.status === "fulfilled") setIntercepts(icRes.value.items ?? []);
-        if (ssRes.status === "fulfilled") setModelInfo(ssRes.value.model_info);
         if (irRes.status === "fulfilled") {
           setInputReqInfo({
             pending_count: irRes.value.pending_count ?? 0,
@@ -202,14 +188,78 @@ function TaskDetailInner() {
         setLoading(false);
       }
     },
+    [taskId],
+  );
+
+  const loadTabData = React.useCallback(
+    async (tab: string) => {
+      if (!taskId) return;
+      if (tab === "targets") {
+        try {
+          setTargets(await riddleApi.getTaskTargets(taskId, targetStatus, 200));
+        } catch {}
+      } else if (tab === "findings") {
+        const [fRes, kRes] = await Promise.allSettled([
+          riddleApi.listTaskFindings(taskId, { limit: 200 }),
+          riddleApi.listKillsweeps(taskId),
+        ]);
+        if (fRes.status === "fulfilled") setFindings(extractFindings(fRes.value));
+        if (kRes.status === "fulfilled") setKillsweeps(kRes.value);
+      } else if (tab === "graph") {
+        const [gRes, grRes, itRes] = await Promise.allSettled([
+          riddleApi.getGoals(taskId),
+          riddleApi.getFusionGraph(taskId),
+          riddleApi.listTaskIntents(taskId),
+        ]);
+        if (gRes.status === "fulfilled") setGoals(gRes.value.goals ?? []);
+        if (grRes.status === "fulfilled") setGraphData(grRes.value);
+        if (itRes.status === "fulfilled") setIntentsData(itRes.value);
+      } else if (tab === "vault") {
+        const [crRes, icRes] = await Promise.allSettled([
+          riddleApi.listTaskCredentials(taskId),
+          riddleApi.listIntercepts({ task_id: taskId }),
+        ]);
+        if (crRes.status === "fulfilled") setCredentials(crRes.value);
+        if (icRes.status === "fulfilled") setIntercepts(icRes.value.items ?? []);
+      }
+    },
     [taskId, targetStatus],
   );
 
+  const isTaskRunning = task?.status === "running";
+
   React.useEffect(() => {
     void loadCore(false);
-    const timer = setInterval(() => void loadCore(true), 7000);
+    const intervalMs = isTaskRunning ? 8000 : 25000;
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void loadCore(true);
+    }, intervalMs);
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        void loadCore(true);
+        void loadTabData(activeTab);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [loadCore, loadTabData, activeTab, isTaskRunning]);
+
+  React.useEffect(() => {
+    void loadTabData(activeTab);
+    if (activeTab === "sessions" || activeTab === "timeline" || activeTab === "workspace") {
+      return;
+    }
+    const intervalMs = isTaskRunning ? 10000 : 25000;
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void loadTabData(activeTab);
+    }, intervalMs);
     return () => clearInterval(timer);
-  }, [loadCore]);
+  }, [activeTab, loadTabData, isTaskRunning]);
 
   const handleControl = async (action: "start" | "pause" | "stop") => {
     if (!task) return;
@@ -497,7 +547,7 @@ function TaskDetailInner() {
                 value: pendingReview,
                 icon: ShieldAlert,
                 accentClass: pendingReview > 0 ? "text-amber-500" : undefined,
-                hint: `总发现 ${findings.length} · 已采纳 ${passedCount}`,
+                hint: `总发现 ${Number(stats.findings_total ?? findings.length)} · 已采纳 ${passedCount}`,
               },
               {
                 label: "边界审批 / 目标",
@@ -514,10 +564,10 @@ function TaskDetailInner() {
           <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
             <TabsList className="h-auto w-full flex-wrap justify-start gap-0.5 bg-muted/45 p-1 sm:w-auto">
               <TabsTrigger value="sessions" className="h-7 px-3 text-xs">
-                实时流水
+                对话协同
               </TabsTrigger>
               <TabsTrigger value="targets" className="h-7 px-3 text-xs">
-                目标队列 ({targets.length})
+                目标队列 ({totalTargets})
               </TabsTrigger>
               <TabsTrigger value="graph" className="h-7 px-3 text-xs">
                 蜂群图谱
@@ -526,7 +576,7 @@ function TaskDetailInner() {
                 可信时间线
               </TabsTrigger>
               <TabsTrigger value="findings" className="h-7 px-3 text-xs">
-                漏洞发现 ({findings.length})
+                漏洞发现 ({Number(stats.findings_total ?? findings.length)})
               </TabsTrigger>
               <TabsTrigger value="workspace" className="h-7 px-3 text-xs">
                 工作空间

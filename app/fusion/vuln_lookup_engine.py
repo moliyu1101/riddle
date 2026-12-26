@@ -32,7 +32,8 @@ from app.fusion import vulnintel
 
 _CACHE_LOCK = threading.Lock()
 _LOOKUP_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
-_CACHE_TTL_SECONDS = 1800.0  # 30 min per component+version
+_CACHE_TTL_SECONDS = 900.0  # 15 min per component+version
+_MAX_CACHE_ENTRIES = 512
 
 Fetcher = Callable[[str, dict, dict], dict]
 
@@ -415,6 +416,14 @@ def lookup_component_vulns(
     }
     if cache_key:
         with _CACHE_LOCK:
+            if len(_LOOKUP_CACHE) >= _MAX_CACHE_ENTRIES:
+                now_ts = time.time()
+                expired = [k for k, (ts, _) in _LOOKUP_CACHE.items() if (now_ts - ts) >= _CACHE_TTL_SECONDS]
+                for k in expired:
+                    _LOOKUP_CACHE.pop(k, None)
+                if len(_LOOKUP_CACHE) >= _MAX_CACHE_ENTRIES:
+                    oldest_key = min(_LOOKUP_CACHE, key=lambda k: _LOOKUP_CACHE[k][0])
+                    _LOOKUP_CACHE.pop(oldest_key, None)
             _LOOKUP_CACHE[cache_key] = (time.time(), out)
     return out
 
